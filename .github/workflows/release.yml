@@ -32,6 +32,9 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          # The runner's cached Go can be an older patch; govulncheck then
+          # fails on standard library advisories.
+          check-latest: true
           cache: true
 
       - name: Set up Helm
