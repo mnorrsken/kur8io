@@ -39,3 +39,16 @@ app.kubernetes.io/component: controller
 {{- default "default" .Values.serviceAccount.name }}
 {{- end }}
 {{- end }}
+
+{{- define "kur8io.agentSelectorLabels" -}}
+app.kubernetes.io/name: {{ include "kur8io.name" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/component: agent
+{{- end }}
+
+{{- define "kur8io.agentLabels" -}}
+helm.sh/chart: {{ include "kur8io.chart" . }}
+{{ include "kur8io.agentSelectorLabels" . }}
+app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{- end }}

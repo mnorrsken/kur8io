@@ -1,4 +1,4 @@
-# Build the manager binary
+# Build the manager and agent binaries
 # Override BASE_IMAGE to build from another registry, e.g. docker.io/library/golang:1.27-alpine
 ARG BASE_IMAGE=golang:1.27-alpine
 # The builder runs on the build host's platform and cross-compiles, so a
@@ -22,15 +22,16 @@ COPY . .
 ARG TARGETOS TARGETARCH
 ARG VERSION=dev
 ARG COMMIT=none
-RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
-    -ldflags "-s -w -X github.com/mnorrsken/kur8io/internal/version.Version=${VERSION} -X github.com/mnorrsken/kur8io/internal/version.Commit=${COMMIT}" \
-    -o manager ./cmd/manager
+RUN LDFLAGS="-s -w -X github.com/mnorrsken/kur8io/internal/version.Version=${VERSION} -X github.com/mnorrsken/kur8io/internal/version.Commit=${COMMIT}" && \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags "$LDFLAGS" -o manager ./cmd/manager && \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags "$LDFLAGS" -o agent ./cmd/agent
 
-# Use distroless as minimal base image to package the manager binary
+# One image for both binaries: the manager is the default entrypoint, the
+# agent DaemonSet runs /agent.
 # Refer to https://github.com/GoogleContainerTools/distroless for more details
 FROM gcr.io/distroless/static-debian13:nonroot
 WORKDIR /
-COPY --from=builder /workspace/manager .
+COPY --from=builder /workspace/manager /workspace/agent ./
 USER 65532:65532
 
 ENTRYPOINT ["/manager"]

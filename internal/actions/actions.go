@@ -77,6 +77,27 @@ type Request struct {
 	Started time.Time
 }
 
+// Default step timeouts.
+const (
+	DefaultStepTimeout  = 5 * time.Minute
+	DefaultDrainTimeout = 10 * time.Minute
+)
+
+// StepTimeout is how long a step may run: its own timeout, or for a Drain the
+// drain timeout, as a drain is expected to take longer.
+func StepTimeout(s *kur8iov1alpha1.Step) time.Duration {
+	if s.Action.Type == kur8iov1alpha1.ActionDrain {
+		if s.Action.Drain != nil && s.Action.Drain.Timeout.Duration > 0 {
+			return s.Action.Drain.Timeout.Duration
+		}
+		return DefaultDrainTimeout
+	}
+	if s.Timeout.Duration > 0 {
+		return s.Timeout.Duration
+	}
+	return DefaultStepTimeout
+}
+
 // NodeSide reports whether the node agent runs the action.
 func NodeSide(t kur8iov1alpha1.ActionType) bool {
 	return t == kur8iov1alpha1.ActionRestartSystemdUnit

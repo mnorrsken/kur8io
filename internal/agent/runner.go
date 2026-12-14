@@ -1,0 +1,240 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/ // Package agent is the node agent: it runs the node probes of Checks and
+// writes their results to Incidents, and it runs the node-side steps of
+// Remediations for its own node. It talks to the controller only through API
+// objects.
+package agent
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/utils/clock"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
+
+	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+	"github.com/mnorrsken/kur8io/internal/agent/journal"
+	"github.com/mnorrsken/kur8io/internal/agent/probe"
+	"github.com/mnorrsken/kur8io/internal/agent/store"
+	"github.com/mnorrsken/kur8io/internal/engine"
+	"github.com/mnorrsken/kur8io/internal/incident"
+)
+
+// syncState is whether the last write to the API worked.
+type syncState int
+
+const (
+	syncUnknown syncState = iota
+	syncOK
+	syncFailed
+)
+
+// defaultInterval applies when a check sets none.
+const defaultInterval = 30 * time.Second
+
+// Runner runs the node checks on their intervals. It works from the Store,
+// not the API, so it keeps probing while the API server is unreachable; the
+// results then go to the journal only, and the next run after the API
+// returns writes the current state.
+type Runner struct {
+	NodeName string
+	Store    *store.Store
+	Engine   *engine.Engine
+	Env      *probe.Env
+	Journal  *journal.Journal
+	Clock    clock.PassiveClock
+
+	mu      sync.Mutex
+	client  client.Client
+	last    map[string]time.Time
+	running map[string]bool
+	fault   map[string]bool
+	failed  map[string]bool // last run could not be evaluated
+	sync    syncState
+	beat    time.Time
+}
+
+// SetClient sets the API client; nil while the API is not available.
+func (r *Runner) SetClient(c client.Client) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.client = c
+}
+
+// Heartbeat is when the loop last ran, for the liveness probe.
+func (r *Runner) Heartbeat() time.Time {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.beat
+}
+
+// Run ticks every second until ctx ends and starts the checks that are due.
+func (r *Runner) Run(ctx context.Context) error {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		r.tick(ctx)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-t.C:
+		}
+	}
+}
+
+func (r *Runner) tick(ctx context.Context) {
+	now := r.Clock.Now()
+	snap := r.Store.Get()
+	r.mu.Lock()
+	r.beat = now
+	if r.last == nil {
+		r.last, r.running = map[string]time.Time{}, map[string]bool{}
+		r.fault, r.failed = map[string]bool{}, map[string]bool{}
+	}
+	var due []kur8iov1alpha1.Check
+	for _, c := range snap.Checks {
+		if !applies(&c, snap.Node) || r.running[c.Name] {
+			continue
+		}
+		interval := c.Spec.Interval.Duration
+		if interval <= 0 {
+			interval = defaultInterval
+		}
+		if last, ok := r.last[c.Name]; ok && now.Before(last.Add(interval)) {
+			continue
+		}
+		r.last[c.Name] = now
+		r.running[c.Name] = true
+		due = append(due, c)
+	}
+	r.mu.Unlock()
+
+	for _, c := range due {
+		go func() {
+			defer func() {
+				r.mu.Lock()
+				delete(r.running, c.Name)
+				r.mu.Unlock()
+			}()
+			r.RunCheck(ctx, &c, snap.Node)
+		}()
+	}
+}
+
+// applies reports whether a check runs on this node: it is not marked
+// invalid by the controller, and its node selector matches.
+func applies(c *kur8iov1alpha1.Check, node *corev1.Node) bool {
+	if cond := meta.FindStatusCondition(c.Status.Conditions, kur8iov1alpha1.ConditionReady); cond != nil &&
+		cond.Status == metav1.ConditionFalse {
+		return false
+	}
+	sel := c.Spec.Source.Node.NodeSelector
+	if sel == nil {
+		return true
+	}
+	s, err := metav1.LabelSelectorAsSelector(sel)
+	if err != nil || node == nil {
+		return false
+	}
+	return s.Matches(labels.Set(node.Labels))
+}
+
+// RunCheck probes once, evaluates the check and records the result.
+func (r *Runner) RunCheck(ctx context.Context, c *kur8iov1alpha1.Check, node *corev1.Node) {
+	log := logf.FromContext(ctx).WithValues("check", c.Name)
+	res := probe.Run(ctx, r.Env, c.Spec.Source.Node)
+	nodeVar := map[string]any{"metadata": map[string]any{"name": r.NodeName}}
+	if node != nil {
+		if u, err := runtime.DefaultUnstructuredConverter.ToUnstructured(node); err == nil {
+			nodeVar = u
+		}
+	}
+	vars := map[string]any{"result": map[string]any(res), "node": nodeVar}
+
+	o := incident.Observation{
+		Target:   kur8iov1alpha1.Target{Kind: "Node", Name: r.NodeName},
+		NodeName: r.NodeName,
+	}
+	o.Fault, o.Err = r.Engine.EvalBool(ctx, engine.KindCheckNode, string(c.Spec.FaultWhen), vars)
+	if o.Err != nil {
+		r.note(func() bool { was := r.failed[c.Name]; r.failed[c.Name] = true; return !was },
+			journal.Entry{Kind: journal.KindProbeError, Check: c.Name, Error: o.Err.Error()})
+		log.Error(o.Err, "Check could not be evaluated")
+		return
+	}
+	r.mu.Lock()
+	delete(r.failed, c.Name)
+	r.mu.Unlock()
+	if o.Fault {
+		for _, ev := range c.Spec.Evidence {
+			val, err := r.Engine.EvalEvidence(ctx, engine.KindCheckNode, string(ev.Expression), vars)
+			if err != nil {
+				val = engine.Truncate("<error: " + err.Error() + ">")
+			}
+			o.Evidence = append(o.Evidence, kur8iov1alpha1.EvidenceEntry{Name: ev.Name, Value: val})
+		}
+	}
+
+	// The journal records changes, not every run.
+	kind := journal.KindClear
+	if o.Fault {
+		kind = journal.KindFault
+	}
+	r.note(func() bool {
+		was, known := r.fault[c.Name]
+		r.fault[c.Name] = o.Fault
+		return was != o.Fault && (known || o.Fault)
+	}, journal.Entry{Kind: kind, Check: c.Name, Message: fmt.Sprint(res["error"])})
+
+	r.mu.Lock()
+	cl := r.client
+	r.mu.Unlock()
+	err := fmt.Errorf("the API server is not available")
+	if cl != nil {
+		err = incident.Apply(ctx, cl, r.Clock.Now(), c, []incident.Observation{o}, false)
+	}
+	if err != nil {
+		r.note(func() bool { was := r.sync; r.sync = syncFailed; return was != syncFailed },
+			journal.Entry{Kind: journal.KindSyncFailed, Check: c.Name, Error: err.Error()})
+		return
+	}
+	r.note(func() bool { was := r.sync; r.sync = syncOK; return was != syncOK },
+		journal.Entry{Kind: journal.KindSynced, Check: c.Name})
+}
+
+// note appends e to the journal when changed reports a change. changed runs
+// under the lock.
+func (r *Runner) note(changed func() bool, e journal.Entry) {
+	r.mu.Lock()
+	if r.fault == nil {
+		r.fault, r.failed = map[string]bool{}, map[string]bool{}
+	}
+	ok := changed()
+	r.mu.Unlock()
+	if !ok || r.Journal == nil {
+		return
+	}
+	e.Time = r.Clock.Now()
+	_ = r.Journal.Append(e)
+}

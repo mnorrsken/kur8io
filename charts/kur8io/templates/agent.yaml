@@ -1,0 +1,162 @@
+{{- if .Values.agent.enabled }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "kur8io.fullname" . }}-agent
+  labels:
+    {{- include "kur8io.agentLabels" . | nindent 4 }}
+---
+# The agent's rules come from files/agent-role.yaml, a copy of the
+# controller-gen output in config/rbac/agent/role.yaml made by `make helm-sync`.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "kur8io.fullname" . }}-agent
+  labels:
+    {{- include "kur8io.agentLabels" . | nindent 4 }}
+rules:
+  {{- (.Files.Get "files/agent-role.yaml" | fromYaml).rules | toYaml | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "kur8io.fullname" . }}-agent
+  labels:
+    {{- include "kur8io.agentLabels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "kur8io.fullname" . }}-agent
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kur8io.fullname" . }}-agent
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "kur8io.fullname" . }}-agent
+  labels:
+    {{- include "kur8io.agentLabels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "kur8io.agentSelectorLabels" . | nindent 6 }}
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      annotations:
+        kubectl.kubernetes.io/default-container: agent
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "kur8io.agentSelectorLabels" . | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "kur8io.fullname" . }}-agent
+      # Probes reach the kubelet on 127.0.0.1, and the agent must work with
+      # the CNI down. The node's resolver, not CoreDNS.
+      hostNetwork: true
+      dnsPolicy: Default
+      {{- with .Values.agent.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext:
+        # Root for systemd's D-Bus policy and the root-owned CRI socket; no
+        # capabilities, no privilege escalation.
+        runAsUser: 0
+        runAsNonRoot: false
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 10
+      containers:
+        - name: agent
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/agent"]
+          args:
+            - --distribution={{ .Values.agent.distribution }}
+            - --health-probe-bind-address=127.0.0.1:{{ .Values.agent.healthPort }}
+            - --state-dir=/var/lib/kur8io
+            - --host-root=/host
+            - --zap-log-level={{ .Values.agent.logLevel }}
+            - --zap-devel=false
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: DBUS_SYSTEM_BUS_ADDRESS
+              value: unix:path=/host/run/dbus/system_bus_socket
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          livenessProbe:
+            httpGet:
+              host: 127.0.0.1
+              path: /healthz
+              port: {{ .Values.agent.healthPort }}
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              host: 127.0.0.1
+              path: /readyz
+              port: {{ .Values.agent.healthPort }}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.agent.resources | nindent 12 }}
+          volumeMounts:
+            # Sockets: systemd D-Bus and the container runtime.
+            - name: host-run
+              mountPath: /host/run
+              readOnly: true
+              mountPropagation: HostToContainer
+            - name: cni-conf
+              mountPath: /host/etc/cni/net.d
+              readOnly: true
+            {{- if eq .Values.agent.distribution "k3s" }}
+            - name: k3s-cni-conf
+              mountPath: /host/var/lib/rancher/k3s/agent/etc/cni/net.d
+              readOnly: true
+            {{- end }}
+            - name: state
+              mountPath: /var/lib/kur8io
+      volumes:
+        - name: host-run
+          hostPath:
+            path: /run
+            type: Directory
+        - name: cni-conf
+          hostPath:
+            path: /etc/cni/net.d
+            type: DirectoryOrCreate
+        {{- if eq .Values.agent.distribution "k3s" }}
+        - name: k3s-cni-conf
+          hostPath:
+            path: /var/lib/rancher/k3s/agent/etc/cni/net.d
+            type: DirectoryOrCreate
+        {{- end }}
+        - name: state
+          hostPath:
+            path: {{ .Values.agent.stateDir }}
+            type: DirectoryOrCreate
+      {{- with .Values.agent.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.agent.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

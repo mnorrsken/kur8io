@@ -1,0 +1,403 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	clocktesting "k8s.io/utils/clock/testing"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+
+	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+	"github.com/mnorrsken/kur8io/internal/agent/distro"
+	"github.com/mnorrsken/kur8io/internal/agent/journal"
+	"github.com/mnorrsken/kur8io/internal/agent/probe"
+	"github.com/mnorrsken/kur8io/internal/agent/store"
+	"github.com/mnorrsken/kur8io/internal/agent/systemd"
+	"github.com/mnorrsken/kur8io/internal/engine"
+	"github.com/mnorrsken/kur8io/internal/incident"
+)
+
+const (
+	nodeName  = "worker-1"
+	checkName = "kubelet-healthz"
+	unitName  = "k3s-agent.service"
+	stepName  = "restart"
+	remUID    = "uid-1"
+	roleLabel = "role"
+	restarted = "restarted k3s-agent.service"
+)
+
+var t0 = time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+
+func newClient(t *testing.T, objs ...client.Object) client.Client {
+	t.Helper()
+	s := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := kur8iov1alpha1.AddToScheme(s); err != nil {
+		t.Fatal(err)
+	}
+	return fake.NewClientBuilder().WithScheme(s).
+		WithStatusSubresource(&kur8iov1alpha1.Incident{}, &kur8iov1alpha1.Remediation{}).
+		WithObjects(objs...).Build()
+}
+
+func openJournal(t *testing.T) (*journal.Journal, string) {
+	t.Helper()
+	dir := t.TempDir()
+	j, err := journal.Open(dir, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = j.Close() })
+	return j, dir
+}
+
+func healthCheck(selector *metav1.LabelSelector) kur8iov1alpha1.Check {
+	return kur8iov1alpha1.Check{
+		Name: checkName,
+		Spec: kur8iov1alpha1.CheckSpec{
+			Domain: "node",
+			Source: kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourceNode,
+				Node: &kur8iov1alpha1.NodeSource{Probe: kur8iov1alpha1.ProbeKubeletHealthz, NodeSelector: selector}},
+			FaultWhen: "!result.ok",
+			Evidence:  []kur8iov1alpha1.EvidenceRule{{Name: "error", Expression: "result.error"}},
+		},
+	}
+}
+
+func TestApplies(t *testing.T) {
+	node := &corev1.Node{Name: nodeName, Labels: map[string]string{roleLabel: "worker"}}
+	match := &metav1.LabelSelector{MatchLabels: map[string]string{roleLabel: "worker"}}
+	miss := &metav1.LabelSelector{MatchLabels: map[string]string{roleLabel: "control-plane"}}
+	invalid := healthCheck(nil)
+	invalid.Status.Conditions = []metav1.Condition{{Type: kur8iov1alpha1.ConditionReady, Status: metav1.ConditionFalse}}
+	tests := []struct {
+		name  string
+		check kur8iov1alpha1.Check
+		node  *corev1.Node
+		want  bool
+	}{
+		{"no selector", healthCheck(nil), node, true},
+		{"no selector, no node yet", healthCheck(nil), nil, true},
+		{"selector matches", healthCheck(match), node, true},
+		{"selector does not match", healthCheck(miss), node, false},
+		{"selector but no node yet", healthCheck(match), nil, false},
+		{"marked invalid by the controller", invalid, node, false},
+	}
+	for _, tt := range tests {
+		if got := applies(&tt.check, tt.node); got != tt.want {
+			t.Errorf("%s: applies = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestRunCheck(t *testing.T) {
+	ctx := context.Background()
+	healthy := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if !healthy {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+	eng, err := engine.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, dir := openJournal(t)
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk := clocktesting.NewFakePassiveClock(t0)
+	r := &Runner{NodeName: nodeName, Store: st, Engine: eng, Journal: j, Clock: clk,
+		Env: &probe.Env{KubeletHealthzURL: srv.URL}}
+	chk := healthCheck(nil)
+
+	// without the API, the fault goes to the journal only
+	r.RunCheck(ctx, &chk, nil)
+	r.RunCheck(ctx, &chk, nil)
+	if got := readKinds(t, dir); strings.Join(got, ",") != "fault,sync-failed" {
+		t.Fatalf("journal = %v", got)
+	}
+
+	// with the API, the incident is written
+	c := newClient(t)
+	r.SetClient(c)
+	r.RunCheck(ctx, &chk, nil)
+	var list kur8iov1alpha1.IncidentList
+	if err := c.List(ctx, &list); err != nil || len(list.Items) != 1 {
+		t.Fatalf("incidents = %v, %v", list.Items, err)
+	}
+	inc := list.Items[0]
+	if inc.Labels[incident.LabelNode] != nodeName || inc.Spec.NodeName != nodeName ||
+		inc.Spec.Target != (kur8iov1alpha1.Target{Kind: "Node", Name: nodeName}) {
+		t.Fatalf("incident = %+v", inc)
+	}
+	if !inc.Status.FaultPresent || !strings.Contains(inc.Status.Evidence[0].Value, "status 503") {
+		t.Fatalf("status = %+v", inc.Status)
+	}
+
+	// the fault clears
+	healthy = true
+	clk.SetTime(t0.Add(time.Minute))
+	r.RunCheck(ctx, &chk, nil)
+	if err := c.Get(ctx, client.ObjectKeyFromObject(&inc), &inc); err != nil {
+		t.Fatal(err)
+	}
+	if inc.Status.FaultPresent {
+		t.Fatal("the incident still has the fault")
+	}
+	if got := readKinds(t, dir); strings.Join(got, ",") != "fault,sync-failed,synced,clear" {
+		t.Fatalf("journal = %v", got)
+	}
+
+	// an expression error is journaled once and writes nothing
+	bad := healthCheck(nil)
+	bad.Name = "bad"
+	bad.Spec.FaultWhen = "result.nope"
+	r.RunCheck(ctx, &bad, nil)
+	r.RunCheck(ctx, &bad, nil)
+	if got := readKinds(t, dir); strings.Join(got, ",") != "fault,sync-failed,synced,clear,probe-error" {
+		t.Fatalf("journal = %v", got)
+	}
+}
+
+func TestTickRunsDueChecksOnce(t *testing.T) {
+	var mu sync.Mutex
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		hits++
+		mu.Unlock()
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+	eng, _ := engine.New()
+	st, _ := store.Open(t.TempDir())
+	chk := healthCheck(nil)
+	chk.Spec.Interval = metav1.Duration{Duration: time.Minute}
+	if err := st.SetChecks([]kur8iov1alpha1.Check{chk}); err != nil {
+		t.Fatal(err)
+	}
+	clk := clocktesting.NewFakePassiveClock(t0)
+	r := &Runner{NodeName: nodeName, Store: st, Engine: eng, Clock: clk, Env: &probe.Env{KubeletHealthzURL: srv.URL}}
+	count := func() int {
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			r.mu.Lock()
+			busy := len(r.running)
+			r.mu.Unlock()
+			if busy == 0 {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return hits
+	}
+
+	ctx := context.Background()
+	r.tick(ctx)
+	if n := count(); n != 1 {
+		t.Fatalf("first tick ran %d probes", n)
+	}
+	clk.SetTime(t0.Add(30 * time.Second))
+	r.tick(ctx)
+	if n := count(); n != 1 {
+		t.Fatalf("a tick before the interval ran a probe (%d)", n)
+	}
+	clk.SetTime(t0.Add(time.Minute))
+	r.tick(ctx)
+	if n := count(); n != 2 {
+		t.Fatalf("a tick after the interval ran %d probes in all", n)
+	}
+	if !r.Heartbeat().Equal(t0.Add(time.Minute)) {
+		t.Fatal("heartbeat not updated")
+	}
+}
+
+type fakeUnits struct {
+	state    systemd.State
+	err      error
+	restarts []string
+}
+
+func (f *fakeUnits) State(context.Context, string) (systemd.State, error) { return f.state, f.err }
+func (f *fakeUnits) Restart(_ context.Context, unit string) error {
+	f.restarts = append(f.restarts, unit)
+	return f.err
+}
+
+func TestExecutor(t *testing.T) {
+	k3s, _ := distro.Get(distro.K3s)
+	loaded := systemd.State{LoadState: "loaded", ActiveState: "active", SubState: "running"}
+	tests := []struct {
+		name     string
+		unit     string
+		dryRun   bool
+		node     string
+		units    *fakeUnits
+		journal  []journal.Entry
+		phase    kur8iov1alpha1.StepPhase
+		message  string
+		restarts int
+	}{
+		{name: "restarts the unit", unit: unitName, units: &fakeUnits{state: loaded},
+			phase: kur8iov1alpha1.StepSucceeded, message: restarted, restarts: 1},
+		{name: "dry run restarts nothing", unit: unitName, dryRun: true, units: &fakeUnits{state: loaded},
+			phase: kur8iov1alpha1.StepSucceeded, message: "dry run: would restart k3s-agent.service, now active (running)"},
+		{name: "refuses a unit not on the allowlist", unit: "kubelet.service", units: &fakeUnits{state: loaded},
+			phase: kur8iov1alpha1.StepFailed, message: "may not be restarted on k3s"},
+		{name: "fails on a unit the node does not have", unit: unitName,
+			units: &fakeUnits{state: systemd.State{LoadState: "not-found"}},
+			phase: kur8iov1alpha1.StepFailed, message: "is not-found on this node"},
+		{name: "never repeats an action started before a crash", unit: unitName, units: &fakeUnits{state: loaded},
+			journal: []journal.Entry{{Kind: journal.KindActionStart, RemediationUID: remUID, Step: stepName}},
+			phase:   kur8iov1alpha1.StepFailed, message: "the agent stopped during this action"},
+		{name: "reports a finished action whose status was lost", unit: unitName, units: &fakeUnits{state: loaded},
+			journal: []journal.Entry{{Kind: journal.KindActionStart, RemediationUID: remUID, Step: stepName},
+				{Kind: journal.KindActionEnd, RemediationUID: remUID, Step: stepName, Message: restarted}},
+			phase: kur8iov1alpha1.StepSucceeded, message: restarted},
+		{name: "ignores another node's remediation", unit: unitName, node: "worker-2", units: &fakeUnits{state: loaded},
+			phase: kur8iov1alpha1.StepRunning},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			rb := &kur8iov1alpha1.Runbook{
+				Name: "restart-k3s", Generation: 1,
+				Spec: kur8iov1alpha1.RunbookSpec{Steps: []kur8iov1alpha1.Step{{Name: stepName,
+					Action: kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRestartSystemdUnit,
+						RestartSystemdUnit: &kur8iov1alpha1.RestartSystemdUnitAction{Unit: tt.unit}}}}},
+			}
+			node := nodeName
+			if tt.node != "" {
+				node = tt.node
+			}
+			start := metav1.NewTime(t0)
+			rem := &kur8iov1alpha1.Remediation{
+				Name: "rem", UID: remUID,
+				Spec: kur8iov1alpha1.RemediationSpec{RunbookRef: rb.Name, RunbookGeneration: 1, NodeName: node,
+					DryRun: tt.dryRun},
+				Status: kur8iov1alpha1.RemediationStatus{Phase: kur8iov1alpha1.RemediationRunning,
+					Steps: []kur8iov1alpha1.StepStatus{{Name: stepName, Phase: kur8iov1alpha1.StepRunning, StartTime: &start}}},
+			}
+			c := newClient(t, rb, rem)
+			j, _ := openJournal(t)
+			for _, e := range tt.journal {
+				if err := j.Append(e); err != nil {
+					t.Fatal(err)
+				}
+			}
+			x := &Executor{Client: c, NodeName: nodeName, Distro: k3s, Units: tt.units, Journal: j,
+				Clock: clocktesting.NewFakePassiveClock(t0.Add(time.Second))}
+			req := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(rem)}
+			if _, err := x.Reconcile(ctx, req); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Get(ctx, req.NamespacedName, rem); err != nil {
+				t.Fatal(err)
+			}
+			s := rem.Status.Steps[0]
+			if s.Phase != tt.phase || !strings.Contains(s.Message, tt.message) {
+				t.Fatalf("step = %s %q, want %s %q", s.Phase, s.Message, tt.phase, tt.message)
+			}
+			if len(tt.units.restarts) != tt.restarts {
+				t.Fatalf("%d restarts, want %d", len(tt.units.restarts), tt.restarts)
+			}
+
+			// A second reconcile changes nothing and restarts nothing.
+			if _, err := x.Reconcile(ctx, req); err != nil {
+				t.Fatal(err)
+			}
+			if len(tt.units.restarts) != tt.restarts {
+				t.Fatal("a second reconcile restarted again")
+			}
+			if tt.restarts > 0 {
+				acts, _ := j.Actions()
+				if a := acts[journal.ActionKey(remUID, stepName)]; !a.Started || !a.Ended {
+					t.Fatalf("journal action = %+v", a)
+				}
+			}
+		})
+	}
+}
+
+func TestExecutorRestartError(t *testing.T) {
+	k3s, _ := distro.Get(distro.K3s)
+	units := &fakeUnits{state: systemd.State{LoadState: "loaded"}}
+	j, _ := openJournal(t)
+	x := &Executor{NodeName: nodeName, Distro: k3s, Units: units, Journal: j, Clock: clocktesting.NewFakePassiveClock(t0)}
+	start := metav1.NewTime(t0)
+	rem := &kur8iov1alpha1.Remediation{UID: "u"}
+	s := &kur8iov1alpha1.StepStatus{Name: stepName, Phase: kur8iov1alpha1.StepRunning, StartTime: &start}
+	spec := &kur8iov1alpha1.Step{Action: kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRestartSystemdUnit,
+		RestartSystemdUnit: &kur8iov1alpha1.RestartSystemdUnitAction{Unit: unitName}}}
+	x.Units = &failingUnits{fakeUnits: units}
+	if err := x.runStep(context.Background(), rem, s, spec); err != nil {
+		t.Fatal(err)
+	}
+	if s.Phase != kur8iov1alpha1.StepFailed || !strings.Contains(s.Message, "job failed") {
+		t.Fatalf("step = %+v", s)
+	}
+	acts, _ := j.Actions()
+	if a := acts[journal.ActionKey("u", stepName)]; a.Error == "" {
+		t.Fatalf("journal did not record the error: %+v", a)
+	}
+}
+
+type failingUnits struct{ *fakeUnits }
+
+func (f *failingUnits) Restart(context.Context, string) error { return errors.New("job failed") }
+
+func readKinds(t *testing.T, dir string) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, journal.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
+		var e journal.Entry
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, e.Kind)
+	}
+	return out
+}

@@ -1,0 +1,171 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/fields"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/rest"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/config"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
+	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+
+	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+	"github.com/mnorrsken/kur8io/internal/agent/journal"
+	"github.com/mnorrsken/kur8io/internal/agent/store"
+	"github.com/mnorrsken/kur8io/internal/incident"
+)
+
+// Backoff between manager starts while the API server is unreachable.
+const (
+	minRetry = 5 * time.Second
+	maxRetry = 2 * time.Minute
+)
+
+// Agent wires the pieces together.
+type Agent struct {
+	NodeName string
+	Scheme   *runtime.Scheme
+	Config   *rest.Config
+	Store    *store.Store
+	Journal  *journal.Journal
+	Runner   *Runner
+	Executor *Executor
+}
+
+// RunAPI runs a controller-runtime manager for the API side: it keeps the
+// store up to date and runs the executor. If the manager cannot start or
+// stops, the runner loses its client and a new manager is started after a
+// backoff. The runner keeps probing all along.
+func (a *Agent) RunAPI(ctx context.Context) error {
+	log := logf.FromContext(ctx)
+	wait := minRetry
+	for {
+		mgr, err := a.newManager()
+		if err == nil {
+			err = mgr.Start(ctx)
+		}
+		a.Runner.SetClient(nil)
+		if ctx.Err() != nil {
+			return nil
+		}
+		log.Error(err, "API side stopped; retrying", "after", wait)
+		_ = a.Journal.Append(journal.Entry{Kind: journal.KindAPIDown, Error: fmt.Sprint(err)})
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(wait):
+		}
+		wait = min(wait*2, maxRetry)
+	}
+}
+
+func (a *Agent) newManager() (manager.Manager, error) {
+	mine := labels.SelectorFromSet(labels.Set{incident.LabelNode: a.NodeName})
+	mgr, err := ctrl.NewManager(a.Config, ctrl.Options{
+		Scheme:                 a.Scheme,
+		Metrics:                metricsserver.Options{BindAddress: "0"},
+		HealthProbeBindAddress: "0",
+		// Give up on a cache that cannot sync, so RunAPI can start over.
+		Controller: ctrlConfig(),
+		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
+			&kur8iov1alpha1.Remediation{}: {Field: fields.OneTermEqualSelector("spec.nodeName", a.NodeName)},
+			&kur8iov1alpha1.Incident{}:    {Label: mine},
+			&corev1.Node{}:                {Field: fields.OneTermEqualSelector("metadata.name", a.NodeName)},
+		}},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("creating manager: %w", err)
+	}
+	a.Executor.Client = mgr.GetClient()
+	a.Executor.Recorder = mgr.GetEventRecorder("kur8io-agent")
+	if err := a.Executor.SetupWithManager(mgr); err != nil {
+		return nil, err
+	}
+
+	// Checks and the node go into the store on every change.
+	err = ctrl.NewControllerManagedBy(mgr).
+		Named("agent-sync").
+		For(&kur8iov1alpha1.Check{}).
+		Watches(&corev1.Node{}, handler.EnqueueRequestsFromMapFunc(func(context.Context, client.Object) []reconcile.Request {
+			return []reconcile.Request{{}}
+		})).
+		Complete(reconcile.Func(func(ctx context.Context, _ reconcile.Request) (reconcile.Result, error) {
+			return reconcile.Result{}, a.sync(ctx, mgr.GetClient())
+		}))
+	if err != nil {
+		return nil, err
+	}
+
+	// After the caches have synced, the runner may write to the API.
+	err = mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
+		a.Runner.SetClient(mgr.GetClient())
+		<-ctx.Done()
+		return nil
+	}))
+	return mgr, err
+}
+
+func (a *Agent) sync(ctx context.Context, c client.Client) error {
+	var checks kur8iov1alpha1.CheckList
+	if err := c.List(ctx, &checks); err != nil {
+		return err
+	}
+	var errs []error
+	if err := a.Store.SetChecks(checks.Items); err != nil {
+		errs = append(errs, err)
+	}
+	var node corev1.Node
+	if err := c.Get(ctx, client.ObjectKey{Name: a.NodeName}, &node); err == nil {
+		if err := a.Store.SetNode(&node); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// HealthHandler serves /healthz and /readyz from the runner's heartbeat, so
+// the agent stays live while the API server is down.
+func (a *Agent) HealthHandler() http.Handler {
+	mux := http.NewServeMux()
+	ok := func(w http.ResponseWriter, _ *http.Request) {
+		if time.Since(a.Runner.Heartbeat()) > 30*time.Second {
+			http.Error(w, "the probe loop is stuck", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte("ok"))
+	}
+	mux.HandleFunc("/healthz", ok)
+	mux.HandleFunc("/readyz", ok)
+	return mux
+}
+
+func ctrlConfig() config.Controller {
+	return config.Controller{CacheSyncTimeout: time.Minute}
+}

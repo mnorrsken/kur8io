@@ -38,6 +38,9 @@ import (
 const (
 	LabelCheck       = "kur8io.nlforge.se/check"
 	LabelFingerprint = "kur8io.nlforge.se/fingerprint"
+	// LabelNode is set when the incident has a node. The node agent caches
+	// only its own node's incidents by this label.
+	LabelNode = "kur8io.nlforge.se/node"
 )
 
 // maxHistory matches the CRD's maxItems on status.history.
@@ -165,6 +168,9 @@ func create(ctx context.Context, c client.Client, check *kur8iov1alpha1.Check, o
 			Target:      o.Target,
 			NodeName:    o.NodeName,
 		},
+	}
+	if o.NodeName != "" {
+		inc.Labels[LabelNode] = o.NodeName
 	}
 	err := c.Create(ctx, inc)
 	if apierrors.IsAlreadyExists(err) {

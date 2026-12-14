@@ -1,0 +1,49 @@
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: agent-role
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - nodes
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - events.k8s.io
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - kur8io.nlforge.se
+  resources:
+  - checks
+  - remediations
+  - runbooks
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - kur8io.nlforge.se
+  resources:
+  - incidents
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+- apiGroups:
+  - kur8io.nlforge.se
+  resources:
+  - incidents/status
+  - remediations/status
+  verbs:
+  - get
+  - patch
+  - update

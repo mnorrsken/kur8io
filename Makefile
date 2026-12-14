@@ -53,7 +53,8 @@ help: ## Display this help.
 
 .PHONY: manifests
 manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.
-	"$(CONTROLLER_GEN)" rbac:roleName=manager-role crd webhook paths="./..." output:crd:artifacts:config=config/crd/bases
+	"$(CONTROLLER_GEN)" rbac:roleName=manager-role crd webhook paths="./api/...;./internal/controller/..." output:crd:artifacts:config=config/crd/bases
+	"$(CONTROLLER_GEN)" rbac:roleName=agent-role paths="./internal/agent/..." output:rbac:artifacts:config=config/rbac/agent
 
 .PHONY: generate
 generate: controller-gen ## Generate code containing DeepCopy, DeepCopyInto, and DeepCopyObject method implementations.
@@ -112,11 +113,12 @@ verify: test lint vuln helm-lint build ## The full local gate: tests, lint, vuln
 CHART ?= charts/kur8io
 
 .PHONY: helm-sync
-helm-sync: manifests ## Copy the generated CRDs and manager role into the chart. The generated files are the source of truth.
+helm-sync: manifests ## Copy the generated CRDs and the manager and agent roles into the chart. The generated files are the source of truth.
 	@mkdir -p $(CHART)/crds $(CHART)/files
 	rm -f $(CHART)/crds/*.yaml
 	cp config/crd/bases/*.yaml $(CHART)/crds/
 	cp config/rbac/role.yaml $(CHART)/files/manager-role.yaml
+	cp config/rbac/agent/role.yaml $(CHART)/files/agent-role.yaml
 
 .PHONY: helm-lint
 helm-lint: helm-sync ## Lint the chart and check that it renders.
@@ -138,8 +140,9 @@ lint-config: golangci-lint ## Verify golangci-lint linter configuration
 ##@ Build
 
 .PHONY: build
-build: manifests generate fmt vet ## Build manager binary.
+build: manifests generate fmt vet ## Build the manager and agent binaries.
 	go build -trimpath -ldflags '$(LDFLAGS)' -o bin/manager ./cmd/manager
+	go build -trimpath -ldflags '$(LDFLAGS)' -o bin/agent ./cmd/agent
 
 .PHONY: run
 run: manifests generate fmt vet ## Run a controller from your host.

@@ -60,8 +60,6 @@ const (
 
 // Defaults when a field is unset.
 const (
-	defaultStepTimeout       = 5 * time.Minute
-	defaultDrainTimeout      = 10 * time.Minute
 	defaultVerificationDelay = 30 * time.Second
 	defaultCheckInterval     = 30 * time.Second
 	// waitRetry is how often a remediation that waits with no known end
@@ -364,10 +362,10 @@ func (r *RemediationReconciler) continueStep(ctx context.Context, ru *run, s *ku
 	spec *kur8iov1alpha1.Step) (ctrl.Result, bool) {
 	rem, now := ru.rem, ru.now
 	t := metav1.NewTime(now)
-	deadline := s.StartTime.Add(stepTimeout(spec))
+	deadline := s.StartTime.Add(actions.StepTimeout(spec))
 	if !now.Before(deadline) {
 		s.Phase, s.CompletionTime = kur8iov1alpha1.StepFailed, &t
-		s.Message = cut(fmt.Sprintf("timed out after %s; last: %s", stepTimeout(spec), s.Message), 1024)
+		s.Message = cut(fmt.Sprintf("timed out after %s; last: %s", actions.StepTimeout(spec), s.Message), 1024)
 		countStep(spec, s, rem.Spec.DryRun)
 		return ctrl.Result{}, true
 	}
@@ -727,19 +725,6 @@ func findStep(rb *kur8iov1alpha1.Runbook, name kur8iov1alpha1.RuleName) *kur8iov
 		}
 	}
 	return nil
-}
-
-func stepTimeout(s *kur8iov1alpha1.Step) time.Duration {
-	if s.Action.Type == kur8iov1alpha1.ActionDrain {
-		if s.Action.Drain != nil && s.Action.Drain.Timeout.Duration > 0 {
-			return s.Action.Drain.Timeout.Duration
-		}
-		return defaultDrainTimeout
-	}
-	if s.Timeout.Duration > 0 {
-		return s.Timeout.Duration
-	}
-	return defaultStepTimeout
 }
 
 // stepsDone is when the last step ended.
