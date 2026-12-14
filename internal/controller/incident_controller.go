@@ -40,6 +40,7 @@ import (
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/engine"
 	"github.com/mnorrsken/kur8io/internal/incident"
+	"github.com/mnorrsken/kur8io/internal/metrics"
 	"github.com/mnorrsken/kur8io/internal/safety"
 )
 
@@ -352,9 +353,14 @@ func undiagnosed(st *kur8iov1alpha1.IncidentStatus, now time.Time, reason kur8io
 	incident.SetPhase(st, now, kur8iov1alpha1.IncidentUndiagnosed, msg)
 }
 
-// recordPhase emits an Event when the phase changed.
+// recordPhase counts a phase change and emits an Event for it.
 func (r *IncidentReconciler) recordPhase(before, after *kur8iov1alpha1.Incident) {
-	if r.Recorder == nil || before.Status.Phase == after.Status.Phase {
+	if before.Status.Phase == after.Status.Phase {
+		return
+	}
+	metrics.IncidentTransitions.WithLabelValues(string(after.Spec.Domain), string(after.Status.Phase),
+		string(after.Status.UndiagnosedReason)).Inc()
+	if r.Recorder == nil {
 		return
 	}
 	h := after.Status.History

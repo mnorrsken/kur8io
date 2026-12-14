@@ -79,6 +79,10 @@ const (
 	// ConditionReady is True when an object's spec is valid and its CEL
 	// expressions compile.
 	ConditionReady = "Ready"
+	// ConditionProgressing on a Remediation explains its phase: True while
+	// it moves on, False when it waits or has ended. The reason and message
+	// say why.
+	ConditionProgressing = "Progressing"
 )
 
 // PauseAnnotation on a Node, a Namespace or the Policy stops all actions on

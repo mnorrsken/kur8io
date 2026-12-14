@@ -20,12 +20,14 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clocktesting "k8s.io/utils/clock/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+	"github.com/mnorrsken/kur8io/internal/metrics"
 )
 
 var _ = Describe("Incident Controller", func() {
@@ -63,9 +65,12 @@ var _ = Describe("Incident Controller", func() {
 	}
 
 	It("is Undiagnosed with NoMatch when no runbook matches", func() {
+		counter := metrics.IncidentTransitions.WithLabelValues(testDomain, "Undiagnosed", "NoMatch")
+		before := testutil.ToFloat64(counter)
 		inc := reconcileIncident(faultyIncident(ctx, "inc-nomatch", "nomatch-check", testT0))
 		Expect(inc.Status.Phase).To(Equal(kur8iov1alpha1.IncidentUndiagnosed))
 		Expect(inc.Status.UndiagnosedReason).To(Equal(kur8iov1alpha1.UndiagnosedNoMatch))
+		Expect(testutil.ToFloat64(counter)).To(Equal(before + 1))
 	})
 
 	It("ignores runbooks whose diagnosis.when is false, or which are not Ready", func() {

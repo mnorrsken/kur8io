@@ -1,12 +1,18 @@
 Kuratio {{ .Chart.AppVersion }} is installed in namespace {{ .Release.Namespace }}.
 
-This is a pre-alpha build: the five CRDs and the controller are in place, but
-the controllers do not detect or repair anything yet. Nothing in the cluster is
-changed by this release.
+This is a pre-alpha build. Every domain starts in observe: Kuratio records
+incidents and diagnoses but changes nothing until the cluster Policy sets a
+domain to suggest or enforce.
 
 Check that the controller is running:
 
   kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
+
+{{- if .Values.metrics.enabled }}
+Metrics are served over HTTPS on port {{ .Values.metrics.port }} of service
+{{ include "kur8io.fullname" . }}-metrics. A scraper needs the
+{{ include "kur8io.fullname" . }}-metrics-reader ClusterRole.
+{{- end }}
 
 CRDs are installed from the chart's crds/ folder on first install only. Helm
 does not upgrade or delete them; apply them by hand after an upgrade that

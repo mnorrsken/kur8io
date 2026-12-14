@@ -20,6 +20,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -30,6 +31,7 @@ import (
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/engine"
 	"github.com/mnorrsken/kur8io/internal/incident"
+	"github.com/mnorrsken/kur8io/internal/metrics"
 )
 
 func newEngine() *engine.Engine {
@@ -147,7 +149,9 @@ var _ = Describe("Check Controller", func() {
 		DeferCleanup(k8sClient.Delete, ctx, c)
 
 		By("the first run creates an incident for the bad object only")
+		runs := metrics.CheckRuns.WithLabelValues(c.Name, string(kur8iov1alpha1.CheckFault))
 		Expect(reconcileCheck(c.Name).RequeueAfter).To(Equal(30 * time.Second))
+		Expect(testutil.ToFloat64(runs)).To(Equal(1.0))
 		got := getCheck(c.Name)
 		Expect(got.Status.LastResult).To(Equal(kur8iov1alpha1.CheckFault))
 		Expect(got.Status.LastRunTime.Time).To(BeTemporally("==", clk.Now()))
@@ -203,6 +207,7 @@ var _ = Describe("Check Controller", func() {
 
 		reconcileCheck(c.Name)
 		Expect(getCheck(c.Name).Status.LastResult).To(Equal(kur8iov1alpha1.CheckError))
+		Expect(testutil.ToFloat64(metrics.CheckEvaluationErrors.WithLabelValues(c.Name))).To(Equal(1.0))
 		var list kur8iov1alpha1.IncidentList
 		Expect(k8sClient.List(ctx, &list, client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
 		Expect(list.Items).To(BeEmpty())

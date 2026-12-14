@@ -12,9 +12,10 @@ the page for the area you touch first. Cross-repo conventions are wiki skills
 
 ## Build and test
 
-- `make test` (envtest) before every commit; `make verify` adds lint, govulncheck,
-  chart lint and build.
+- `make test` (envtest) first; `make verify` adds lint, vuln, chart and build.
 - Kubebuilder v4 layout, but the manager is `cmd/manager`, not `cmd/main.go`.
+- Metrics (`internal/metrics`) use client_golang on controller-runtime's
+  `/metrics`, not the hand-rolled exposition of the wiki skill (user, 2026-12-14).
 - `charts/kur8io/crds/` and `files/manager-role.yaml` are copies made by
   `make helm-sync`; change the Go markers, never the copies.
 - Release: a `v*` tag runs `release.yml` (image and chart to ghcr). CHANGELOG
@@ -25,9 +26,8 @@ the page for the area you touch first. Cross-repo conventions are wiki skills
 | Item | Value |
 | --- | --- |
 | Name / handle | Kuratio / `kur8io` |
-| Repository | `github.com/mnorrsken/kur8io` |
+| Repository / license | `github.com/mnorrsken/kur8io`, Apache-2.0 |
 | API group | `kur8io.nlforge.se`, starting at `v1alpha1` |
-| License | Apache-2.0 |
 | Stack | Go, controller-runtime (kubebuilder v4 layout), CEL |
 | Distributions, milestone 1 | kubeadm and k3s (proposed, not yet decided) |
 | CNI plugins, milestone 1 | Flannel and Cilium |

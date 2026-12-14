@@ -32,6 +32,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	crmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
@@ -39,6 +40,7 @@ import (
 	"github.com/mnorrsken/kur8io/internal/actions"
 	"github.com/mnorrsken/kur8io/internal/controller"
 	"github.com/mnorrsken/kur8io/internal/engine"
+	"github.com/mnorrsken/kur8io/internal/metrics"
 	"github.com/mnorrsken/kur8io/internal/version"
 	// +kubebuilder:scaffold:imports
 )
@@ -170,6 +172,20 @@ func main() {
 	}
 	clk := clock.RealClock{}
 	recorder := mgr.GetEventRecorder("kur8io")
+
+	// Kuratio's gauges, served on the same /metrics endpoint. Only the leader
+	// reports them.
+	crmetrics.Registry.MustRegister(&metrics.State{
+		Reader: mgr.GetClient(),
+		Leader: func() bool {
+			select {
+			case <-mgr.Elected():
+				return true
+			default:
+				return false
+			}
+		},
+	})
 
 	if err := (&controller.CheckReconciler{
 		Client:     mgr.GetClient(),

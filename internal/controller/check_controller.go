@@ -39,6 +39,7 @@ import (
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/engine"
 	"github.com/mnorrsken/kur8io/internal/incident"
+	"github.com/mnorrsken/kur8io/internal/metrics"
 )
 
 // DefaultMaxObjects caps how many objects one Kubernetes-source check
@@ -110,8 +111,10 @@ func (r *CheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		}
 		res, err := r.run(ctx, &chk, gvk, now)
 		if err != nil {
+			metrics.CheckRuns.WithLabelValues(chk.Name, string(kur8iov1alpha1.CheckError)).Inc()
 			return ctrl.Result{}, err
 		}
+		metrics.CheckRuns.WithLabelValues(chk.Name, string(res)).Inc()
 		t := metav1.NewTime(now)
 		chk.Status.LastRunTime = &t
 		chk.Status.LastResult = res
@@ -216,6 +219,9 @@ func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gv
 	}
 	if err := incident.Apply(ctx, r.Client, now, chk, obs, complete); err != nil {
 		return kur8iov1alpha1.CheckError, err
+	}
+	if errCount > 0 {
+		metrics.CheckEvaluationErrors.WithLabelValues(chk.Name).Add(float64(errCount))
 	}
 	if errCount > 0 && r.Recorder != nil {
 		r.Recorder.Eventf(chk, nil, corev1.EventTypeWarning, EventEvaluationFailed, "Evaluate",

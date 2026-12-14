@@ -41,6 +41,19 @@ nodeSelector: {}
 tolerations: []
 affinity: {}
 
+# Prometheus metrics: controller-runtime's and Kuratio's own (kur8io_*),
+# served over HTTPS with a self-signed certificate. A scraper needs a token
+# that may GET /metrics; bind it to the <fullname>-metrics-reader ClusterRole
+# (kube-prometheus-stack's Prometheus already has this right).
+metrics:
+  enabled: false
+  port: 8443
+  serviceMonitor:
+    # Needs the Prometheus Operator CRDs.
+    enabled: false
+    interval: 30s
+    labels: {}
+
 # Kuratio-specific settings.
 manager:
   # Leader election lets more than one replica run safely.

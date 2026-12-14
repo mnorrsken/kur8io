@@ -32,6 +32,8 @@ import (
 	"github.com/google/cel-go/common/types/ref"
 	"k8s.io/apimachinery/pkg/util/version"
 	"k8s.io/apiserver/pkg/cel/environment"
+
+	"github.com/mnorrsken/kur8io/internal/metrics"
 )
 
 // Kind says where an expression is used, which decides the variables it sees.
@@ -178,11 +180,35 @@ func (e *Engine) eval(ctx context.Context, kind Kind, expr string, vars map[stri
 	}
 	ctx, cancel := context.WithTimeout(ctx, e.timeout)
 	defer cancel()
+	start := time.Now()
 	val, _, err := prg.ContextEval(ctx, vars)
+	result := "ok"
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		result = "timeout"
+	case err != nil:
+		result = "error"
+	}
+	metrics.CELEvaluations.WithLabelValues(kind.label(), result).Observe(time.Since(start).Seconds())
 	if err != nil {
 		return nil, fmt.Errorf("evaluating %s expression: %w", kind, err)
 	}
 	return val, nil
+}
+
+// label is the kind's metric label value.
+func (k Kind) label() string {
+	switch k {
+	case KindCheckKubernetes:
+		return "check_kubernetes"
+	case KindCheckNode:
+		return "check_node"
+	case KindDiagnosis:
+		return "diagnosis"
+	case KindPrecondition:
+		return "precondition"
+	}
+	return "unknown"
 }
 
 func (e *Engine) program(kind Kind, expr string) (cel.Program, error) {

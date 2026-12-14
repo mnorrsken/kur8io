@@ -20,6 +20,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -29,6 +30,7 @@ import (
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/actions"
+	"github.com/mnorrsken/kur8io/internal/metrics"
 	"github.com/mnorrsken/kur8io/internal/safety"
 )
 
@@ -66,7 +68,7 @@ var _ = Describe("Remediation Controller", func() {
 		return res
 	}
 	progress := func(rem *kur8iov1alpha1.Remediation) *metav1.Condition {
-		return meta.FindStatusCondition(rem.Status.Conditions, ConditionProgressing)
+		return meta.FindStatusCondition(rem.Status.Conditions, kur8iov1alpha1.ConditionProgressing)
 	}
 	// newRemediation creates a remediation of rb for inc.
 	newRemediation := func(name string, inc *kur8iov1alpha1.Incident, rb *kur8iov1alpha1.Runbook,
@@ -100,7 +102,10 @@ var _ = Describe("Remediation Controller", func() {
 		rb := readyRunbook(ctx, "rem-observe", "rem-observe-check", nil)
 		inc := faultyIncident(ctx, "rem-observe-inc", "rem-observe-check", testT0)
 		rem := newRemediation("rem-observe", inc, rb, nil)
+		refused := metrics.GateFindings.WithLabelValues(string(safety.ReasonModeObserve), "Refuse")
+		before := testutil.ToFloat64(refused)
 		reconcileRem(rem)
+		Expect(testutil.ToFloat64(refused)).To(Equal(before + 1))
 		Expect(rem.Status.Phase).To(Equal(kur8iov1alpha1.RemediationSkipped))
 		Expect(progress(rem).Reason).To(Equal(string(safety.ReasonModeObserve)))
 	})
@@ -232,6 +237,9 @@ var _ = Describe("Remediation Controller", func() {
 		}
 		Expect(rem.Status.Phase).To(Equal(kur8iov1alpha1.RemediationFailed))
 		Expect(progress(rem).Message).To(ContainSubstring("verification failed 2 times"))
+		Expect(testutil.ToFloat64(metrics.Verifications.WithLabelValues(rb.Name, "fail"))).To(Equal(2.0))
+		Expect(testutil.ToFloat64(metrics.Remediations.WithLabelValues(rb.Name, "Failed", "false"))).To(Equal(1.0))
+		Expect(testutil.ToFloat64(metrics.BreakersOpened.WithLabelValues(rb.Name))).To(Equal(1.0))
 		Expect(breakers(rb)).To(ConsistOf(HaveField("Failures", int32(1))))
 		Expect(rb.Status.Breakers[0].Open).To(BeTrue())
 		Expect(rb.Status.Breakers[0].Target).To(Equal(safety.TargetKey(inc.Spec.Target)))
@@ -324,8 +332,11 @@ var _ = Describe("Remediation Controller", func() {
 		inc.Spec.Target.Name, inc.Spec.NodeName = n.Name, n.Name
 		create(ctx, inc)
 		rem := newRemediation("rem-drain", inc, rb, func(rem *kur8iov1alpha1.Remediation) { rem.Spec.DryRun = true })
+		steps := metrics.Steps.WithLabelValues("Drain", "Succeeded", "true")
+		before := testutil.ToFloat64(steps)
 
 		reconcileRem(rem)
+		Expect(testutil.ToFloat64(steps)).To(Equal(before + 1))
 		Expect(rem.Status.Phase).To(Equal(kur8iov1alpha1.RemediationSucceeded))
 		Expect(rem.Status.Steps[0].Message).To(Equal("dry run: would evict 1 pods from node drain-node"))
 		Expect(progress(rem).Message).To(ContainSubstring("dry run complete"))

@@ -55,3 +55,47 @@ subjects:
     name: {{ include "kur8io.serviceAccountName" . }}
     namespace: {{ .Release.Namespace }}
 {{- end }}
+{{- if .Values.metrics.enabled }}
+---
+# The metrics endpoint checks each scraper's token with a TokenReview and its
+# right to GET /metrics with a SubjectAccessReview.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "kur8io.fullname" . }}-metrics-auth
+  labels:
+    {{- include "kur8io.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
+  - apiGroups: ["authorization.k8s.io"]
+    resources: ["subjectaccessreviews"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "kur8io.fullname" . }}-metrics-auth
+  labels:
+    {{- include "kur8io.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "kur8io.fullname" . }}-metrics-auth
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kur8io.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# Bind a scraper's service account to this role to let it read /metrics.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "kur8io.fullname" . }}-metrics-reader
+  labels:
+    {{- include "kur8io.labels" . | nindent 4 }}
+rules:
+  - nonResourceURLs: ["/metrics"]
+    verbs: ["get"]
+{{- end }}

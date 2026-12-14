@@ -42,12 +42,9 @@ import (
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/actions"
 	"github.com/mnorrsken/kur8io/internal/engine"
+	"github.com/mnorrsken/kur8io/internal/metrics"
 	"github.com/mnorrsken/kur8io/internal/safety"
 )
-
-// ConditionProgressing on a Remediation explains its phase: True while it
-// moves on, False when it waits or has ended. The reason and message say why.
-const ConditionProgressing = "Progressing"
 
 // Reasons of the Progressing condition, besides the safety-gate reasons.
 const (
@@ -322,10 +319,12 @@ func (r *RemediationReconciler) beginStep(ctx context.Context, ru *run, s *kur8i
 	ok, msg, err := r.preconditions(ctx, ru, spec)
 	if err != nil {
 		s.Phase, s.Message, s.StartTime, s.CompletionTime = kur8iov1alpha1.StepFailed, cut(err.Error(), 1024), &t, &t
+		countStep(spec, s, rem.Spec.DryRun)
 		return ctrl.Result{}, false, nil
 	}
 	if !ok {
 		s.Phase, s.Message, s.CompletionTime = kur8iov1alpha1.StepSkipped, msg, &t
+		countStep(spec, s, rem.Spec.DryRun)
 		return ctrl.Result{}, false, nil
 	}
 	s.Phase, s.StartTime, s.Message = kur8iov1alpha1.StepRunning, &t, ""
@@ -369,6 +368,7 @@ func (r *RemediationReconciler) continueStep(ctx context.Context, ru *run, s *ku
 	if !now.Before(deadline) {
 		s.Phase, s.CompletionTime = kur8iov1alpha1.StepFailed, &t
 		s.Message = cut(fmt.Sprintf("timed out after %s; last: %s", stepTimeout(spec), s.Message), 1024)
+		countStep(spec, s, rem.Spec.DryRun)
 		return ctrl.Result{}, true
 	}
 	if actions.NodeSide(spec.Action.Type) {
@@ -386,6 +386,7 @@ func (r *RemediationReconciler) continueStep(ctx context.Context, ru *run, s *ku
 	})
 	if err != nil {
 		s.Phase, s.Message, s.CompletionTime = kur8iov1alpha1.StepFailed, cut(err.Error(), 1024), &t
+		countStep(spec, s, rem.Spec.DryRun)
 		return ctrl.Result{}, true
 	}
 	s.Message = cut(res.Message, 1024)
@@ -393,6 +394,7 @@ func (r *RemediationReconciler) continueStep(ctx context.Context, ru *run, s *ku
 		return ctrl.Result{RequeueAfter: min(podPoll, deadline.Sub(now))}, false
 	}
 	s.Phase, s.CompletionTime = kur8iov1alpha1.StepSucceeded, &t
+	countStep(spec, s, rem.Spec.DryRun)
 	return ctrl.Result{}, true
 }
 
@@ -420,6 +422,11 @@ func (r *RemediationReconciler) verify(ctx context.Context, ru *run) (ctrl.Resul
 	if obs != nil && !obs.Time.Before(first) && (counted == nil || obs.After(counted.Time)) {
 		st.LastVerificationTime = obs.DeepCopy()
 		st.VerificationAttempts++
+		result := "pass"
+		if inc.Status.FaultPresent {
+			result = "fail"
+		}
+		metrics.Verifications.WithLabelValues(rem.Spec.RunbookRef, result).Inc()
 		if !inc.Status.FaultPresent {
 			finish(rem, now, kur8iov1alpha1.RemediationSucceeded, ReasonSucceeded,
 				fmt.Sprintf("verification passed on run %d", st.VerificationAttempts))
@@ -504,7 +511,14 @@ func (r *RemediationReconciler) gate(ctx context.Context, ru *run) (safety.Verdi
 		return safety.Verdict{}, err
 	}
 	in.History = h
-	return safety.Check(in), nil
+	v := safety.Check(in)
+	if !rem.Spec.DryRun {
+		metrics.GateVerdicts.WithLabelValues(v.Outcome.String()).Inc()
+		for _, f := range v.Findings {
+			metrics.GateFindings.WithLabelValues(string(f.Reason), f.Outcome.String()).Inc()
+		}
+	}
+	return v, nil
 }
 
 func isControlPlane(n *corev1.Node) bool {
@@ -652,6 +666,9 @@ func (r *RemediationReconciler) recordBreaker(ctx context.Context, rem *kur8iov1
 			bs[i].Failures++
 			bs[i].LastFailureTime = done.DeepCopy()
 			opened = !bs[i].Open && bs[i].Failures >= limit
+			if opened {
+				metrics.BreakersOpened.WithLabelValues(rb.Name).Inc()
+			}
 			bs[i].Open = bs[i].Open || opened
 			bs = trimBreakers(bs)
 		default:
@@ -695,6 +712,12 @@ func trimBreakers(bs []kur8iov1alpha1.Breaker) []kur8iov1alpha1.Breaker {
 		bs = slices.Delete(bs, oldest, oldest+1)
 	}
 	return bs
+}
+
+// countStep counts a step that the controller ended. Steps the node agent
+// ends are counted by the agent.
+func countStep(spec *kur8iov1alpha1.Step, s *kur8iov1alpha1.StepStatus, dryRun bool) {
+	metrics.Steps.WithLabelValues(string(spec.Action.Type), string(s.Phase), metrics.Bool(dryRun)).Inc()
 }
 
 func findStep(rb *kur8iov1alpha1.Runbook, name kur8iov1alpha1.RuleName) *kur8iov1alpha1.Step {
@@ -745,7 +768,7 @@ func setProgress(st *kur8iov1alpha1.RemediationStatus, gen int64, status metav1.
 		reason = ReasonBlocked
 	}
 	meta.SetStatusCondition(&st.Conditions, metav1.Condition{
-		Type:               ConditionProgressing,
+		Type:               kur8iov1alpha1.ConditionProgressing,
 		Status:             status,
 		Reason:             reason,
 		Message:            cut(msg, maxConditionMessage),
@@ -755,7 +778,7 @@ func setProgress(st *kur8iov1alpha1.RemediationStatus, gen int64, status metav1.
 
 // phaseMessage is the Progressing message, for the incident's history.
 func phaseMessage(conds []metav1.Condition) string {
-	if c := meta.FindStatusCondition(conds, ConditionProgressing); c != nil {
+	if c := meta.FindStatusCondition(conds, kur8iov1alpha1.ConditionProgressing); c != nil {
 		return c.Message
 	}
 	return ""
@@ -785,9 +808,16 @@ func retryAfter(v safety.Verdict, now time.Time) time.Duration {
 	return max(v.RetryAt.Sub(now), time.Second)
 }
 
-// recordPhase emits an Event when the phase changed.
+// recordPhase counts a phase change and emits an Event for it.
 func (r *RemediationReconciler) recordPhase(before, after *kur8iov1alpha1.Remediation) {
-	if r.Recorder == nil || before.Status.Phase == after.Status.Phase {
+	if before.Status.Phase == after.Status.Phase {
+		return
+	}
+	if terminal(after.Status.Phase) {
+		metrics.Remediations.WithLabelValues(after.Spec.RunbookRef, string(after.Status.Phase),
+			metrics.Bool(after.Spec.DryRun)).Inc()
+	}
+	if r.Recorder == nil {
 		return
 	}
 	typ := corev1.EventTypeNormal
