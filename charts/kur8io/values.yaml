@@ -76,6 +76,13 @@ agent:
   stateDir: /var/lib/kur8io
   logLevel: info
   priorityClassName: system-node-critical
+  # The runtime's default AppArmor profile blocks D-Bus, so the agent could
+  # not read or restart systemd units. Unconfined lifts that; capabilities
+  # stay dropped and seccomp stays RuntimeDefault. To confine it, load a
+  # profile on the nodes that allows D-Bus to org.freedesktop.systemd1 and set
+  # {type: Localhost, localhostProfile: <name>}. Empty keeps the default.
+  appArmorProfile:
+    type: Unconfined
   resources:
     requests:
       cpu: 10m
