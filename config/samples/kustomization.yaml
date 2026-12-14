@@ -1,0 +1,8 @@
+## Append samples of your project ##
+resources:
+- kur8io_v1alpha1_check.yaml
+- kur8io_v1alpha1_runbook.yaml
+- kur8io_v1alpha1_incident.yaml
+- kur8io_v1alpha1_remediation.yaml
+- kur8io_v1alpha1_policy.yaml
+# +kubebuilder:scaffold:manifestskustomizesamples

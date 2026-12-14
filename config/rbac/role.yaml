@@ -1,0 +1,44 @@
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: manager-role
+rules:
+- apiGroups:
+  - kur8io.nlforge.se
+  resources:
+  - checks
+  - incidents
+  - policies
+  - remediations
+  - runbooks
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - kur8io.nlforge.se
+  resources:
+  - checks/finalizers
+  - incidents/finalizers
+  - policies/finalizers
+  - remediations/finalizers
+  - runbooks/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - kur8io.nlforge.se
+  resources:
+  - checks/status
+  - incidents/status
+  - policies/status
+  - remediations/status
+  - runbooks/status
+  verbs:
+  - get
+  - patch
+  - update
