@@ -38,8 +38,7 @@ the page for the area you touch first. Cross-repo conventions are wiki skills
   incidents, matches rules, schedules remediations, enforces policy.
 - **Node agent**: DaemonSet on every node. Node-local probes and actions
   (kubelet, runtime, CNI config, systemd units).
-- **Plugins**: gRPC over a Unix socket, interface `v1alpha1`. Built-in domains
-  use the same interface as third-party plugins.
+- **Plugins**: gRPC over a Unix socket (`v1alpha1`); built-ins use it too.
 - Controller and agent run on host networking, to survive broken pod networking.
 - Stages per incident, each an interface: detect, diagnose, remediate, verify.
 - Distribution adapters hide how components run (kubeadm, k3s, OpenShift).
@@ -64,8 +63,7 @@ the page for the area you touch first. Cross-repo conventions are wiki skills
   after repeated failed verifications and escalates.
 - **Ownership:** never patch resources managed by GitOps or another operator.
   Prefer actions that do not change desired state (restarts).
-- **Pause:** a maintenance window or pause annotation stops all actions on a
-  node, namespace or cluster.
+- **Pause:** a maintenance window or pause annotation stops all actions.
 - **Dry run** for every action. **Verify** after every action.
 - **Audit:** Events, incident history, Prometheus metrics, agent journal.
 - **Least privilege:** no cluster-admin; one ServiceAccount and RBAC per
@@ -97,3 +95,5 @@ bundle and a notification (webhook or Alertmanager), then waits for a human.
 - Soak period before a domain may move to `enforce`.
 
 If work needs one settled, ask. Record decisions on wiki `Kuratio`, then here.
+Record each implementation choice, with its reason, on wiki `Kuratio
+Implementation Notes` in the same step that makes it.
