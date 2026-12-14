@@ -1,9 +1,19 @@
+# Remediations are created by the controller. This sample shows the shape;
+# a human sets spec.approval when the remediation waits for approval.
 apiVersion: kur8io.nlforge.se/v1alpha1
 kind: Remediation
 metadata:
   labels:
     app.kubernetes.io/name: kur8io
     app.kubernetes.io/managed-by: kustomize
-  name: remediation-sample
+  name: kubelet-healthz-worker-1-1
 spec:
-  # TODO(user): Add fields here
+  incidentRef: kubelet-healthz-worker-1
+  runbookRef: restart-kubelet
+  runbookGeneration: 1
+  risk: low
+  target:
+    kind: Node
+    name: worker-1
+  nodeName: worker-1
+  dryRun: true

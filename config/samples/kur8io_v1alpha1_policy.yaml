@@ -4,6 +4,19 @@ metadata:
   labels:
     app.kubernetes.io/name: kur8io
     app.kubernetes.io/managed-by: kustomize
-  name: policy-sample
+  name: cluster
 spec:
-  # TODO(user): Add fields here
+  defaultMode: observe
+  domains:
+  - name: node
+    mode: suggest
+  rateLimits:
+    maxActionsPerHour: 6
+  maintenanceWindows:
+  - name: weekly-patching
+    schedule: "0 2 * * 0"
+    duration: 3h
+  exclusions:
+    nodeSelector:
+      matchLabels:
+        kur8io.nlforge.se/exclude: "true"

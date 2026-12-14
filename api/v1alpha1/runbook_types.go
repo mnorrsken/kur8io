@@ -21,38 +21,247 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-// EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
-// NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
+// ActionType is one of the typed action primitives. There is no primitive
+// that runs a free-form command.
+// +kubebuilder:validation:Enum=RestartPod;RolloutRestart;RestartSystemdUnit;Cordon;Drain
+type ActionType string
 
-// RunbookSpec defines the desired state of Runbook
-type RunbookSpec struct {
-	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
-	// The following markers will use OpenAPI v3 schema to validate the value
-	// More info: https://book.kubebuilder.io/reference/markers/crd-validation.html
+const (
+	ActionRestartPod         ActionType = "RestartPod"
+	ActionRolloutRestart     ActionType = "RolloutRestart"
+	ActionRestartSystemdUnit ActionType = "RestartSystemdUnit"
+	ActionCordon             ActionType = "Cordon"
+	ActionDrain              ActionType = "Drain"
+)
 
-	// foo is an example field of Runbook. Edit runbook_types.go to remove/update
+// Action is one typed action and its parameters. Only the parameters of the
+// chosen type may be set.
+// +kubebuilder:validation:XValidation:rule="!has(self.restartPod) || self.type == 'RestartPod'",message="restartPod is only allowed for type RestartPod"
+// +kubebuilder:validation:XValidation:rule="(self.type == 'RolloutRestart') == has(self.rolloutRestart)",message="rolloutRestart is required for type RolloutRestart and not allowed otherwise"
+// +kubebuilder:validation:XValidation:rule="(self.type == 'RestartSystemdUnit') == has(self.restartSystemdUnit)",message="restartSystemdUnit is required for type RestartSystemdUnit and not allowed otherwise"
+// +kubebuilder:validation:XValidation:rule="!has(self.drain) || self.type == 'Drain'",message="drain is only allowed for type Drain"
+type Action struct {
+	// type of the action.
+	// +required
+	Type ActionType `json:"type"`
+
+	// restartPod deletes pods so their controller recreates them. Without
+	// it, the incident's target pod is restarted.
 	// +optional
-	Foo *string `json:"foo,omitempty"`
+	RestartPod *RestartPodAction `json:"restartPod,omitempty"`
+
+	// rolloutRestart restarts a workload the way kubectl rollout restart does.
+	// +optional
+	RolloutRestart *RolloutRestartAction `json:"rolloutRestart,omitempty"`
+
+	// restartSystemdUnit restarts a unit on the incident's node through the
+	// node agent. The agent refuses units outside its allowlist.
+	// +optional
+	RestartSystemdUnit *RestartSystemdUnitAction `json:"restartSystemdUnit,omitempty"`
+
+	// drain evicts the pods on the incident's node. Drain cordons first.
+	// +optional
+	Drain *DrainAction `json:"drain,omitempty"`
+}
+
+// RestartPodAction selects the pods to restart.
+type RestartPodAction struct {
+	// namespace of the pods.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	Namespace string `json:"namespace"`
+
+	// labelSelector selects the pods.
+	// +required
+	LabelSelector metav1.LabelSelector `json:"labelSelector"`
+
+	// onIncidentNode limits the pods to the incident's node. Pods are
+	// restarted one at a time.
+	// +optional
+	// +kubebuilder:default=true
+	OnIncidentNode *bool `json:"onIncidentNode,omitempty"`
+}
+
+// WorkloadKind is a kind that supports a rollout restart.
+// +kubebuilder:validation:Enum=Deployment;DaemonSet;StatefulSet
+type WorkloadKind string
+
+// RolloutRestartAction names the workload to restart.
+type RolloutRestartAction struct {
+	// kind of the workload.
+	// +required
+	Kind WorkloadKind `json:"kind"`
+
+	// namespace of the workload.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	Namespace string `json:"namespace"`
+
+	// name of the workload.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	Name string `json:"name"`
+}
+
+// RestartSystemdUnitAction names the unit to restart.
+type RestartSystemdUnitAction struct {
+	// unit to restart.
+	// +required
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9@._-]{1,250}\.service$`
+	Unit string `json:"unit"`
+}
+
+// DrainAction tunes a drain.
+type DrainAction struct {
+	// timeout for the whole drain.
+	// +optional
+	// +kubebuilder:default="10m"
+	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s') && duration(self) <= duration('2h')",message="timeout must be more than 0s and at most 2h"
+	Timeout metav1.Duration `json:"timeout,omitzero"`
+
+	// deleteEmptyDirData allows evicting pods that use emptyDir volumes.
+	// +optional
+	DeleteEmptyDirData bool `json:"deleteEmptyDirData,omitempty"`
+}
+
+// Step is one action in a runbook.
+type Step struct {
+	// name of the step, unique in the runbook.
+	// +required
+	Name RuleName `json:"name"`
+
+	// action to run.
+	// +required
+	Action Action `json:"action"`
+
+	// preconditions must all be true right before the step runs, or the
+	// remediation stops. They see `incident` and `target`.
+	// +optional
+	// +kubebuilder:validation:MaxItems=8
+	Preconditions []CELExpression `json:"preconditions,omitempty"`
+
+	// timeout of the step.
+	// +optional
+	// +kubebuilder:default="5m"
+	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s') && duration(self) <= duration('2h')",message="timeout must be more than 0s and at most 2h"
+	Timeout metav1.Duration `json:"timeout,omitzero"`
+}
+
+// Diagnosis says which incidents a runbook applies to. When two runbooks with
+// different diagnoses match one incident, the incident is Undiagnosed.
+type Diagnosis struct {
+	// name of the diagnosis, such as kubelet-unresponsive.
+	// +required
+	Name RuleName `json:"name"`
+
+	// checks are the names of the Checks whose incidents this diagnosis can
+	// explain.
+	// +required
+	// +listType=set
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:MaxLength=253
+	Checks []string `json:"checks"`
+
+	// when narrows the match. It sees `incident` and `evidence`, a map of
+	// the incident's evidence. Empty means every incident of the checks.
+	// +optional
+	When CELExpression `json:"when,omitempty"`
+}
+
+// Verification says how to confirm that a remediation worked: the incident's
+// check runs again and must pass.
+type Verification struct {
+	// delay before the first verification run.
+	// +optional
+	// +kubebuilder:default="30s"
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('0s') && duration(self) <= duration('1h')",message="delay must be between 0s and 1h"
+	Delay metav1.Duration `json:"delay,omitzero"`
+
+	// retries after the first failed verification run, one check interval
+	// apart. When all fail, the incident is Undiagnosed.
+	// +optional
+	// +kubebuilder:default=3
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=10
+	Retries int32 `json:"retries,omitempty"`
+}
+
+// RunbookSpec maps a diagnosis to ordered actions.
+// +kubebuilder:validation:XValidation:rule="self.risk == 'high' || self.steps.all(s, !(s.action.type in ['Cordon', 'Drain']))",message="a runbook with a Cordon or Drain step must have risk high"
+type RunbookSpec struct {
+	// domain this runbook belongs to. The Policy sets the mode per domain.
+	// +required
+	Domain Domain `json:"domain"`
+
+	// diagnosis this runbook fixes.
+	// +required
+	Diagnosis Diagnosis `json:"diagnosis"`
+
+	// risk of the runbook. High-risk runbooks need approval in every mode.
+	// +required
+	Risk Risk `json:"risk"`
+
+	// steps run in order. A failed step stops the remediation.
+	// +required
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=16
+	Steps []Step `json:"steps"`
+
+	// verification after the last step.
+	// +optional
+	// +kubebuilder:default={}
+	Verification Verification `json:"verification,omitzero"`
+
+	// cooldown is the least time between two runs of this runbook on the
+	// same target.
+	// +optional
+	// +kubebuilder:default="30m"
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1m') && duration(self) <= duration('168h')",message="cooldown must be between 1m and 168h"
+	Cooldown metav1.Duration `json:"cooldown,omitzero"`
+}
+
+// Breaker is the circuit-breaker state of this runbook for one target.
+type Breaker struct {
+	// target key, kind/namespace/name.
+	// +required
+	// +kubebuilder:validation:MaxLength=400
+	Target string `json:"target"`
+
+	// failures counts failed verifications in a row.
+	// +required
+	Failures int32 `json:"failures"`
+
+	// open is true when the runbook is disabled for this target.
+	// +optional
+	Open bool `json:"open,omitempty"`
+
+	// lastFailureTime is the time of the last failed verification.
+	// +optional
+	LastFailureTime *metav1.Time `json:"lastFailureTime,omitempty"`
 }
 
 // RunbookStatus defines the observed state of Runbook.
 type RunbookStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
+	// observedGeneration is the generation the status was computed for.
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 
-	// For Kubernetes API conventions, see:
-	// https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md#typical-status-properties
+	// breakers holds circuit-breaker state per target. A target with no
+	// entry has no failures.
+	// +optional
+	// +listType=map
+	// +listMapKey=target
+	// +kubebuilder:validation:MaxItems=256
+	Breakers []Breaker `json:"breakers,omitempty"`
 
-	// conditions represent the current state of the Runbook resource.
-	// Each condition has a unique type and reflects the status of a specific aspect of the resource.
-	//
-	// Standard condition types include:
-	// - "Available": the resource is fully functional
-	// - "Progressing": the resource is being created or updated
-	// - "Degraded": the resource failed to reach or maintain its desired state
-	//
-	// The status of each condition is one of True, False, or Unknown.
+	// conditions: Ready is True when the spec is valid and every CEL
+	// expression compiles.
 	// +listType=map
 	// +listMapKey=type
 	// +optional
@@ -62,8 +271,14 @@ type RunbookStatus struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Cluster
+// +kubebuilder:printcolumn:name="Domain",type=string,JSONPath=`.spec.domain`
+// +kubebuilder:printcolumn:name="Diagnosis",type=string,JSONPath=`.spec.diagnosis.name`
+// +kubebuilder:printcolumn:name="Risk",type=string,JSONPath=`.spec.risk`
+// +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// Runbook is the Schema for the runbooks API
+// Runbook maps a diagnosis to ordered actions with preconditions, risk level,
+// verification and cooldown.
 type Runbook struct {
 	metav1.TypeMeta `json:",inline"`
 

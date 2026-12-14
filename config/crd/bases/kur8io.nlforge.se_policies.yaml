@@ -14,10 +14,26 @@ spec:
     singular: policy
   scope: Cluster
   versions:
-  - name: v1alpha1
+  - additionalPrinterColumns:
+    - jsonPath: .spec.defaultMode
+      name: Default
+      type: string
+    - jsonPath: .spec.paused
+      name: Paused
+      type: boolean
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: Policy is the Schema for the policies API
+        description: |-
+          Policy sets the mode per domain, rate limits, maintenance windows and
+          exclusions. There is one, named cluster. Without it every domain is in
+          observe mode.
         properties:
           apiVersion:
             description: |-
@@ -39,25 +55,214 @@ spec:
           spec:
             description: spec defines the desired state of Policy
             properties:
-              foo:
-                description: foo is an example field of Policy. Edit policy_types.go
-                  to remove/update
+              defaultMode:
+                default: observe
+                description: defaultMode applies to every domain not listed in domains.
+                enum:
+                - observe
+                - suggest
+                - enforce
                 type: string
+              domains:
+                description: domains sets the mode per domain.
+                items:
+                  description: DomainPolicy sets the mode of one domain.
+                  properties:
+                    mode:
+                      description: mode of the domain.
+                      enum:
+                      - observe
+                      - suggest
+                      - enforce
+                      type: string
+                    name:
+                      description: name of the domain.
+                      pattern: ^[a-z][a-z0-9-]{0,62}$
+                      type: string
+                  required:
+                  - mode
+                  - name
+                  type: object
+                maxItems: 64
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              exclusions:
+                description: exclusions are objects Kuratio never acts on.
+                properties:
+                  namespaces:
+                    description: namespaces excluded by name.
+                    items:
+                      maxLength: 63
+                      type: string
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: set
+                  nodeSelector:
+                    description: nodeSelector excludes matching nodes.
+                    properties:
+                      matchExpressions:
+                        description: matchExpressions is a list of label selector
+                          requirements. The requirements are ANDed.
+                        items:
+                          description: |-
+                            A label selector requirement is a selector that contains values, a key, and an operator that
+                            relates the key and values.
+                          properties:
+                            key:
+                              description: key is the label key that the selector
+                                applies to.
+                              type: string
+                            operator:
+                              description: |-
+                                operator represents a key's relationship to a set of values.
+                                Valid operators are In, NotIn, Exists and DoesNotExist.
+                              type: string
+                            values:
+                              description: |-
+                                values is an array of string values. If the operator is In or NotIn,
+                                the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                the values array must be empty. This array is replaced during a strategic
+                                merge patch.
+                              items:
+                                type: string
+                              type: array
+                              x-kubernetes-list-type: atomic
+                          required:
+                          - key
+                          - operator
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      matchLabels:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                          map is equivalent to an element of matchExpressions, whose key field is "key", the
+                          operator is "In", and the values array contains only "value". The requirements are ANDed.
+                        type: object
+                    type: object
+                    x-kubernetes-map-type: atomic
+                type: object
+              maintenanceWindows:
+                description: maintenanceWindows are recurring periods with no actions.
+                items:
+                  description: MaintenanceWindow is a recurring period with no actions.
+                  properties:
+                    duration:
+                      description: duration of each window.
+                      type: string
+                      x-kubernetes-validations:
+                      - message: duration must be between 1m and 168h
+                        rule: duration(self) >= duration('1m') && duration(self) <=
+                          duration('168h')
+                    name:
+                      description: name of the window.
+                      pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
+                      type: string
+                    schedule:
+                      description: |-
+                        schedule is a five-field cron expression, in UTC, for the start of
+                        each window.
+                      maxLength: 128
+                      minLength: 9
+                      type: string
+                  required:
+                  - duration
+                  - name
+                  - schedule
+                  type: object
+                maxItems: 16
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              notification:
+                description: notification says where Undiagnosed incidents are announced.
+                properties:
+                  alertmanagerURL:
+                    description: alertmanagerURL is the base URL of an Alertmanager
+                      to post alerts to.
+                    maxLength: 2048
+                    type: string
+                    x-kubernetes-validations:
+                    - message: alertmanagerURL must be an http or https URL
+                      rule: isURL(self) && url(self).getScheme() in ['http', 'https']
+                  webhookURL:
+                    description: |-
+                      webhookURL is read from a Secret, since webhook URLs often carry a
+                      token. Kuratio POSTs a JSON summary to it.
+                    properties:
+                      key:
+                        description: key in the Secret.
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      name:
+                        description: name of the Secret.
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                    required:
+                    - key
+                    - name
+                    type: object
+                type: object
+              paused:
+                description: paused stops all actions in the cluster. Incidents are
+                  still recorded.
+                type: boolean
+              rateLimits:
+                default: {}
+                description: rateLimits cap how often Kuratio acts.
+                properties:
+                  backoffBase:
+                    default: 1m
+                    description: |-
+                      backoffBase is the wait after the first failed remediation on a
+                      target. It doubles after each further failure.
+                    type: string
+                    x-kubernetes-validations:
+                    - message: backoffBase must be between 10s and 1h
+                      rule: duration(self) >= duration('10s') && duration(self) <=
+                        duration('1h')
+                  backoffMax:
+                    default: 1h
+                    description: backoffMax caps the backoff.
+                    type: string
+                    x-kubernetes-validations:
+                    - message: backoffMax must be between 1m and 168h
+                      rule: duration(self) >= duration('1m') && duration(self) <=
+                        duration('168h')
+                  circuitBreakerFailures:
+                    default: 3
+                    description: |-
+                      circuitBreakerFailures is how many failed verifications in a row
+                      disable a runbook for a target.
+                    format: int32
+                    maximum: 10
+                    minimum: 1
+                    type: integer
+                  maxActionsPerHour:
+                    default: 6
+                    description: |-
+                      maxActionsPerHour caps remediations started per hour, across the
+                      cluster.
+                    format: int32
+                    maximum: 100
+                    minimum: 1
+                    type: integer
+                type: object
             type: object
           status:
             description: status defines the observed state of Policy
             properties:
               conditions:
                 description: |-
-                  conditions represent the current state of the Policy resource.
-                  Each condition has a unique type and reflects the status of a specific aspect of the resource.
-
-                  Standard condition types include:
-                  - "Available": the resource is fully functional
-                  - "Progressing": the resource is being created or updated
-                  - "Degraded": the resource failed to reach or maintain its desired state
-
-                  The status of each condition is one of True, False, or Unknown.
+                  conditions: Ready is True when the spec is valid, including the cron
+                  schedules and the referenced Secret.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -116,10 +321,18 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              observedGeneration:
+                description: observedGeneration is the generation the status was computed
+                  for.
+                format: int64
+                type: integer
             type: object
         required:
         - spec
         type: object
+        x-kubernetes-validations:
+        - message: the Policy must be named cluster
+          rule: self.metadata.name == 'cluster'
     served: true
     storage: true
     subresources:

@@ -4,6 +4,22 @@ metadata:
   labels:
     app.kubernetes.io/name: kur8io
     app.kubernetes.io/managed-by: kustomize
-  name: runbook-sample
+  name: restart-kubelet
 spec:
-  # TODO(user): Add fields here
+  domain: node
+  diagnosis:
+    name: kubelet-unresponsive
+    checks:
+    - kubelet-healthz
+  risk: low
+  steps:
+  - name: restart-kubelet
+    action:
+      type: RestartSystemdUnit
+      restartSystemdUnit:
+        unit: kubelet.service
+    timeout: 2m
+  verification:
+    delay: 30s
+    retries: 3
+  cooldown: 30m

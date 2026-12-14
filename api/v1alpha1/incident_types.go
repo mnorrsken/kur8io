@@ -21,38 +21,152 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-// EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
-// NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
-
-// IncidentSpec defines the desired state of Incident
+// IncidentSpec identifies one fault. The controller sets it when it creates
+// the incident and it never changes.
+// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec is immutable"
 type IncidentSpec struct {
-	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
-	// The following markers will use OpenAPI v3 schema to validate the value
-	// More info: https://book.kubebuilder.io/reference/markers/crd-validation.html
+	// fingerprint is a stable hash of check and target. One open incident
+	// exists per fingerprint; a reopened fault reuses it.
+	// +required
+	// +kubebuilder:validation:Pattern=`^[a-f0-9]{16,64}$`
+	Fingerprint string `json:"fingerprint"`
 
-	// foo is an example field of Incident. Edit incident_types.go to remove/update
+	// checkRef is the name of the Check that detected the fault.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	CheckRef string `json:"checkRef"`
+
+	// domain of the check.
+	// +required
+	Domain Domain `json:"domain"`
+
+	// target is the faulty object.
+	// +required
+	Target Target `json:"target"`
+
+	// nodeName is the node the fault is on, when it is on one node.
 	// +optional
-	Foo *string `json:"foo,omitempty"`
+	// +kubebuilder:validation:MaxLength=253
+	NodeName string `json:"nodeName,omitempty"`
+}
+
+// IncidentPhase is where an incident is in detect, diagnose, remediate,
+// verify.
+// +kubebuilder:validation:Enum=Detected;Diagnosed;Remediating;Verifying;Resolved;Undiagnosed
+type IncidentPhase string
+
+const (
+	IncidentDetected    IncidentPhase = "Detected"
+	IncidentDiagnosed   IncidentPhase = "Diagnosed"
+	IncidentRemediating IncidentPhase = "Remediating"
+	IncidentVerifying   IncidentPhase = "Verifying"
+	IncidentResolved    IncidentPhase = "Resolved"
+	IncidentUndiagnosed IncidentPhase = "Undiagnosed"
+)
+
+// UndiagnosedReason says why an incident needs a human.
+// +kubebuilder:validation:Enum=NoMatch;Conflict;VerificationFailed;Reopened
+type UndiagnosedReason string
+
+const (
+	// UndiagnosedNoMatch: no diagnosis matches the evidence.
+	UndiagnosedNoMatch UndiagnosedReason = "NoMatch"
+	// UndiagnosedConflict: two diagnoses match and disagree.
+	UndiagnosedConflict UndiagnosedReason = "Conflict"
+	// UndiagnosedVerificationFailed: a runbook ran and verification failed
+	// after its retries.
+	UndiagnosedVerificationFailed UndiagnosedReason = "VerificationFailed"
+	// UndiagnosedReopened: the incident keeps reopening after verified fixes.
+	UndiagnosedReopened UndiagnosedReason = "Reopened"
+)
+
+// EvidenceEntry is one value captured by a check's evidence rule. Values are
+// redacted before they are stored.
+type EvidenceEntry struct {
+	// name of the evidence rule.
+	// +required
+	Name RuleName `json:"name"`
+
+	// value captured, cut to 1024 bytes.
+	// +required
+	// +kubebuilder:validation:MaxLength=1024
+	Value string `json:"value"`
+}
+
+// DiagnosisResult is the diagnosis the controller settled on.
+type DiagnosisResult struct {
+	// name of the diagnosis.
+	// +required
+	Name RuleName `json:"name"`
+
+	// runbookRef is the name of the Runbook that carries the diagnosis.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	RunbookRef string `json:"runbookRef"`
+}
+
+// HistoryEntry records one phase change.
+type HistoryEntry struct {
+	// time of the change.
+	// +required
+	Time metav1.Time `json:"time"`
+
+	// phase entered.
+	// +required
+	Phase IncidentPhase `json:"phase"`
+
+	// message says why.
+	// +optional
+	// +kubebuilder:validation:MaxLength=512
+	Message string `json:"message,omitempty"`
 }
 
 // IncidentStatus defines the observed state of Incident.
 type IncidentStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
+	// phase of the incident.
+	// +optional
+	Phase IncidentPhase `json:"phase,omitempty"`
 
-	// For Kubernetes API conventions, see:
-	// https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md#typical-status-properties
+	// undiagnosedReason is set when phase is Undiagnosed.
+	// +optional
+	UndiagnosedReason UndiagnosedReason `json:"undiagnosedReason,omitempty"`
 
-	// conditions represent the current state of the Incident resource.
-	// Each condition has a unique type and reflects the status of a specific aspect of the resource.
-	//
-	// Standard condition types include:
-	// - "Available": the resource is fully functional
-	// - "Progressing": the resource is being created or updated
-	// - "Degraded": the resource failed to reach or maintain its desired state
-	//
-	// The status of each condition is one of True, False, or Unknown.
+	// diagnosis is set once a single diagnosis matches.
+	// +optional
+	Diagnosis *DiagnosisResult `json:"diagnosis,omitempty"`
+
+	// evidence from the detecting check, redacted and bounded.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=16
+	Evidence []EvidenceEntry `json:"evidence,omitempty"`
+
+	// firstSeenTime is when the fault was first detected.
+	// +optional
+	FirstSeenTime *metav1.Time `json:"firstSeenTime,omitempty"`
+
+	// lastSeenTime is when the check last saw the fault.
+	// +optional
+	LastSeenTime *metav1.Time `json:"lastSeenTime,omitempty"`
+
+	// resolvedTime is when verification last passed.
+	// +optional
+	ResolvedTime *metav1.Time `json:"resolvedTime,omitempty"`
+
+	// reopenCount counts how often the fault came back after a verified fix.
+	// +optional
+	ReopenCount int32 `json:"reopenCount,omitempty"`
+
+	// history of phase changes, newest last. Older entries are dropped.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=50
+	History []HistoryEntry `json:"history,omitempty"`
+
+	// conditions represent the current state of the Incident.
 	// +listType=map
 	// +listMapKey=type
 	// +optional
@@ -62,8 +176,15 @@ type IncidentStatus struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Cluster
+// +kubebuilder:printcolumn:name="Domain",type=string,JSONPath=`.spec.domain`
+// +kubebuilder:printcolumn:name="Check",type=string,JSONPath=`.spec.checkRef`
+// +kubebuilder:printcolumn:name="Kind",type=string,JSONPath=`.spec.target.kind`
+// +kubebuilder:printcolumn:name="Target",type=string,JSONPath=`.spec.target.name`
+// +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
+// +kubebuilder:printcolumn:name="Diagnosis",type=string,JSONPath=`.status.diagnosis.name`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// Incident is the Schema for the incidents API
+// Incident is one detected fault: evidence, diagnosis and state history.
 type Incident struct {
 	metav1.TypeMeta `json:",inline"`
 

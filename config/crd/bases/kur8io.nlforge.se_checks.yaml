@@ -14,10 +14,29 @@ spec:
     singular: check
   scope: Cluster
   versions:
-  - name: v1alpha1
+  - additionalPrinterColumns:
+    - jsonPath: .spec.domain
+      name: Domain
+      type: string
+    - jsonPath: .spec.source.type
+      name: Source
+      type: string
+    - jsonPath: .spec.interval
+      name: Interval
+      type: string
+    - jsonPath: .status.lastResult
+      name: Result
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: Check is the Schema for the checks API
+        description: Check says what to observe, from which source, and how often.
         properties:
           apiVersion:
             description: |-
@@ -39,25 +58,268 @@ spec:
           spec:
             description: spec defines the desired state of Check
             properties:
-              foo:
-                description: foo is an example field of Check. Edit check_types.go
-                  to remove/update
+              domain:
+                description: domain this check belongs to. The Policy sets the mode
+                  per domain.
+                pattern: ^[a-z][a-z0-9-]{0,62}$
                 type: string
+              evidence:
+                description: evidence copied into the incident when faultWhen is true.
+                items:
+                  description: EvidenceRule extracts one value into an incident's
+                    evidence.
+                  properties:
+                    expression:
+                      description: |-
+                        expression returns the value. It sees the same variables as the
+                        check's faultWhen and its result is converted to a string.
+                      maxLength: 2048
+                      minLength: 1
+                      type: string
+                    name:
+                      description: name of the evidence entry.
+                      pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
+                      type: string
+                  required:
+                  - expression
+                  - name
+                  type: object
+                maxItems: 16
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              faultWhen:
+                description: |-
+                  faultWhen is true when the fault is present. For a Kubernetes source it
+                  sees `object`, the API object. For a Node source it sees `result`, the
+                  probe result, and `node`, the Node object.
+                maxLength: 2048
+                minLength: 1
+                type: string
+              interval:
+                default: 30s
+                description: interval between runs.
+                type: string
+                x-kubernetes-validations:
+                - message: interval must be between 5s and 24h
+                  rule: duration(self) >= duration('5s') && duration(self) <= duration('24h')
+              source:
+                description: source of the observation.
+                properties:
+                  kubernetes:
+                    description: |-
+                      kubernetes selects the API objects to evaluate. Each matching object is
+                      evaluated on its own and is the target of any incident.
+                    properties:
+                      apiVersion:
+                        description: apiVersion of the objects, such as v1 or apiregistration.k8s.io/v1.
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      kind:
+                        description: kind of the objects.
+                        maxLength: 63
+                        minLength: 1
+                        type: string
+                      labelSelector:
+                        description: labelSelector limits the objects by label.
+                        properties:
+                          matchExpressions:
+                            description: matchExpressions is a list of label selector
+                              requirements. The requirements are ANDed.
+                            items:
+                              description: |-
+                                A label selector requirement is a selector that contains values, a key, and an operator that
+                                relates the key and values.
+                              properties:
+                                key:
+                                  description: key is the label key that the selector
+                                    applies to.
+                                  type: string
+                                operator:
+                                  description: |-
+                                    operator represents a key's relationship to a set of values.
+                                    Valid operators are In, NotIn, Exists and DoesNotExist.
+                                  type: string
+                                values:
+                                  description: |-
+                                    values is an array of string values. If the operator is In or NotIn,
+                                    the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                    the values array must be empty. This array is replaced during a strategic
+                                    merge patch.
+                                  items:
+                                    type: string
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                              required:
+                              - key
+                              - operator
+                              type: object
+                            type: array
+                            x-kubernetes-list-type: atomic
+                          matchLabels:
+                            additionalProperties:
+                              type: string
+                            description: |-
+                              matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                              map is equivalent to an element of matchExpressions, whose key field is "key", the
+                              operator is "In", and the values array contains only "value". The requirements are ANDed.
+                            type: object
+                        type: object
+                        x-kubernetes-map-type: atomic
+                      namespace:
+                        description: |-
+                          namespace limits the objects to one namespace. Empty means all
+                          namespaces, or a cluster-scoped kind.
+                        maxLength: 63
+                        type: string
+                    required:
+                    - apiVersion
+                    - kind
+                    type: object
+                  node:
+                    description: |-
+                      node selects the probe the node agent runs. The node is the target of
+                      any incident.
+                    properties:
+                      address:
+                        description: address is host:port for probe TCP.
+                        maxLength: 261
+                        minLength: 3
+                        type: string
+                      dnsName:
+                        description: dnsName is the name to resolve for probe DNS.
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      dnsServer:
+                        description: |-
+                          dnsServer is the server to ask, as host:port. Empty means the node's
+                          resolver.
+                        maxLength: 261
+                        minLength: 3
+                        type: string
+                      nodeSelector:
+                        description: nodeSelector limits the nodes that run the probe.
+                          Empty means every node.
+                        properties:
+                          matchExpressions:
+                            description: matchExpressions is a list of label selector
+                              requirements. The requirements are ANDed.
+                            items:
+                              description: |-
+                                A label selector requirement is a selector that contains values, a key, and an operator that
+                                relates the key and values.
+                              properties:
+                                key:
+                                  description: key is the label key that the selector
+                                    applies to.
+                                  type: string
+                                operator:
+                                  description: |-
+                                    operator represents a key's relationship to a set of values.
+                                    Valid operators are In, NotIn, Exists and DoesNotExist.
+                                  type: string
+                                values:
+                                  description: |-
+                                    values is an array of string values. If the operator is In or NotIn,
+                                    the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                    the values array must be empty. This array is replaced during a strategic
+                                    merge patch.
+                                  items:
+                                    type: string
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                              required:
+                              - key
+                              - operator
+                              type: object
+                            type: array
+                            x-kubernetes-list-type: atomic
+                          matchLabels:
+                            additionalProperties:
+                              type: string
+                            description: |-
+                              matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                              map is equivalent to an element of matchExpressions, whose key field is "key", the
+                              operator is "In", and the values array contains only "value". The requirements are ANDed.
+                            type: object
+                        type: object
+                        x-kubernetes-map-type: atomic
+                      probe:
+                        description: probe to run.
+                        enum:
+                        - KubeletHealthz
+                        - ContainerRuntime
+                        - CNIConfig
+                        - SystemdUnit
+                        - HTTP
+                        - TCP
+                        - DNS
+                        type: string
+                      timeout:
+                        default: 5s
+                        description: timeout of one probe run.
+                        type: string
+                        x-kubernetes-validations:
+                        - message: timeout must be more than 0s and at most 60s
+                          rule: duration(self) > duration('0s') && duration(self)
+                            <= duration('60s')
+                      unit:
+                        description: unit is the systemd unit for probe SystemdUnit.
+                        pattern: ^[a-zA-Z0-9@._-]{1,250}\.service$
+                        type: string
+                      url:
+                        description: url for probe HTTP. Only GET is sent.
+                        maxLength: 2048
+                        type: string
+                        x-kubernetes-validations:
+                        - message: url must be an http or https URL
+                          rule: isURL(self) && url(self).getScheme() in ['http', 'https']
+                    required:
+                    - probe
+                    type: object
+                    x-kubernetes-validations:
+                    - message: unit is required for probe SystemdUnit and not allowed
+                        otherwise
+                      rule: (self.probe == 'SystemdUnit') == has(self.unit)
+                    - message: url is required for probe HTTP and not allowed otherwise
+                      rule: (self.probe == 'HTTP') == has(self.url)
+                    - message: address is required for probe TCP and not allowed otherwise
+                      rule: (self.probe == 'TCP') == has(self.address)
+                    - message: dnsName is required for probe DNS and not allowed otherwise
+                      rule: (self.probe == 'DNS') == has(self.dnsName)
+                    - message: dnsServer is only allowed for probe DNS
+                      rule: '!has(self.dnsServer) || self.probe == ''DNS'''
+                  type:
+                    description: |-
+                      type is Kubernetes (the controller reads API objects) or Node (the node
+                      agent runs a probe).
+                    enum:
+                    - Kubernetes
+                    - Node
+                    type: string
+                required:
+                - type
+                type: object
+                x-kubernetes-validations:
+                - message: set kubernetes for type Kubernetes and node for type Node,
+                    and only that one
+                  rule: 'self.type == ''Kubernetes'' ? has(self.kubernetes) && !has(self.node)
+                    : has(self.node) && !has(self.kubernetes)'
+            required:
+            - domain
+            - faultWhen
+            - source
             type: object
           status:
             description: status defines the observed state of Check
             properties:
               conditions:
                 description: |-
-                  conditions represent the current state of the Check resource.
-                  Each condition has a unique type and reflects the status of a specific aspect of the resource.
-
-                  Standard condition types include:
-                  - "Available": the resource is fully functional
-                  - "Progressing": the resource is being created or updated
-                  - "Degraded": the resource failed to reach or maintain its desired state
-
-                  The status of each condition is one of True, False, or Unknown.
+                  conditions: Ready is True when the spec is valid and every CEL
+                  expression compiles.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -116,6 +378,24 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              lastResult:
+                description: |-
+                  lastResult is the outcome of the last run, summed over all targets:
+                  Fault if any target is faulty.
+                enum:
+                - Pass
+                - Fault
+                - Error
+                type: string
+              lastRunTime:
+                description: lastRunTime is when the check last ran.
+                format: date-time
+                type: string
+              observedGeneration:
+                description: observedGeneration is the generation the status was computed
+                  for.
+                format: int64
+                type: integer
             type: object
         required:
         - spec

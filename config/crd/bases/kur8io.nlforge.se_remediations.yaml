@@ -14,10 +14,34 @@ spec:
     singular: remediation
   scope: Cluster
   versions:
-  - name: v1alpha1
+  - additionalPrinterColumns:
+    - jsonPath: .spec.incidentRef
+      name: Incident
+      type: string
+    - jsonPath: .spec.runbookRef
+      name: Runbook
+      type: string
+    - jsonPath: .spec.risk
+      name: Risk
+      type: string
+    - jsonPath: .spec.nodeName
+      name: Node
+      type: string
+    - jsonPath: .spec.approval
+      name: Approval
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: Remediation is the Schema for the remediations API
+        description: |-
+          Remediation is one execution of a runbook. It waits for approval when the
+          policy or the runbook's risk requires it.
         properties:
           apiVersion:
             description: |-
@@ -39,25 +63,114 @@ spec:
           spec:
             description: spec defines the desired state of Remediation
             properties:
-              foo:
-                description: foo is an example field of Remediation. Edit remediation_types.go
-                  to remove/update
+              approval:
+                description: |-
+                  approval is set by a human when the remediation waits for approval.
+                  Who set it is recorded in the object's managed fields and in an Event.
+                enum:
+                - Approved
+                - Rejected
                 type: string
+              dryRun:
+                description: dryRun reports what each step would do without doing
+                  it.
+                type: boolean
+              incidentRef:
+                description: incidentRef is the name of the Incident this remediation
+                  fixes.
+                maxLength: 253
+                minLength: 1
+                type: string
+                x-kubernetes-validations:
+                - message: incidentRef is immutable
+                  rule: self == oldSelf
+              nodeName:
+                description: |-
+                  nodeName is the node whose agent runs the node-local steps. Agents
+                  watch only remediations with their own node name.
+                maxLength: 253
+                type: string
+              risk:
+                description: risk copied from the runbook when the remediation was
+                  created.
+                enum:
+                - low
+                - high
+                type: string
+                x-kubernetes-validations:
+                - message: risk is immutable
+                  rule: self == oldSelf
+              runbookGeneration:
+                description: |-
+                  runbookGeneration pins the runbook version. If the runbook changes
+                  before the remediation runs, the remediation is skipped.
+                format: int64
+                minimum: 1
+                type: integer
+                x-kubernetes-validations:
+                - message: runbookGeneration is immutable
+                  rule: self == oldSelf
+              runbookRef:
+                description: runbookRef is the name of the Runbook to run.
+                maxLength: 253
+                minLength: 1
+                type: string
+                x-kubernetes-validations:
+                - message: runbookRef is immutable
+                  rule: self == oldSelf
+              target:
+                description: target of the remediation, copied from the incident.
+                properties:
+                  kind:
+                    description: kind of the target, such as Node, Pod, DaemonSet
+                      or APIService.
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                  name:
+                    description: name of the target.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  namespace:
+                    description: namespace of the target. Empty for cluster-scoped
+                      targets.
+                    maxLength: 63
+                    type: string
+                required:
+                - kind
+                - name
+                type: object
+                x-kubernetes-validations:
+                - message: target is immutable
+                  rule: self == oldSelf
+            required:
+            - incidentRef
+            - risk
+            - runbookGeneration
+            - runbookRef
+            - target
             type: object
+            x-kubernetes-validations:
+            - message: nodeName is immutable
+              rule: has(self.nodeName) == has(oldSelf.nodeName) && (!has(self.nodeName)
+                || self.nodeName == oldSelf.nodeName)
+            - message: dryRun is immutable
+              rule: has(self.dryRun) == has(oldSelf.dryRun) && (!has(self.dryRun)
+                || self.dryRun == oldSelf.dryRun)
+            - message: approval can be set once and not changed
+              rule: '!has(oldSelf.approval) || (has(self.approval) && self.approval
+                == oldSelf.approval)'
           status:
             description: status defines the observed state of Remediation
             properties:
+              completionTime:
+                description: completionTime is when the remediation reached a final
+                  phase.
+                format: date-time
+                type: string
               conditions:
-                description: |-
-                  conditions represent the current state of the Remediation resource.
-                  Each condition has a unique type and reflects the status of a specific aspect of the resource.
-
-                  Standard condition types include:
-                  - "Available": the resource is fully functional
-                  - "Progressing": the resource is being created or updated
-                  - "Degraded": the resource failed to reach or maintain its desired state
-
-                  The status of each condition is one of True, False, or Unknown.
+                description: conditions represent the current state of the Remediation.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -116,10 +229,72 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              phase:
+                description: phase of the remediation.
+                enum:
+                - Pending
+                - AwaitingApproval
+                - Running
+                - Verifying
+                - Succeeded
+                - Failed
+                - Rejected
+                - Skipped
+                type: string
+              startTime:
+                description: startTime is when the first step started.
+                format: date-time
+                type: string
+              steps:
+                description: steps in runbook order.
+                items:
+                  description: StepStatus is the outcome of one step.
+                  properties:
+                    completionTime:
+                      description: completionTime is when the step ended.
+                      format: date-time
+                      type: string
+                    message:
+                      description: message says what the step did, or in a dry run
+                        what it would do.
+                      maxLength: 1024
+                      type: string
+                    name:
+                      description: name of the step in the runbook.
+                      pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
+                      type: string
+                    phase:
+                      description: phase of the step.
+                      enum:
+                      - Pending
+                      - Running
+                      - Succeeded
+                      - Failed
+                      - Skipped
+                      type: string
+                    startTime:
+                      description: startTime is when the step started.
+                      format: date-time
+                      type: string
+                  required:
+                  - name
+                  - phase
+                  type: object
+                maxItems: 16
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              verificationAttempts:
+                description: verificationAttempts counts verification runs so far.
+                format: int32
+                type: integer
             type: object
         required:
         - spec
         type: object
+    selectableFields:
+    - jsonPath: .spec.nodeName
     served: true
     storage: true
     subresources:

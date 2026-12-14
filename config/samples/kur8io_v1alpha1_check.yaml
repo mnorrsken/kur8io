@@ -4,6 +4,16 @@ metadata:
   labels:
     app.kubernetes.io/name: kur8io
     app.kubernetes.io/managed-by: kustomize
-  name: check-sample
+  name: kubelet-healthz
 spec:
-  # TODO(user): Add fields here
+  domain: node
+  source:
+    type: Node
+    node:
+      probe: KubeletHealthz
+      timeout: 5s
+  interval: 30s
+  faultWhen: "!result.ok"
+  evidence:
+  - name: error
+    expression: result.error

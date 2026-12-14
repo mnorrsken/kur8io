@@ -1,9 +1,16 @@
+# Incidents are created by the controller. This sample shows the shape.
 apiVersion: kur8io.nlforge.se/v1alpha1
 kind: Incident
 metadata:
   labels:
     app.kubernetes.io/name: kur8io
     app.kubernetes.io/managed-by: kustomize
-  name: incident-sample
+  name: kubelet-healthz-worker-1
 spec:
-  # TODO(user): Add fields here
+  fingerprint: 3f2a9c1b7e6d5a40
+  checkRef: kubelet-healthz
+  domain: node
+  target:
+    kind: Node
+    name: worker-1
+  nodeName: worker-1

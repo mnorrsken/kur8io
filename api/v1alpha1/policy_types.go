@@ -21,38 +21,161 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-// EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
-// NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
+// PolicyName is the only allowed name of the Policy object.
+const PolicyName = "cluster"
 
-// PolicySpec defines the desired state of Policy
-type PolicySpec struct {
-	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
-	// The following markers will use OpenAPI v3 schema to validate the value
-	// More info: https://book.kubebuilder.io/reference/markers/crd-validation.html
+// DomainPolicy sets the mode of one domain.
+type DomainPolicy struct {
+	// name of the domain.
+	// +required
+	Name Domain `json:"name"`
 
-	// foo is an example field of Policy. Edit policy_types.go to remove/update
+	// mode of the domain.
+	// +required
+	Mode Mode `json:"mode"`
+}
+
+// RateLimits cap how often Kuratio acts.
+type RateLimits struct {
+	// maxActionsPerHour caps remediations started per hour, across the
+	// cluster.
 	// +optional
-	Foo *string `json:"foo,omitempty"`
+	// +kubebuilder:default=6
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=100
+	MaxActionsPerHour int32 `json:"maxActionsPerHour,omitempty"`
+
+	// backoffBase is the wait after the first failed remediation on a
+	// target. It doubles after each further failure.
+	// +optional
+	// +kubebuilder:default="1m"
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('10s') && duration(self) <= duration('1h')",message="backoffBase must be between 10s and 1h"
+	BackoffBase metav1.Duration `json:"backoffBase,omitzero"`
+
+	// backoffMax caps the backoff.
+	// +optional
+	// +kubebuilder:default="1h"
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1m') && duration(self) <= duration('168h')",message="backoffMax must be between 1m and 168h"
+	BackoffMax metav1.Duration `json:"backoffMax,omitzero"`
+
+	// circuitBreakerFailures is how many failed verifications in a row
+	// disable a runbook for a target.
+	// +optional
+	// +kubebuilder:default=3
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=10
+	CircuitBreakerFailures int32 `json:"circuitBreakerFailures,omitempty"`
+}
+
+// MaintenanceWindow is a recurring period with no actions.
+type MaintenanceWindow struct {
+	// name of the window.
+	// +required
+	Name RuleName `json:"name"`
+
+	// schedule is a five-field cron expression, in UTC, for the start of
+	// each window.
+	// +required
+	// +kubebuilder:validation:MinLength=9
+	// +kubebuilder:validation:MaxLength=128
+	Schedule string `json:"schedule"`
+
+	// duration of each window.
+	// +required
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1m') && duration(self) <= duration('168h')",message="duration must be between 1m and 168h"
+	Duration metav1.Duration `json:"duration"`
+}
+
+// Exclusions are objects Kuratio never acts on. It still records incidents.
+type Exclusions struct {
+	// nodeSelector excludes matching nodes.
+	// +optional
+	NodeSelector *metav1.LabelSelector `json:"nodeSelector,omitempty"`
+
+	// namespaces excluded by name.
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MaxLength=63
+	Namespaces []string `json:"namespaces,omitempty"`
+}
+
+// SecretKeyRef points at one key of a Secret in Kuratio's namespace.
+type SecretKeyRef struct {
+	// name of the Secret.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	Name string `json:"name"`
+
+	// key in the Secret.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	Key string `json:"key"`
+}
+
+// Notification says where Undiagnosed incidents are announced.
+type Notification struct {
+	// webhookURL is read from a Secret, since webhook URLs often carry a
+	// token. Kuratio POSTs a JSON summary to it.
+	// +optional
+	WebhookURL *SecretKeyRef `json:"webhookURL,omitempty"`
+
+	// alertmanagerURL is the base URL of an Alertmanager to post alerts to.
+	// +optional
+	// +kubebuilder:validation:MaxLength=2048
+	// +kubebuilder:validation:XValidation:rule="isURL(self) && url(self).getScheme() in ['http', 'https']",message="alertmanagerURL must be an http or https URL"
+	AlertmanagerURL string `json:"alertmanagerURL,omitempty"`
+}
+
+// PolicySpec sets modes, limits, windows and exclusions for the cluster.
+type PolicySpec struct {
+	// defaultMode applies to every domain not listed in domains.
+	// +optional
+	// +kubebuilder:default=observe
+	DefaultMode Mode `json:"defaultMode,omitempty"`
+
+	// domains sets the mode per domain.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=64
+	Domains []DomainPolicy `json:"domains,omitempty"`
+
+	// paused stops all actions in the cluster. Incidents are still recorded.
+	// +optional
+	Paused bool `json:"paused,omitempty"`
+
+	// rateLimits cap how often Kuratio acts.
+	// +optional
+	// +kubebuilder:default={}
+	RateLimits RateLimits `json:"rateLimits,omitzero"`
+
+	// maintenanceWindows are recurring periods with no actions.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=16
+	MaintenanceWindows []MaintenanceWindow `json:"maintenanceWindows,omitempty"`
+
+	// exclusions are objects Kuratio never acts on.
+	// +optional
+	Exclusions Exclusions `json:"exclusions,omitzero"`
+
+	// notification says where Undiagnosed incidents are announced.
+	// +optional
+	Notification Notification `json:"notification,omitzero"`
 }
 
 // PolicyStatus defines the observed state of Policy.
 type PolicyStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
+	// observedGeneration is the generation the status was computed for.
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 
-	// For Kubernetes API conventions, see:
-	// https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md#typical-status-properties
-
-	// conditions represent the current state of the Policy resource.
-	// Each condition has a unique type and reflects the status of a specific aspect of the resource.
-	//
-	// Standard condition types include:
-	// - "Available": the resource is fully functional
-	// - "Progressing": the resource is being created or updated
-	// - "Degraded": the resource failed to reach or maintain its desired state
-	//
-	// The status of each condition is one of True, False, or Unknown.
+	// conditions: Ready is True when the spec is valid, including the cron
+	// schedules and the referenced Secret.
 	// +listType=map
 	// +listMapKey=type
 	// +optional
@@ -62,8 +185,15 @@ type PolicyStatus struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Cluster
+// +kubebuilder:validation:XValidation:rule="self.metadata.name == 'cluster'",message="the Policy must be named cluster"
+// +kubebuilder:printcolumn:name="Default",type=string,JSONPath=`.spec.defaultMode`
+// +kubebuilder:printcolumn:name="Paused",type=boolean,JSONPath=`.spec.paused`
+// +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// Policy is the Schema for the policies API
+// Policy sets the mode per domain, rate limits, maintenance windows and
+// exclusions. There is one, named cluster. Without it every domain is in
+// observe mode.
 type Policy struct {
 	metav1.TypeMeta `json:",inline"`
 

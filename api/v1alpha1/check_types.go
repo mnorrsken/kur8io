@@ -21,38 +21,198 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-// EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
-// NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
+// SourceType says who runs a check.
+// +kubebuilder:validation:Enum=Kubernetes;Node
+type SourceType string
 
-// CheckSpec defines the desired state of Check
-type CheckSpec struct {
-	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
-	// The following markers will use OpenAPI v3 schema to validate the value
-	// More info: https://book.kubebuilder.io/reference/markers/crd-validation.html
+const (
+	// SourceKubernetes checks read API objects and run in the controller.
+	SourceKubernetes SourceType = "Kubernetes"
+	// SourceNode checks run in the node agent on the selected nodes.
+	SourceNode SourceType = "Node"
+)
 
-	// foo is an example field of Check. Edit check_types.go to remove/update
+// NodeProbe is a typed probe the node agent runs on the host network.
+// +kubebuilder:validation:Enum=KubeletHealthz;ContainerRuntime;CNIConfig;SystemdUnit;HTTP;TCP;DNS
+type NodeProbe string
+
+const (
+	ProbeKubeletHealthz   NodeProbe = "KubeletHealthz"
+	ProbeContainerRuntime NodeProbe = "ContainerRuntime"
+	ProbeCNIConfig        NodeProbe = "CNIConfig"
+	ProbeSystemdUnit      NodeProbe = "SystemdUnit"
+	ProbeHTTP             NodeProbe = "HTTP"
+	ProbeTCP              NodeProbe = "TCP"
+	ProbeDNS              NodeProbe = "DNS"
+)
+
+// CheckSource says what a check observes.
+// +kubebuilder:validation:XValidation:rule="self.type == 'Kubernetes' ? has(self.kubernetes) && !has(self.node) : has(self.node) && !has(self.kubernetes)",message="set kubernetes for type Kubernetes and node for type Node, and only that one"
+type CheckSource struct {
+	// type is Kubernetes (the controller reads API objects) or Node (the node
+	// agent runs a probe).
+	// +required
+	Type SourceType `json:"type"`
+
+	// kubernetes selects the API objects to evaluate. Each matching object is
+	// evaluated on its own and is the target of any incident.
 	// +optional
-	Foo *string `json:"foo,omitempty"`
+	Kubernetes *KubernetesSource `json:"kubernetes,omitempty"`
+
+	// node selects the probe the node agent runs. The node is the target of
+	// any incident.
+	// +optional
+	Node *NodeSource `json:"node,omitempty"`
 }
+
+// KubernetesSource selects API objects. The controller needs read access to
+// them; the chart grants it per domain.
+type KubernetesSource struct {
+	// apiVersion of the objects, such as v1 or apiregistration.k8s.io/v1.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	APIVersion string `json:"apiVersion"`
+
+	// kind of the objects.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	Kind string `json:"kind"`
+
+	// namespace limits the objects to one namespace. Empty means all
+	// namespaces, or a cluster-scoped kind.
+	// +optional
+	// +kubebuilder:validation:MaxLength=63
+	Namespace string `json:"namespace,omitempty"`
+
+	// labelSelector limits the objects by label.
+	// +optional
+	LabelSelector *metav1.LabelSelector `json:"labelSelector,omitempty"`
+}
+
+// NodeSource is a node probe and its parameters. Only the parameters of the
+// chosen probe may be set.
+// +kubebuilder:validation:XValidation:rule="(self.probe == 'SystemdUnit') == has(self.unit)",message="unit is required for probe SystemdUnit and not allowed otherwise"
+// +kubebuilder:validation:XValidation:rule="(self.probe == 'HTTP') == has(self.url)",message="url is required for probe HTTP and not allowed otherwise"
+// +kubebuilder:validation:XValidation:rule="(self.probe == 'TCP') == has(self.address)",message="address is required for probe TCP and not allowed otherwise"
+// +kubebuilder:validation:XValidation:rule="(self.probe == 'DNS') == has(self.dnsName)",message="dnsName is required for probe DNS and not allowed otherwise"
+// +kubebuilder:validation:XValidation:rule="!has(self.dnsServer) || self.probe == 'DNS'",message="dnsServer is only allowed for probe DNS"
+type NodeSource struct {
+	// probe to run.
+	// +required
+	Probe NodeProbe `json:"probe"`
+
+	// nodeSelector limits the nodes that run the probe. Empty means every node.
+	// +optional
+	NodeSelector *metav1.LabelSelector `json:"nodeSelector,omitempty"`
+
+	// unit is the systemd unit for probe SystemdUnit.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9@._-]{1,250}\.service$`
+	Unit string `json:"unit,omitempty"`
+
+	// url for probe HTTP. Only GET is sent.
+	// +optional
+	// +kubebuilder:validation:MaxLength=2048
+	// +kubebuilder:validation:XValidation:rule="isURL(self) && url(self).getScheme() in ['http', 'https']",message="url must be an http or https URL"
+	URL string `json:"url,omitempty"`
+
+	// address is host:port for probe TCP.
+	// +optional
+	// +kubebuilder:validation:MinLength=3
+	// +kubebuilder:validation:MaxLength=261
+	Address string `json:"address,omitempty"`
+
+	// dnsName is the name to resolve for probe DNS.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	DNSName string `json:"dnsName,omitempty"`
+
+	// dnsServer is the server to ask, as host:port. Empty means the node's
+	// resolver.
+	// +optional
+	// +kubebuilder:validation:MinLength=3
+	// +kubebuilder:validation:MaxLength=261
+	DNSServer string `json:"dnsServer,omitempty"`
+
+	// timeout of one probe run.
+	// +optional
+	// +kubebuilder:default="5s"
+	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s') && duration(self) <= duration('60s')",message="timeout must be more than 0s and at most 60s"
+	Timeout metav1.Duration `json:"timeout,omitzero"`
+}
+
+// EvidenceRule extracts one value into an incident's evidence.
+type EvidenceRule struct {
+	// name of the evidence entry.
+	// +required
+	Name RuleName `json:"name"`
+
+	// expression returns the value. It sees the same variables as the
+	// check's faultWhen and its result is converted to a string.
+	// +required
+	Expression CELExpression `json:"expression"`
+}
+
+// CheckSpec defines what to observe, from which source, and how often.
+type CheckSpec struct {
+	// domain this check belongs to. The Policy sets the mode per domain.
+	// +required
+	Domain Domain `json:"domain"`
+
+	// source of the observation.
+	// +required
+	Source CheckSource `json:"source"`
+
+	// interval between runs.
+	// +optional
+	// +kubebuilder:default="30s"
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('5s') && duration(self) <= duration('24h')",message="interval must be between 5s and 24h"
+	Interval metav1.Duration `json:"interval,omitzero"`
+
+	// faultWhen is true when the fault is present. For a Kubernetes source it
+	// sees `object`, the API object. For a Node source it sees `result`, the
+	// probe result, and `node`, the Node object.
+	// +required
+	FaultWhen CELExpression `json:"faultWhen"`
+
+	// evidence copied into the incident when faultWhen is true.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=16
+	Evidence []EvidenceRule `json:"evidence,omitempty"`
+}
+
+// CheckResult is the outcome of the last run.
+// +kubebuilder:validation:Enum=Pass;Fault;Error
+type CheckResult string
+
+const (
+	CheckPass  CheckResult = "Pass"
+	CheckFault CheckResult = "Fault"
+	CheckError CheckResult = "Error"
+)
 
 // CheckStatus defines the observed state of Check.
 type CheckStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
+	// observedGeneration is the generation the status was computed for.
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 
-	// For Kubernetes API conventions, see:
-	// https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md#typical-status-properties
+	// lastRunTime is when the check last ran.
+	// +optional
+	LastRunTime *metav1.Time `json:"lastRunTime,omitempty"`
 
-	// conditions represent the current state of the Check resource.
-	// Each condition has a unique type and reflects the status of a specific aspect of the resource.
-	//
-	// Standard condition types include:
-	// - "Available": the resource is fully functional
-	// - "Progressing": the resource is being created or updated
-	// - "Degraded": the resource failed to reach or maintain its desired state
-	//
-	// The status of each condition is one of True, False, or Unknown.
+	// lastResult is the outcome of the last run, summed over all targets:
+	// Fault if any target is faulty.
+	// +optional
+	LastResult CheckResult `json:"lastResult,omitempty"`
+
+	// conditions: Ready is True when the spec is valid and every CEL
+	// expression compiles.
 	// +listType=map
 	// +listMapKey=type
 	// +optional
@@ -62,8 +222,14 @@ type CheckStatus struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Cluster
+// +kubebuilder:printcolumn:name="Domain",type=string,JSONPath=`.spec.domain`
+// +kubebuilder:printcolumn:name="Source",type=string,JSONPath=`.spec.source.type`
+// +kubebuilder:printcolumn:name="Interval",type=string,JSONPath=`.spec.interval`
+// +kubebuilder:printcolumn:name="Result",type=string,JSONPath=`.status.lastResult`
+// +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// Check is the Schema for the checks API
+// Check says what to observe, from which source, and how often.
 type Check struct {
 	metav1.TypeMeta `json:",inline"`
 

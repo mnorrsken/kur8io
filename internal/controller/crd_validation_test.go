@@ -1,0 +1,227 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/package controller
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/client-go/kubernetes/scheme"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+)
+
+// These specs run against the real API server in envtest, so they prove the
+// generated CRD schemas and CEL rules, not just the Go types.
+var _ = Describe("CRD validation", func() {
+	DescribeTable("rejects invalid objects on create",
+		func(obj client.Object, wantMessage string) {
+			err := k8sClient.Create(ctx, obj)
+			Expect(apierrors.IsInvalid(err)).To(BeTrue(), "expected Invalid, got %v", err)
+			Expect(err.Error()).To(ContainSubstring(wantMessage))
+		},
+		Entry("check: Node source without node", func() client.Object {
+			c := validCheck("bad-source")
+			c.Spec.Source.Node = nil
+			return c
+		}(), "set kubernetes for type Kubernetes and node for type Node"),
+		Entry("check: both sources", func() client.Object {
+			c := validCheck("bad-both")
+			c.Spec.Source.Kubernetes = &kur8iov1alpha1.KubernetesSource{APIVersion: "v1", Kind: "Pod"}
+			return c
+		}(), "set kubernetes for type Kubernetes and node for type Node"),
+		Entry("check: SystemdUnit probe without unit", func() client.Object {
+			c := validCheck("bad-unit")
+			c.Spec.Source.Node.Probe = kur8iov1alpha1.ProbeSystemdUnit
+			return c
+		}(), "unit is required for probe SystemdUnit"),
+		Entry("check: unit on another probe", func() client.Object {
+			c := validCheck("bad-extra-unit")
+			c.Spec.Source.Node.Unit = "kubelet.service"
+			return c
+		}(), "unit is required for probe SystemdUnit and not allowed otherwise"),
+		Entry("check: non-http url", func() client.Object {
+			c := validCheck("bad-url")
+			c.Spec.Source.Node.Probe = kur8iov1alpha1.ProbeHTTP
+			c.Spec.Source.Node.URL = "ftp://example.com/"
+			return c
+		}(), "url must be an http or https URL"),
+		Entry("check: interval too short", func() client.Object {
+			c := validCheck("bad-interval")
+			c.Spec.Interval = dur(time.Second)
+			return c
+		}(), "interval must be between 5s and 24h"),
+		Entry("check: bad domain", func() client.Object {
+			c := validCheck("bad-domain")
+			c.Spec.Domain = nodeKind
+			return c
+		}(), "spec.domain"),
+		Entry("runbook: Drain with risk low", func() client.Object {
+			r := validRunbook("bad-drain-risk")
+			r.Spec.Steps = append(r.Spec.Steps, kur8iov1alpha1.Step{
+				Name:   "drain",
+				Action: kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionDrain},
+			})
+			return r
+		}(), "a runbook with a Cordon or Drain step must have risk high"),
+		Entry("runbook: Cordon with risk low", func() client.Object {
+			r := validRunbook("bad-cordon-risk")
+			r.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionCordon}
+			return r
+		}(), "a runbook with a Cordon or Drain step must have risk high"),
+		Entry("runbook: RolloutRestart without parameters", func() client.Object {
+			r := validRunbook("bad-rollout")
+			r.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRolloutRestart}
+			return r
+		}(), "rolloutRestart is required for type RolloutRestart"),
+		Entry("runbook: parameters of another type", func() client.Object {
+			r := validRunbook("bad-params")
+			r.Spec.Steps[0].Action.Drain = &kur8iov1alpha1.DrainAction{}
+			return r
+		}(), "drain is only allowed for type Drain"),
+		Entry("runbook: unknown action type", func() client.Object {
+			r := validRunbook("bad-action")
+			r.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: "RunShell"}
+			return r
+		}(), "spec.steps[0].action.type"),
+		Entry("runbook: unit that is not a service", func() client.Object {
+			r := validRunbook("bad-svc")
+			r.Spec.Steps[0].Action.RestartSystemdUnit.Unit = "kubelet; reboot"
+			return r
+		}(), "spec.steps[0].action.restartSystemdUnit.unit"),
+		Entry("runbook: no steps", func() client.Object {
+			r := validRunbook("bad-steps")
+			r.Spec.Steps = nil
+			return r
+		}(), "spec.steps"),
+		Entry("incident: bad fingerprint", func() client.Object {
+			i := validIncident("bad-fp")
+			i.Spec.Fingerprint = "NOT-HEX"
+			return i
+		}(), "spec.fingerprint"),
+		Entry("policy: wrong name", func() client.Object {
+			p := validPolicy()
+			p.Name = otherName
+			return p
+		}(), "the Policy must be named cluster"),
+	)
+
+	It("applies defaults", func() {
+		c := validCheck("defaults")
+		r := validRunbook("defaults")
+		p := validPolicy()
+		for _, o := range []client.Object{c, r, p} {
+			Expect(k8sClient.Create(ctx, o)).To(Succeed())
+			DeferCleanup(k8sClient.Delete, ctx, o)
+		}
+		Expect(c.Spec.Interval.Duration).To(Equal(30 * time.Second))
+		Expect(c.Spec.Source.Node.Timeout.Duration).To(Equal(5 * time.Second))
+		Expect(r.Spec.Cooldown.Duration).To(Equal(30 * time.Minute))
+		Expect(r.Spec.Steps[0].Timeout.Duration).To(Equal(5 * time.Minute))
+		Expect(r.Spec.Verification.Retries).To(Equal(int32(3)))
+		Expect(p.Spec.DefaultMode).To(Equal(kur8iov1alpha1.ModeObserve))
+		Expect(p.Spec.RateLimits.MaxActionsPerHour).To(Equal(int32(6)))
+		Expect(p.Spec.RateLimits.CircuitBreakerFailures).To(Equal(int32(3)))
+	})
+
+	It("keeps the incident spec immutable", func() {
+		i := validIncident("immutable")
+		Expect(k8sClient.Create(ctx, i)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, i)
+
+		i.Spec.CheckRef = otherName
+		err := k8sClient.Update(ctx, i)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("spec is immutable"))
+	})
+
+	It("lets approval be set once and nothing else change", func() {
+		r := validRemediation("approval")
+		Expect(k8sClient.Create(ctx, r)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, r)
+
+		changed := r.DeepCopy()
+		changed.Spec.RunbookRef = otherName
+		err := k8sClient.Update(ctx, changed)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("runbookRef is immutable"))
+
+		changed = r.DeepCopy()
+		changed.Spec.NodeName = ""
+		err = k8sClient.Update(ctx, changed)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("nodeName is immutable"))
+
+		r.Spec.Approval = kur8iov1alpha1.ApprovalApproved
+		Expect(k8sClient.Update(ctx, r)).To(Succeed())
+
+		changed = r.DeepCopy()
+		changed.Spec.Approval = kur8iov1alpha1.ApprovalRejected
+		err = k8sClient.Update(ctx, changed)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("approval can be set once and not changed"))
+
+		changed = r.DeepCopy()
+		changed.Spec.Approval = ""
+		err = k8sClient.Update(ctx, changed)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("approval can be set once and not changed"))
+	})
+
+	It("lets agents select remediations by node name", func() {
+		mine := validRemediation("on-worker-1")
+		other := validRemediation("on-worker-2")
+		other.Spec.NodeName = "worker-2"
+		other.Spec.Target.Name = "worker-2"
+		for _, o := range []client.Object{mine, other} {
+			Expect(k8sClient.Create(ctx, o)).To(Succeed())
+			DeferCleanup(k8sClient.Delete, ctx, o)
+		}
+
+		var list kur8iov1alpha1.RemediationList
+		Expect(k8sClient.List(ctx, &list, client.MatchingFields{"spec.nodeName": testNode})).To(Succeed())
+		Expect(list.Items).To(HaveLen(1))
+		Expect(list.Items[0].Name).To(Equal("on-worker-1"))
+	})
+
+	It("accepts every sample in config/samples", func() {
+		dir := filepath.Join("..", "..", "config", "samples")
+		entries, err := os.ReadDir(dir)
+		Expect(err).NotTo(HaveOccurred())
+
+		decode := scheme.Codecs.UniversalDeserializer().Decode
+		seen := 0
+		for _, e := range entries {
+			if !strings.HasPrefix(e.Name(), "kur8io_") {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+			Expect(err).NotTo(HaveOccurred())
+			obj, _, err := decode(data, nil, nil)
+			Expect(err).NotTo(HaveOccurred(), e.Name())
+			o := obj.(client.Object)
+			Expect(k8sClient.Create(ctx, o)).To(Succeed(), e.Name())
+			DeferCleanup(k8sClient.Delete, ctx, o)
+			seen++
+		}
+		Expect(seen).To(Equal(5))
+	})
+})
