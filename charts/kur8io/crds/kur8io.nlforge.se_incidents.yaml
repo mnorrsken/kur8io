@@ -27,6 +27,9 @@ spec:
     - jsonPath: .spec.target.name
       name: Target
       type: string
+    - jsonPath: .status.faultPresent
+      name: Fault
+      type: boolean
     - jsonPath: .status.phase
       name: Phase
       type: string
@@ -218,6 +221,11 @@ spec:
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
+              faultPresent:
+                description: |-
+                  faultPresent is the latest observation: true when the check last saw
+                  the fault on the target.
+                type: boolean
               firstSeenTime:
                 description: firstSeenTime is when the fault was first detected.
                 format: date-time
@@ -253,6 +261,12 @@ spec:
                 maxItems: 50
                 type: array
                 x-kubernetes-list-type: atomic
+              lastCheckedTime:
+                description: |-
+                  lastCheckedTime is when the check last looked at the target, fault or
+                  not. Verification waits for an observation after the fix.
+                format: date-time
+                type: string
               lastSeenTime:
                 description: lastSeenTime is when the check last saw the fault.
                 format: date-time
@@ -267,9 +281,18 @@ spec:
                 - Resolved
                 - Undiagnosed
                 type: string
+              remediationRef:
+                description: |-
+                  remediationRef is the name of the Remediation for the current episode
+                  of the fault. One remediation per episode; a reopened fault gets a new
+                  one.
+                maxLength: 253
+                type: string
               reopenCount:
-                description: reopenCount counts how often the fault came back after
-                  a verified fix.
+                description: |-
+                  reopenCount counts how often in a row the fault came back soon after a
+                  verified fix. It resets when a fix holds. When it reaches the limit, the
+                  incident is Undiagnosed with reason Reopened.
                 format: int32
                 type: integer
               resolvedTime:

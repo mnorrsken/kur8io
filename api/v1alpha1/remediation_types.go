@@ -151,6 +151,11 @@ type RemediationStatus struct {
 	// +optional
 	VerificationAttempts int32 `json:"verificationAttempts,omitempty"`
 
+	// lastVerificationTime is the time of the check observation that the
+	// last verification run counted, so each observation counts once.
+	// +optional
+	LastVerificationTime *metav1.Time `json:"lastVerificationTime,omitempty"`
+
 	// startTime is when the first step started.
 	// +optional
 	StartTime *metav1.Time `json:"startTime,omitempty"`

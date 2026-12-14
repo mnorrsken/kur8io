@@ -19,49 +19,46 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/types"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 )
 
 var _ = Describe("Runbook Controller", func() {
-	Context("When reconciling a resource", func() {
-		const resourceName = "test-resource"
+	ctx := context.Background()
 
-		ctx := context.Background()
+	reconcileRunbook := func(rb *kur8iov1alpha1.Runbook) *metav1.Condition {
+		r := &RunbookReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Engine: newEngine()}
+		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(rb)})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rb), rb)).To(Succeed())
+		return ready(rb.Status.Conditions)
+	}
 
-		typeNamespacedName := types.NamespacedName{Name: resourceName}
-		runbook := &kur8iov1alpha1.Runbook{}
+	It("marks a valid runbook Ready", func() {
+		rb := validRunbook("rb-valid")
+		rb.Spec.Diagnosis.When = "evidence['error'].contains('refused')"
+		rb.Spec.Steps[0].Preconditions = []kur8iov1alpha1.CELExpression{"target.kind == 'Node'"}
+		Expect(k8sClient.Create(ctx, rb)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, rb)
 
-		BeforeEach(func() {
-			By("creating the custom resource for the Kind Runbook")
-			err := k8sClient.Get(ctx, typeNamespacedName, runbook)
-			if err != nil && errors.IsNotFound(err) {
-				Expect(k8sClient.Create(ctx, validRunbook(resourceName))).To(Succeed())
-			}
-		})
+		cond := reconcileRunbook(rb)
+		Expect(cond.Status).To(Equal(metav1.ConditionTrue))
+		Expect(rb.Status.ObservedGeneration).To(Equal(rb.Generation))
+	})
 
-		AfterEach(func() {
-			resource := &kur8iov1alpha1.Runbook{}
-			err := k8sClient.Get(ctx, typeNamespacedName, resource)
-			Expect(err).NotTo(HaveOccurred())
+	It("reports expressions that do not compile", func() {
+		rb := validRunbook("rb-invalid")
+		rb.Spec.Diagnosis.When = "result.ok"
+		rb.Spec.Steps[0].Preconditions = []kur8iov1alpha1.CELExpression{"target.kind =="}
+		Expect(k8sClient.Create(ctx, rb)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, rb)
 
-			By("Cleanup the specific resource instance Runbook")
-			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
-		})
-		It("should successfully reconcile the resource", func() {
-			By("Reconciling the created resource")
-			controllerReconciler := &RunbookReconciler{
-				Client: k8sClient,
-				Scheme: k8sClient.Scheme(),
-			}
-
-			_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{
-				NamespacedName: typeNamespacedName,
-			})
-			Expect(err).NotTo(HaveOccurred())
-		})
+		cond := reconcileRunbook(rb)
+		Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+		Expect(cond.Message).To(ContainSubstring("diagnosis.when"))
+		Expect(cond.Message).To(ContainSubstring("step restart-kubelet precondition 0"))
 	})
 })

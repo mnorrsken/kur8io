@@ -19,45 +19,93 @@ package controller
 import (
 	"context"
 
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+	"github.com/mnorrsken/kur8io/internal/engine"
 )
 
-// RunbookReconciler reconciles a Runbook object
+// RunbookReconciler validates Runbooks: it compiles their CEL expressions and
+// sets the Ready condition. Only Ready runbooks are used for diagnosis. The
+// circuit-breaker part of the status is written by the Remediation
+// reconciler.
 type RunbookReconciler struct {
 	client.Client
-	Scheme *runtime.Scheme
+	Scheme   *runtime.Scheme
+	Engine   *engine.Engine
+	Recorder events.EventRecorder
 }
 
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=runbooks,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=runbooks,verbs=get;list;watch
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=runbooks/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=runbooks/finalizers,verbs=update
+// +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
-// Reconcile is part of the main kubernetes reconciliation loop which aims to
-// move the current state of the cluster closer to the desired state.
-// TODO(user): Modify the Reconcile function to compare the state specified by
-// the Runbook object against the actual cluster state, and then
-// perform operations to make the cluster state reflect the state specified by
-// the user.
-//
-// For more details, check Reconcile and its Result here:
-// - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.0/pkg/reconcile
+// Reconcile sets a Runbook's Ready condition.
 func (r *RunbookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	_ = logf.FromContext(ctx)
+	var rb kur8iov1alpha1.Runbook
+	if err := r.Get(ctx, req.NamespacedName, &rb); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	problems := validateRunbook(r.Engine, &rb.Spec)
 
-	// TODO(user): your logic here
-
+	base := rb.DeepCopy()
+	if !setReady(&rb.Status.Conditions, rb.Generation, problems) && rb.Status.ObservedGeneration == rb.Generation {
+		return ctrl.Result{}, nil
+	}
+	rb.Status.ObservedGeneration = rb.Generation
+	if err := r.Status().Patch(ctx, &rb, client.MergeFrom(base)); err != nil {
+		if apierrors.IsNotFound(err) {
+			return ctrl.Result{}, nil
+		}
+		return ctrl.Result{}, err
+	}
+	recordValidity(r.Recorder, &rb, problems)
 	return ctrl.Result{}, nil
 }
 
-// SetupWithManager sets up the controller with the Manager.
+// validateRunbook returns what is wrong with a runbook that the CRD schema
+// cannot check: CEL expressions that do not compile.
+func validateRunbook(e *engine.Engine, spec *kur8iov1alpha1.RunbookSpec) []string {
+	var problems []string
+	if spec.Diagnosis.When != "" {
+		if err := e.Compile(engine.KindDiagnosis, string(spec.Diagnosis.When)); err != nil {
+			problems = append(problems, problemf("diagnosis.when: %v", err))
+		}
+	}
+	for _, s := range spec.Steps {
+		for i, pre := range s.Preconditions {
+			if err := e.Compile(engine.KindPrecondition, string(pre)); err != nil {
+				problems = append(problems, problemf("step %s precondition %d: %v", s.Name, i, err))
+			}
+		}
+	}
+	return problems
+}
+
+// recordValidity emits an Event after the Ready condition changed.
+func recordValidity(rec events.EventRecorder, obj runtime.Object, problems []string) {
+	if rec == nil {
+		return
+	}
+	if len(problems) > 0 {
+		rec.Eventf(obj, nil, corev1.EventTypeWarning, EventInvalid, "Validate", "%s", cut(problems[0], maxConditionMessage))
+		return
+	}
+	rec.Eventf(obj, nil, corev1.EventTypeNormal, EventValid, "Validate", "spec is valid")
+}
+
+// SetupWithManager sets up the controller with the Manager. Status changes
+// (breakers, conditions) do not trigger a reconcile; only spec changes do.
 func (r *RunbookReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&kur8iov1alpha1.Runbook{}).
+		For(&kur8iov1alpha1.Runbook{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Named("runbook").
 		Complete(r)
 }

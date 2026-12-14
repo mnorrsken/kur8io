@@ -16,52 +16,195 @@ limitations under the License.
 
 import (
 	"context"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/types"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	clocktesting "k8s.io/utils/clock/testing"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+	"github.com/mnorrsken/kur8io/internal/engine"
+	"github.com/mnorrsken/kur8io/internal/incident"
+)
+
+func newEngine() *engine.Engine {
+	e, err := engine.New()
+	Expect(err).NotTo(HaveOccurred())
+	return e
+}
+
+func ready(conds []metav1.Condition) *metav1.Condition {
+	return meta.FindStatusCondition(conds, kur8iov1alpha1.ConditionReady)
+}
+
+const (
+	stateKey  = "state"
+	stateBad  = "bad"
+	stateGood = "good"
+	kindCM    = "ConfigMap"
 )
 
 var _ = Describe("Check Controller", func() {
-	Context("When reconciling a resource", func() {
-		const resourceName = "test-resource"
+	var (
+		ctx context.Context
+		clk *clocktesting.FakePassiveClock
+		r   *CheckReconciler
+	)
 
-		ctx := context.Background()
+	BeforeEach(func() {
+		ctx = context.Background()
+		clk = clocktesting.NewFakePassiveClock(time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC))
+		r = &CheckReconciler{
+			Client:     k8sClient,
+			Scheme:     k8sClient.Scheme(),
+			APIReader:  k8sClient,
+			RESTMapper: k8sClient.RESTMapper(),
+			Engine:     newEngine(),
+			Clock:      clk,
+		}
+	})
 
-		typeNamespacedName := types.NamespacedName{Name: resourceName}
-		check := &kur8iov1alpha1.Check{}
+	reconcileCheck := func(name string) reconcile.Result {
+		res, err := r.Reconcile(ctx, reconcile.Request{Name: name})
+		Expect(err).NotTo(HaveOccurred())
+		return res
+	}
+	getCheck := func(name string) *kur8iov1alpha1.Check {
+		var c kur8iov1alpha1.Check
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, &c)).To(Succeed())
+		return &c
+	}
 
-		BeforeEach(func() {
-			By("creating the custom resource for the Kind Check")
-			err := k8sClient.Get(ctx, typeNamespacedName, check)
-			if err != nil && errors.IsNotFound(err) {
-				Expect(k8sClient.Create(ctx, validCheck(resourceName))).To(Succeed())
-			}
-		})
+	It("marks a valid node check Ready and does not run it", func() {
+		c := validCheck("node-check")
+		Expect(k8sClient.Create(ctx, c)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, c)
 
-		AfterEach(func() {
-			resource := &kur8iov1alpha1.Check{}
-			err := k8sClient.Get(ctx, typeNamespacedName, resource)
-			Expect(err).NotTo(HaveOccurred())
+		Expect(reconcileCheck(c.Name).RequeueAfter).To(BeZero())
+		got := getCheck(c.Name)
+		Expect(ready(got.Status.Conditions).Status).To(Equal(metav1.ConditionTrue))
+		Expect(got.Status.LastRunTime).To(BeNil())
+	})
 
-			By("Cleanup the specific resource instance Check")
-			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
-		})
-		It("should successfully reconcile the resource", func() {
-			By("Reconciling the created resource")
-			controllerReconciler := &CheckReconciler{
-				Client: k8sClient,
-				Scheme: k8sClient.Scheme(),
-			}
+	It("reports an expression that does not compile", func() {
+		c := validCheck("bad-expr")
+		c.Spec.FaultWhen = "object.ok"
+		Expect(k8sClient.Create(ctx, c)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, c)
 
-			_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{
-				NamespacedName: typeNamespacedName,
-			})
-			Expect(err).NotTo(HaveOccurred())
-		})
+		reconcileCheck(c.Name)
+		cond := ready(getCheck(c.Name).Status.Conditions)
+		Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+		Expect(cond.Message).To(ContainSubstring("faultWhen"))
+		Expect(cond.Message).To(ContainSubstring("undeclared reference to 'object'"))
+	})
+
+	It("reports a kind the API server does not serve", func() {
+		c := validCheck("bad-kind")
+		c.Spec.Source = kur8iov1alpha1.CheckSource{
+			Type:       kur8iov1alpha1.SourceKubernetes,
+			Kubernetes: &kur8iov1alpha1.KubernetesSource{APIVersion: "example.com/v1", Kind: "Nope"},
+		}
+		c.Spec.FaultWhen = "true"
+		Expect(k8sClient.Create(ctx, c)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, c)
+
+		reconcileCheck(c.Name)
+		cond := ready(getCheck(c.Name).Status.Conditions)
+		Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+		Expect(cond.Message).To(ContainSubstring("is not served"))
+	})
+
+	It("runs a Kubernetes check on its interval and keeps incidents in step", func() {
+		ns := &corev1.Namespace{Name: "check-run"}
+		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
+		bad := &corev1.ConfigMap{Name: stateBad, Namespace: ns.Name,
+			Data: map[string]string{stateKey: stateBad}}
+		good := &corev1.ConfigMap{Name: stateGood, Namespace: ns.Name,
+			Data: map[string]string{stateKey: stateGood}}
+		Expect(k8sClient.Create(ctx, bad)).To(Succeed())
+		Expect(k8sClient.Create(ctx, good)).To(Succeed())
+
+		c := &kur8iov1alpha1.Check{
+			Name: "configmap-state",
+			Spec: kur8iov1alpha1.CheckSpec{
+				Domain: testDomain,
+				Source: kur8iov1alpha1.CheckSource{
+					Type:       kur8iov1alpha1.SourceKubernetes,
+					Kubernetes: &kur8iov1alpha1.KubernetesSource{APIVersion: "v1", Kind: kindCM, Namespace: ns.Name},
+				},
+				Interval:  dur(30 * time.Second),
+				FaultWhen: "object.?data.?state.orValue('') == 'bad'",
+				Evidence:  []kur8iov1alpha1.EvidenceRule{{Name: stateKey, Expression: "object.data.state"}},
+			},
+		}
+		Expect(k8sClient.Create(ctx, c)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, c)
+
+		By("the first run creates an incident for the bad object only")
+		Expect(reconcileCheck(c.Name).RequeueAfter).To(Equal(30 * time.Second))
+		got := getCheck(c.Name)
+		Expect(got.Status.LastResult).To(Equal(kur8iov1alpha1.CheckFault))
+		Expect(got.Status.LastRunTime.Time).To(BeTemporally("==", clk.Now()))
+
+		var list kur8iov1alpha1.IncidentList
+		Eventually(func() int {
+			Expect(k8sClient.List(ctx, &list, client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
+			return len(list.Items)
+		}).Should(Equal(1))
+		inc := list.Items[0]
+		DeferCleanup(k8sClient.Delete, ctx, &inc)
+		Expect(inc.Spec.Target).To(Equal(kur8iov1alpha1.Target{Kind: kindCM, Namespace: ns.Name, Name: stateBad}))
+		Expect(inc.Status.FaultPresent).To(BeTrue())
+		Expect(inc.Status.Phase).To(Equal(kur8iov1alpha1.IncidentDetected))
+		Expect(inc.Status.Evidence).To(ConsistOf(kur8iov1alpha1.EvidenceEntry{Name: stateKey, Value: stateBad}))
+
+		By("a reconcile before the interval does not run it again")
+		clk.SetTime(clk.Now().Add(10 * time.Second))
+		Expect(reconcileCheck(c.Name).RequeueAfter).To(Equal(20 * time.Second))
+
+		By("after the fix and the interval, the incident is no longer faulty")
+		bad.Data[stateKey] = stateGood
+		Expect(k8sClient.Update(ctx, bad)).To(Succeed())
+		clk.SetTime(clk.Now().Add(20 * time.Second))
+		reconcileCheck(c.Name)
+		Expect(getCheck(c.Name).Status.LastResult).To(Equal(kur8iov1alpha1.CheckPass))
+		Eventually(func() bool {
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(&inc), &inc)).To(Succeed())
+			return inc.Status.FaultPresent
+		}).Should(BeFalse())
+		Expect(inc.Status.LastCheckedTime.Time).To(BeTemporally("==", clk.Now()))
+	})
+
+	It("counts an expression that fails on an object as an error, not a fault", func() {
+		ns := &corev1.Namespace{Name: "check-error"}
+		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
+		Expect(k8sClient.Create(ctx, &corev1.ConfigMap{
+			Name: "no-data", Namespace: ns.Name})).To(Succeed())
+
+		c := &kur8iov1alpha1.Check{
+			Name: "missing-field",
+			Spec: kur8iov1alpha1.CheckSpec{
+				Domain: testDomain,
+				Source: kur8iov1alpha1.CheckSource{
+					Type:       kur8iov1alpha1.SourceKubernetes,
+					Kubernetes: &kur8iov1alpha1.KubernetesSource{APIVersion: "v1", Kind: kindCM, Namespace: ns.Name},
+				},
+				FaultWhen: "object.data.state == 'bad'",
+			},
+		}
+		Expect(k8sClient.Create(ctx, c)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, c)
+
+		reconcileCheck(c.Name)
+		Expect(getCheck(c.Name).Status.LastResult).To(Equal(kur8iov1alpha1.CheckError))
+		var list kur8iov1alpha1.IncidentList
+		Expect(k8sClient.List(ctx, &list, client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
+		Expect(list.Items).To(BeEmpty())
 	})
 })

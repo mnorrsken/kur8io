@@ -16,52 +16,49 @@ limitations under the License.
 
 import (
 	"context"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/types"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	clocktesting "k8s.io/utils/clock/testing"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 )
 
 var _ = Describe("Policy Controller", func() {
-	Context("When reconciling a resource", func() {
-		const resourceName = kur8iov1alpha1.PolicyName
+	ctx := context.Background()
 
-		ctx := context.Background()
+	reconcilePolicy := func(p *kur8iov1alpha1.Policy) *metav1.Condition {
+		r := &PolicyReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(),
+			Clock: clocktesting.NewFakePassiveClock(time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC))}
+		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(p)})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(p), p)).To(Succeed())
+		return ready(p.Status.Conditions)
+	}
 
-		typeNamespacedName := types.NamespacedName{Name: resourceName}
-		policy := &kur8iov1alpha1.Policy{}
+	It("marks a valid policy Ready", func() {
+		p := validPolicy()
+		p.Spec.MaintenanceWindows = []kur8iov1alpha1.MaintenanceWindow{
+			{Name: "night", Schedule: "0 2 * * *", Duration: dur(3 * time.Hour)}}
+		Expect(k8sClient.Create(ctx, p)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, p)
 
-		BeforeEach(func() {
-			By("creating the custom resource for the Kind Policy")
-			err := k8sClient.Get(ctx, typeNamespacedName, policy)
-			if err != nil && errors.IsNotFound(err) {
-				Expect(k8sClient.Create(ctx, validPolicy())).To(Succeed())
-			}
-		})
+		Expect(reconcilePolicy(p).Status).To(Equal(metav1.ConditionTrue))
+	})
 
-		AfterEach(func() {
-			resource := &kur8iov1alpha1.Policy{}
-			err := k8sClient.Get(ctx, typeNamespacedName, resource)
-			Expect(err).NotTo(HaveOccurred())
+	It("reports a schedule that does not parse", func() {
+		p := validPolicy()
+		p.Spec.MaintenanceWindows = []kur8iov1alpha1.MaintenanceWindow{
+			{Name: stateBad, Schedule: "every night", Duration: dur(time.Hour)}}
+		Expect(k8sClient.Create(ctx, p)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, p)
 
-			By("Cleanup the specific resource instance Policy")
-			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
-		})
-		It("should successfully reconcile the resource", func() {
-			By("Reconciling the created resource")
-			controllerReconciler := &PolicyReconciler{
-				Client: k8sClient,
-				Scheme: k8sClient.Scheme(),
-			}
-
-			_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{
-				NamespacedName: typeNamespacedName,
-			})
-			Expect(err).NotTo(HaveOccurred())
-		})
+		cond := reconcilePolicy(p)
+		Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+		Expect(cond.Message).To(ContainSubstring("maintenance window bad"))
 	})
 })

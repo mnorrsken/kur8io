@@ -19,45 +19,75 @@ package controller
 import (
 	"context"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/events"
+	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+	"github.com/mnorrsken/kur8io/internal/safety"
 )
 
-// PolicyReconciler reconciles a Policy object
+// PolicyReconciler validates the Policy: maintenance-window schedules and
+// the exclusion selector, which the CRD schema cannot check. The safety gate
+// fails closed on an invalid Policy; the Ready condition says why.
 type PolicyReconciler struct {
 	client.Client
-	Scheme *runtime.Scheme
+	Scheme   *runtime.Scheme
+	Clock    clock.PassiveClock
+	Recorder events.EventRecorder
 }
 
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=policies,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=policies,verbs=get;list;watch
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=policies/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=policies/finalizers,verbs=update
 
-// Reconcile is part of the main kubernetes reconciliation loop which aims to
-// move the current state of the cluster closer to the desired state.
-// TODO(user): Modify the Reconcile function to compare the state specified by
-// the Policy object against the actual cluster state, and then
-// perform operations to make the cluster state reflect the state specified by
-// the user.
-//
-// For more details, check Reconcile and its Result here:
-// - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.0/pkg/reconcile
+// Reconcile sets the Policy's Ready condition.
 func (r *PolicyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	_ = logf.FromContext(ctx)
+	var p kur8iov1alpha1.Policy
+	if err := r.Get(ctx, req.NamespacedName, &p); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	problems := validatePolicy(&p.Spec, r.Clock)
 
-	// TODO(user): your logic here
-
+	base := p.DeepCopy()
+	if !setReady(&p.Status.Conditions, p.Generation, problems) && p.Status.ObservedGeneration == p.Generation {
+		return ctrl.Result{}, nil
+	}
+	p.Status.ObservedGeneration = p.Generation
+	if err := r.Status().Patch(ctx, &p, client.MergeFrom(base)); err != nil {
+		if apierrors.IsNotFound(err) {
+			return ctrl.Result{}, nil
+		}
+		return ctrl.Result{}, err
+	}
+	recordValidity(r.Recorder, &p, problems)
 	return ctrl.Result{}, nil
+}
+
+func validatePolicy(spec *kur8iov1alpha1.PolicySpec, clk clock.PassiveClock) []string {
+	var problems []string
+	for _, w := range spec.MaintenanceWindows {
+		if _, _, err := safety.WindowOpen(w, clk.Now()); err != nil {
+			problems = append(problems, problemf("maintenance window %s: %v", w.Name, err))
+		}
+	}
+	if sel := spec.Exclusions.NodeSelector; sel != nil {
+		if _, err := metav1.LabelSelectorAsSelector(sel); err != nil {
+			problems = append(problems, problemf("exclusions.nodeSelector: %v", err))
+		}
+	}
+	return problems
 }
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *PolicyReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&kur8iov1alpha1.Policy{}).
+		For(&kur8iov1alpha1.Policy{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Named("policy").
 		Complete(r)
 }

@@ -16,52 +16,186 @@ limitations under the License.
 
 import (
 	"context"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/types"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	clocktesting "k8s.io/utils/clock/testing"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 )
 
 var _ = Describe("Incident Controller", func() {
-	Context("When reconciling a resource", func() {
-		const resourceName = "test-resource"
+	var (
+		ctx context.Context
+		clk *clocktesting.FakePassiveClock
+		r   *IncidentReconciler
+	)
 
-		ctx := context.Background()
+	BeforeEach(func() {
+		ctx = context.Background()
+		clk = clocktesting.NewFakePassiveClock(testT0)
+		r = &IncidentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Engine: newEngine(), Clock: clk}
+	})
 
-		typeNamespacedName := types.NamespacedName{Name: resourceName}
-		incident := &kur8iov1alpha1.Incident{}
+	// reconcileIncident runs the reconciler and returns the incident as stored.
+	reconcileIncident := func(inc *kur8iov1alpha1.Incident) *kur8iov1alpha1.Incident {
+		GinkgoHelper()
+		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(inc)})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(inc), inc)).To(Succeed())
+		return inc
+	}
+	remediationOf := func(inc *kur8iov1alpha1.Incident) *kur8iov1alpha1.Remediation {
+		GinkgoHelper()
+		var rem kur8iov1alpha1.Remediation
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: inc.Status.RemediationRef}, &rem)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, &rem)
+		return &rem
+	}
+	setRemediationPhase := func(rem *kur8iov1alpha1.Remediation, phase kur8iov1alpha1.RemediationPhase) {
+		GinkgoHelper()
+		rem.Status.Phase = phase
+		Expect(k8sClient.Status().Update(ctx, rem)).To(Succeed())
+	}
 
-		BeforeEach(func() {
-			By("creating the custom resource for the Kind Incident")
-			err := k8sClient.Get(ctx, typeNamespacedName, incident)
-			if err != nil && errors.IsNotFound(err) {
-				Expect(k8sClient.Create(ctx, validIncident(resourceName))).To(Succeed())
+	It("is Undiagnosed with NoMatch when no runbook matches", func() {
+		inc := reconcileIncident(faultyIncident(ctx, "inc-nomatch", "nomatch-check", testT0))
+		Expect(inc.Status.Phase).To(Equal(kur8iov1alpha1.IncidentUndiagnosed))
+		Expect(inc.Status.UndiagnosedReason).To(Equal(kur8iov1alpha1.UndiagnosedNoMatch))
+	})
+
+	It("ignores runbooks whose diagnosis.when is false, or which are not Ready", func() {
+		readyRunbook(ctx, "rb-when-false", "when-check", func(rb *kur8iov1alpha1.Runbook) {
+			rb.Spec.Diagnosis.When = "evidence['error'] == 'timeout'"
+		})
+		notReady := validRunbook("rb-not-ready")
+		notReady.Spec.Diagnosis.Checks = []string{"when-check"}
+		create(ctx, notReady)
+
+		inc := reconcileIncident(faultyIncident(ctx, "inc-when", "when-check", testT0))
+		Expect(inc.Status.UndiagnosedReason).To(Equal(kur8iov1alpha1.UndiagnosedNoMatch))
+	})
+
+	It("is Undiagnosed with Conflict when two runbooks match", func() {
+		readyRunbook(ctx, "rb-conflict-a", "conflict-check", nil)
+		readyRunbook(ctx, "rb-conflict-b", "conflict-check", nil)
+		inc := reconcileIncident(faultyIncident(ctx, "inc-conflict", "conflict-check", testT0))
+		Expect(inc.Status.UndiagnosedReason).To(Equal(kur8iov1alpha1.UndiagnosedConflict))
+		Expect(inc.Status.History[len(inc.Status.History)-1].Message).To(ContainSubstring("rb-conflict-a, rb-conflict-b"))
+	})
+
+	It("only records a diagnosis in observe mode", func() {
+		readyRunbook(ctx, "rb-observe", "observe-check", func(rb *kur8iov1alpha1.Runbook) {
+			rb.Spec.Diagnosis.When = "evidence['error'].contains('refused') && incident.spec.target.kind == 'Node'"
+		})
+		inc := reconcileIncident(faultyIncident(ctx, "inc-observe", "observe-check", testT0))
+		Expect(inc.Status.Phase).To(Equal(kur8iov1alpha1.IncidentDiagnosed))
+		Expect(inc.Status.Diagnosis).To(Equal(&kur8iov1alpha1.DiagnosisResult{Name: "kubelet-unresponsive", RunbookRef: "rb-observe"}))
+		Expect(inc.Status.RemediationRef).To(BeEmpty())
+
+		By("the fault clearing resolves it")
+		observe(ctx, inc, false, testT0.Add(time.Minute))
+		inc = reconcileIncident(inc)
+		Expect(inc.Status.Phase).To(Equal(kur8iov1alpha1.IncidentResolved))
+		Expect(inc.Status.ResolvedTime).To(BeNil(), "resolvedTime is only for a verified fix")
+	})
+
+	It("creates a remediation in suggest mode and follows it to Resolved", func() {
+		withPolicy(ctx, kur8iov1alpha1.ModeSuggest)
+		rb := readyRunbook(ctx, "rb-suggest", "suggest-check", nil)
+		inc := reconcileIncident(faultyIncident(ctx, "inc-suggest", "suggest-check", testT0))
+		Expect(inc.Status.Phase).To(Equal(kur8iov1alpha1.IncidentDiagnosed))
+		Expect(inc.Status.RemediationRef).NotTo(BeEmpty())
+
+		rem := remediationOf(inc)
+		Expect(rem.Spec).To(Equal(kur8iov1alpha1.RemediationSpec{
+			IncidentRef: inc.Name, RunbookRef: rb.Name, RunbookGeneration: rb.Generation,
+			Risk: kur8iov1alpha1.RiskLow, Target: inc.Spec.Target, NodeName: inc.Spec.NodeName,
+		}))
+		Expect(metav1.IsControlledBy(rem, inc)).To(BeTrue())
+
+		By("a second reconcile does not create another")
+		name := inc.Status.RemediationRef
+		Expect(reconcileIncident(inc).Status.RemediationRef).To(Equal(name))
+		var list kur8iov1alpha1.RemediationList
+		Expect(k8sClient.List(ctx, &list, client.MatchingLabels{LabelIncident: inc.Name})).To(Succeed())
+		Expect(list.Items).To(HaveLen(1))
+
+		By("the incident mirrors the remediation's phases")
+		setRemediationPhase(rem, kur8iov1alpha1.RemediationRunning)
+		Expect(reconcileIncident(inc).Status.Phase).To(Equal(kur8iov1alpha1.IncidentRemediating))
+		setRemediationPhase(rem, kur8iov1alpha1.RemediationVerifying)
+		Expect(reconcileIncident(inc).Status.Phase).To(Equal(kur8iov1alpha1.IncidentVerifying))
+		setRemediationPhase(rem, kur8iov1alpha1.RemediationSucceeded)
+		inc = reconcileIncident(inc)
+		Expect(inc.Status.Phase).To(Equal(kur8iov1alpha1.IncidentResolved))
+		Expect(inc.Status.ResolvedTime.Time).To(BeTemporally("==", testT0))
+		Expect(inc.Status.History).To(HaveLen(5))
+	})
+
+	It("is Undiagnosed with VerificationFailed when the remediation fails", func() {
+		withPolicy(ctx, kur8iov1alpha1.ModeSuggest)
+		readyRunbook(ctx, "rb-fail", "fail-check", nil)
+		inc := reconcileIncident(faultyIncident(ctx, "inc-fail", "fail-check", testT0))
+		setRemediationPhase(remediationOf(inc), kur8iov1alpha1.RemediationFailed)
+		inc = reconcileIncident(inc)
+		Expect(inc.Status.Phase).To(Equal(kur8iov1alpha1.IncidentUndiagnosed))
+		Expect(inc.Status.UndiagnosedReason).To(Equal(kur8iov1alpha1.UndiagnosedVerificationFailed))
+	})
+
+	It("reopens a fault that comes back, and is Undiagnosed after too many reopens", func() {
+		withPolicy(ctx, kur8iov1alpha1.ModeSuggest)
+		readyRunbook(ctx, "rb-reopen", "reopen-check", nil)
+		inc := reconcileIncident(faultyIncident(ctx, "inc-reopen", "reopen-check", testT0))
+		seen := map[string]bool{}
+
+		for i := range DefaultMaxReopens {
+			By("a verified fix")
+			rem := remediationOf(inc)
+			Expect(seen[rem.Name]).To(BeFalse(), "a new episode reused remediation %s", rem.Name)
+			seen[rem.Name] = true
+			setRemediationPhase(rem, kur8iov1alpha1.RemediationSucceeded)
+			observe(ctx, inc, false, clk.Now())
+			Expect(reconcileIncident(inc).Status.Phase).To(Equal(kur8iov1alpha1.IncidentResolved))
+
+			By("the fault comes back within the window")
+			clk.SetTime(clk.Now().Add(10 * time.Minute))
+			observe(ctx, inc, true, clk.Now())
+			inc = reconcileIncident(inc)
+			Expect(inc.Status.ReopenCount).To(Equal(int32(i + 1)))
+			if i+1 < DefaultMaxReopens {
+				Expect(inc.Status.Phase).To(Equal(kur8iov1alpha1.IncidentDiagnosed))
+				Expect(inc.Status.RemediationRef).NotTo(BeEmpty())
 			}
-		})
+		}
+		Expect(inc.Status.Phase).To(Equal(kur8iov1alpha1.IncidentUndiagnosed))
+		Expect(inc.Status.UndiagnosedReason).To(Equal(kur8iov1alpha1.UndiagnosedReopened))
+		Expect(inc.Status.RemediationRef).To(BeEmpty())
+	})
 
-		AfterEach(func() {
-			resource := &kur8iov1alpha1.Incident{}
-			err := k8sClient.Get(ctx, typeNamespacedName, resource)
-			Expect(err).NotTo(HaveOccurred())
+	It("does not count a fault that returns after the window as a reopen", func() {
+		withPolicy(ctx, kur8iov1alpha1.ModeSuggest)
+		readyRunbook(ctx, "rb-late", "late-check", nil)
+		inc := reconcileIncident(faultyIncident(ctx, "inc-late", "late-check", testT0))
+		setRemediationPhase(remediationOf(inc), kur8iov1alpha1.RemediationSucceeded)
+		observe(ctx, inc, false, clk.Now())
+		reconcileIncident(inc)
 
-			By("Cleanup the specific resource instance Incident")
-			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
-		})
-		It("should successfully reconcile the resource", func() {
-			By("Reconciling the created resource")
-			controllerReconciler := &IncidentReconciler{
-				Client: k8sClient,
-				Scheme: k8sClient.Scheme(),
-			}
+		clk.SetTime(clk.Now().Add(2 * time.Hour))
+		observe(ctx, inc, true, clk.Now())
+		inc = reconcileIncident(inc)
+		Expect(inc.Status.ReopenCount).To(BeZero())
+		Expect(inc.Status.Phase).To(Equal(kur8iov1alpha1.IncidentDiagnosed))
+		remediationOf(inc)
+	})
 
-			_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{
-				NamespacedName: typeNamespacedName,
-			})
-			Expect(err).NotTo(HaveOccurred())
-		})
+	It("resolves an incident whose fault cleared before diagnosis", func() {
+		inc := faultyIncident(ctx, "inc-cleared", "cleared-check", testT0)
+		observe(ctx, inc, false, testT0)
+		Expect(reconcileIncident(inc).Status.Phase).To(Equal(kur8iov1alpha1.IncidentResolved))
 	})
 })

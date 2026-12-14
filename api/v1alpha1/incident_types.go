@@ -133,9 +133,26 @@ type IncidentStatus struct {
 	// +optional
 	UndiagnosedReason UndiagnosedReason `json:"undiagnosedReason,omitempty"`
 
+	// faultPresent is the latest observation: true when the check last saw
+	// the fault on the target.
+	// +optional
+	FaultPresent bool `json:"faultPresent,omitempty"`
+
+	// lastCheckedTime is when the check last looked at the target, fault or
+	// not. Verification waits for an observation after the fix.
+	// +optional
+	LastCheckedTime *metav1.Time `json:"lastCheckedTime,omitempty"`
+
 	// diagnosis is set once a single diagnosis matches.
 	// +optional
 	Diagnosis *DiagnosisResult `json:"diagnosis,omitempty"`
+
+	// remediationRef is the name of the Remediation for the current episode
+	// of the fault. One remediation per episode; a reopened fault gets a new
+	// one.
+	// +optional
+	// +kubebuilder:validation:MaxLength=253
+	RemediationRef string `json:"remediationRef,omitempty"`
 
 	// evidence from the detecting check, redacted and bounded.
 	// +optional
@@ -156,7 +173,9 @@ type IncidentStatus struct {
 	// +optional
 	ResolvedTime *metav1.Time `json:"resolvedTime,omitempty"`
 
-	// reopenCount counts how often the fault came back after a verified fix.
+	// reopenCount counts how often in a row the fault came back soon after a
+	// verified fix. It resets when a fix holds. When it reaches the limit, the
+	// incident is Undiagnosed with reason Reopened.
 	// +optional
 	ReopenCount int32 `json:"reopenCount,omitempty"`
 
@@ -180,6 +199,7 @@ type IncidentStatus struct {
 // +kubebuilder:printcolumn:name="Check",type=string,JSONPath=`.spec.checkRef`
 // +kubebuilder:printcolumn:name="Kind",type=string,JSONPath=`.spec.target.kind`
 // +kubebuilder:printcolumn:name="Target",type=string,JSONPath=`.spec.target.name`
+// +kubebuilder:printcolumn:name="Fault",type=boolean,JSONPath=`.status.faultPresent`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="Diagnosis",type=string,JSONPath=`.status.diagnosis.name`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`

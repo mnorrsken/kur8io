@@ -19,45 +19,797 @@ package controller
 import (
 	"context"
 
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/events"
+	"k8s.io/client-go/util/retry"
+	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+	"github.com/mnorrsken/kur8io/internal/actions"
+	"github.com/mnorrsken/kur8io/internal/engine"
+	"github.com/mnorrsken/kur8io/internal/safety"
 )
 
-// RemediationReconciler reconciles a Remediation object
+// ConditionProgressing on a Remediation explains its phase: True while it
+// moves on, False when it waits or has ended. The reason and message say why.
+const ConditionProgressing = "Progressing"
+
+// Reasons of the Progressing condition, besides the safety-gate reasons.
+const (
+	ReasonStarted   = "Started"
+	ReasonRunning   = "Running"
+	ReasonVerifying = "Verifying"
+	ReasonSucceeded = "Succeeded"
+	ReasonFailed    = "Failed"
+	ReasonSkipped   = "Skipped"
+	ReasonRejected  = "Rejected"
+	ReasonBlocked   = "Blocked"
+)
+
+// Defaults when a field is unset.
+const (
+	defaultStepTimeout       = 5 * time.Minute
+	defaultDrainTimeout      = 10 * time.Minute
+	defaultVerificationDelay = 30 * time.Second
+	defaultCheckInterval     = 30 * time.Second
+	// waitRetry is how often a remediation that waits with no known end
+	// (pause, blast radius, quorum) looks again.
+	waitRetry = time.Minute
+	// podPoll is how often a running RestartPod or Drain looks again.
+	podPoll = 5 * time.Second
+	// maxBreakers matches the CRD's maxItems on status.breakers.
+	maxBreakers = 256
+)
+
+// Node labels that mark a control-plane or etcd member, on kubeadm and k3s.
+var controlPlaneLabels = []string{
+	"node-role.kubernetes.io/control-plane",
+	"node-role.kubernetes.io/master",
+	"node-role.kubernetes.io/etcd",
+}
+
+// RemediationReconciler runs Remediations: the safety gate, then the steps
+// in order, then verification. Steps that act on the node itself are left
+// for the node agent, which reports back through the step status.
 type RemediationReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
+	// APIReader reads remediations for the safety gate's history uncached,
+	// so two remediations cannot both pass on a stale view.
+	APIReader client.Reader
+	Engine    *engine.Engine
+	Actions   *actions.Executor
+	Clock     clock.PassiveClock
+	Recorder  events.EventRecorder
 }
 
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=remediations,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=remediations,verbs=get;list;watch
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=remediations/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=remediations/finalizers,verbs=update
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=runbooks/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=checks,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=nodes,verbs=get;list;watch;patch
+// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;delete
+// +kubebuilder:rbac:groups="",resources=pods/eviction,verbs=create
+// +kubebuilder:rbac:groups=apps,resources=deployments;daemonsets;statefulsets,verbs=get;list;watch;patch
 
-// Reconcile is part of the main kubernetes reconciliation loop which aims to
-// move the current state of the cluster closer to the desired state.
-// TODO(user): Modify the Reconcile function to compare the state specified by
-// the Remediation object against the actual cluster state, and then
-// perform operations to make the cluster state reflect the state specified by
-// the user.
-//
-// For more details, check Reconcile and its Result here:
-// - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.0/pkg/reconcile
+// Reconcile advances one Remediation.
 func (r *RemediationReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	_ = logf.FromContext(ctx)
+	var rem kur8iov1alpha1.Remediation
+	if err := r.Get(ctx, req.NamespacedName, &rem); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	if terminal(rem.Status.Phase) {
+		return ctrl.Result{}, r.recordBreaker(ctx, &rem)
+	}
+	base := rem.DeepCopy()
+	res, err := r.step(ctx, &rem, r.Clock.Now())
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if !equality.Semantic.DeepEqual(base.Status, rem.Status) {
+		// The node agent writes step status too; the lock keeps both writes.
+		if err := r.Status().Patch(ctx, &rem, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+			if apierrors.IsNotFound(err) {
+				return ctrl.Result{}, nil
+			}
+			return ctrl.Result{}, err
+		}
+		r.recordPhase(base, &rem)
+	}
+	if terminal(rem.Status.Phase) {
+		return ctrl.Result{}, r.recordBreaker(ctx, &rem)
+	}
+	return res, nil
+}
 
-	// TODO(user): your logic here
+func terminal(p kur8iov1alpha1.RemediationPhase) bool {
+	switch p {
+	case kur8iov1alpha1.RemediationSucceeded, kur8iov1alpha1.RemediationFailed,
+		kur8iov1alpha1.RemediationRejected, kur8iov1alpha1.RemediationSkipped:
+		return true
+	}
+	return false
+}
 
+// run holds what one reconcile reads.
+type run struct {
+	rem    *kur8iov1alpha1.Remediation
+	inc    *kur8iov1alpha1.Incident
+	rb     *kur8iov1alpha1.Runbook
+	policy *kur8iov1alpha1.Policy
+	now    time.Time
+}
+
+func (r *RemediationReconciler) step(ctx context.Context, rem *kur8iov1alpha1.Remediation, now time.Time) (ctrl.Result, error) {
+	st := &rem.Status
+	if st.Phase == "" {
+		st.Phase = kur8iov1alpha1.RemediationPending
+	}
+	ru := &run{rem: rem, now: now}
+
+	var inc kur8iov1alpha1.Incident
+	if err := r.Get(ctx, client.ObjectKey{Name: rem.Spec.IncidentRef}, &inc); err != nil {
+		if apierrors.IsNotFound(err) {
+			finish(rem, now, kur8iov1alpha1.RemediationSkipped, ReasonSkipped, "incident "+rem.Spec.IncidentRef+" does not exist")
+			return ctrl.Result{}, nil
+		}
+		return ctrl.Result{}, fmt.Errorf("reading incident: %w", err)
+	}
+	ru.inc = &inc
+	var rb kur8iov1alpha1.Runbook
+	if err := r.Get(ctx, client.ObjectKey{Name: rem.Spec.RunbookRef}, &rb); err != nil {
+		if apierrors.IsNotFound(err) {
+			finish(rem, now, kur8iov1alpha1.RemediationSkipped, ReasonSkipped, "runbook "+rem.Spec.RunbookRef+" does not exist")
+			return ctrl.Result{}, nil
+		}
+		return ctrl.Result{}, fmt.Errorf("reading runbook: %w", err)
+	}
+	ru.rb = &rb
+	if rb.Generation != rem.Spec.RunbookGeneration {
+		finish(rem, now, kur8iov1alpha1.RemediationSkipped, ReasonSkipped, fmt.Sprintf(
+			"runbook %s changed after this remediation was created (generation %d, now %d)",
+			rb.Name, rem.Spec.RunbookGeneration, rb.Generation))
+		return ctrl.Result{}, nil
+	}
+	if !isReady(rb.Status.Conditions, rb.Generation) {
+		// The Runbook reconciler may not have looked at it yet.
+		setProgress(st, rem.Generation, metav1.ConditionFalse, ReasonBlocked, "runbook "+rb.Name+" is not Ready")
+		return ctrl.Result{RequeueAfter: waitRetry}, nil
+	}
+	policy, err := getPolicy(ctx, r.Client)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	ru.policy = policy
+
+	switch st.Phase {
+	case kur8iov1alpha1.RemediationPending, kur8iov1alpha1.RemediationAwaitingApproval:
+		return r.start(ctx, ru)
+	case kur8iov1alpha1.RemediationRunning:
+		return r.runSteps(ctx, ru)
+	case kur8iov1alpha1.RemediationVerifying:
+		return r.verify(ctx, ru)
+	}
 	return ctrl.Result{}, nil
 }
 
-// SetupWithManager sets up the controller with the Manager.
+// start passes the safety gate and moves to Running.
+func (r *RemediationReconciler) start(ctx context.Context, ru *run) (ctrl.Result, error) {
+	rem, st, now := ru.rem, &ru.rem.Status, ru.now
+	if rem.Spec.Approval == kur8iov1alpha1.ApprovalRejected {
+		finish(rem, now, kur8iov1alpha1.RemediationRejected, ReasonRejected, "rejected by a human")
+		return ctrl.Result{}, nil
+	}
+	if !rem.Spec.DryRun && !ru.inc.Status.FaultPresent {
+		finish(rem, now, kur8iov1alpha1.RemediationSkipped, ReasonSkipped, "the fault cleared before the remediation started")
+		return ctrl.Result{}, nil
+	}
+	v, err := r.gate(ctx, ru)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	gateMsg := ""
+	switch {
+	case rem.Spec.DryRun:
+		// A dry run changes nothing, so the gate only reports what a real
+		// run would meet.
+		if v.Outcome != safety.Proceed {
+			gateMsg = "; a real run would " + strings.ToLower(v.Outcome.String()) + ": " + findings(v)
+		}
+	case v.Outcome == safety.Refuse:
+		finish(rem, now, kur8iov1alpha1.RemediationSkipped, string(firstReason(v, safety.Refuse)), findings(v))
+		return ctrl.Result{}, nil
+	case v.Outcome == safety.Wait:
+		if slices.ContainsFunc(v.Findings, func(f safety.Finding) bool { return f.Reason == safety.ReasonAwaitingApproval }) {
+			st.Phase = kur8iov1alpha1.RemediationAwaitingApproval
+		}
+		setProgress(st, rem.Generation, metav1.ConditionFalse, string(firstReason(v, safety.Wait)), findings(v))
+		return ctrl.Result{RequeueAfter: retryAfter(v, now)}, nil
+	}
+
+	t := metav1.NewTime(now)
+	st.Phase = kur8iov1alpha1.RemediationRunning
+	st.StartTime = &t
+	st.Steps = make([]kur8iov1alpha1.StepStatus, len(ru.rb.Spec.Steps))
+	for i, s := range ru.rb.Spec.Steps {
+		st.Steps[i] = kur8iov1alpha1.StepStatus{Name: s.Name, Phase: kur8iov1alpha1.StepPending}
+	}
+	setProgress(st, rem.Generation, metav1.ConditionTrue, ReasonStarted, "the safety gate passed"+gateMsg)
+	return r.runSteps(ctx, ru)
+}
+
+// runSteps runs the steps in order, as far as they get in this reconcile.
+func (r *RemediationReconciler) runSteps(ctx context.Context, ru *run) (ctrl.Result, error) {
+	rem, st, now := ru.rem, &ru.rem.Status, ru.now
+	for i := range st.Steps {
+		s := &st.Steps[i]
+		spec := findStep(ru.rb, s.Name)
+		if spec == nil {
+			finish(rem, now, kur8iov1alpha1.RemediationFailed, ReasonFailed, "step "+string(s.Name)+" is not in the runbook")
+			return ctrl.Result{}, nil
+		}
+		switch s.Phase {
+		case kur8iov1alpha1.StepSucceeded, kur8iov1alpha1.StepSkipped:
+			continue
+		case kur8iov1alpha1.StepFailed:
+			finish(rem, now, kur8iov1alpha1.RemediationFailed, ReasonFailed, "step "+string(s.Name)+" failed: "+s.Message)
+			return ctrl.Result{}, nil
+		case kur8iov1alpha1.StepPending:
+			if res, stop, err := r.beginStep(ctx, ru, s, spec); stop || err != nil {
+				return res, err
+			}
+			if s.Phase == kur8iov1alpha1.StepSkipped {
+				continue
+			}
+		}
+		res, done := r.continueStep(ctx, ru, s, spec)
+		if !done {
+			return res, nil
+		}
+		if s.Phase == kur8iov1alpha1.StepFailed {
+			finish(rem, now, kur8iov1alpha1.RemediationFailed, ReasonFailed, "step "+string(s.Name)+" failed: "+s.Message)
+			return ctrl.Result{}, nil
+		}
+	}
+
+	if rem.Spec.DryRun {
+		finish(rem, now, kur8iov1alpha1.RemediationSucceeded, ReasonSucceeded, "dry run complete; nothing was changed")
+		return ctrl.Result{}, nil
+	}
+	st.Phase = kur8iov1alpha1.RemediationVerifying
+	setProgress(st, rem.Generation, metav1.ConditionTrue, ReasonVerifying, "all steps done; waiting for the check to pass")
+	return r.verify(ctx, ru)
+}
+
+// beginStep re-checks the gate and the preconditions before a step starts.
+// stop is true when the remediation must not go on in this reconcile.
+func (r *RemediationReconciler) beginStep(ctx context.Context, ru *run, s *kur8iov1alpha1.StepStatus,
+	spec *kur8iov1alpha1.Step) (ctrl.Result, bool, error) {
+	rem, st, now := ru.rem, &ru.rem.Status, ru.now
+	if !rem.Spec.DryRun {
+		// A pause or maintenance window that began mid-run stops the next step.
+		v, err := r.gate(ctx, ru)
+		if err != nil {
+			return ctrl.Result{}, true, err
+		}
+		switch v.Outcome {
+		case safety.Refuse:
+			finish(rem, now, kur8iov1alpha1.RemediationSkipped, string(firstReason(v, safety.Refuse)),
+				"stopped before step "+string(s.Name)+": "+findings(v))
+			return ctrl.Result{}, true, nil
+		case safety.Wait:
+			setProgress(st, rem.Generation, metav1.ConditionFalse, string(firstReason(v, safety.Wait)),
+				"waiting before step "+string(s.Name)+": "+findings(v))
+			return ctrl.Result{RequeueAfter: retryAfter(v, now)}, true, nil
+		}
+	}
+	t := metav1.NewTime(now)
+	ok, msg, err := r.preconditions(ctx, ru, spec)
+	if err != nil {
+		s.Phase, s.Message, s.StartTime, s.CompletionTime = kur8iov1alpha1.StepFailed, cut(err.Error(), 1024), &t, &t
+		return ctrl.Result{}, false, nil
+	}
+	if !ok {
+		s.Phase, s.Message, s.CompletionTime = kur8iov1alpha1.StepSkipped, msg, &t
+		return ctrl.Result{}, false, nil
+	}
+	s.Phase, s.StartTime, s.Message = kur8iov1alpha1.StepRunning, &t, ""
+	setProgress(st, rem.Generation, metav1.ConditionTrue, ReasonRunning, "running step "+string(s.Name))
+	return ctrl.Result{}, false, nil
+}
+
+// preconditions evaluates a step's preconditions. A false one skips the step.
+func (r *RemediationReconciler) preconditions(ctx context.Context, ru *run, spec *kur8iov1alpha1.Step) (bool, string, error) {
+	if len(spec.Preconditions) == 0 {
+		return true, "", nil
+	}
+	inc, err := runtime.DefaultUnstructuredConverter.ToUnstructured(ru.inc)
+	if err != nil {
+		return false, "", fmt.Errorf("converting incident: %w", err)
+	}
+	target, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&ru.rem.Spec.Target)
+	if err != nil {
+		return false, "", fmt.Errorf("converting target: %w", err)
+	}
+	vars := map[string]any{"incident": inc, "target": target}
+	for i, expr := range spec.Preconditions {
+		ok, err := r.Engine.EvalBool(ctx, engine.KindPrecondition, string(expr), vars)
+		if err != nil {
+			return false, "", fmt.Errorf("precondition %d: %w", i, err)
+		}
+		if !ok {
+			return false, fmt.Sprintf("precondition %d is false: %s", i, expr), nil
+		}
+	}
+	return true, "", nil
+}
+
+// continueStep runs or waits on a Running step. done is true when the step
+// ended (Succeeded or Failed).
+func (r *RemediationReconciler) continueStep(ctx context.Context, ru *run, s *kur8iov1alpha1.StepStatus,
+	spec *kur8iov1alpha1.Step) (ctrl.Result, bool) {
+	rem, now := ru.rem, ru.now
+	t := metav1.NewTime(now)
+	deadline := s.StartTime.Add(stepTimeout(spec))
+	if !now.Before(deadline) {
+		s.Phase, s.CompletionTime = kur8iov1alpha1.StepFailed, &t
+		s.Message = cut(fmt.Sprintf("timed out after %s; last: %s", stepTimeout(spec), s.Message), 1024)
+		return ctrl.Result{}, true
+	}
+	if actions.NodeSide(spec.Action.Type) {
+		// The node agent runs it and sets the step's phase.
+		s.Message = "waiting for the node agent on node " + rem.Spec.NodeName
+		return ctrl.Result{RequeueAfter: deadline.Sub(now)}, false
+	}
+	res, err := r.Actions.Run(ctx, actions.Request{
+		Action:   spec.Action,
+		Target:   rem.Spec.Target,
+		NodeName: rem.Spec.NodeName,
+		DryRun:   rem.Spec.DryRun,
+		Now:      now,
+		Started:  s.StartTime.Time,
+	})
+	if err != nil {
+		s.Phase, s.Message, s.CompletionTime = kur8iov1alpha1.StepFailed, cut(err.Error(), 1024), &t
+		return ctrl.Result{}, true
+	}
+	s.Message = cut(res.Message, 1024)
+	if !res.Done {
+		return ctrl.Result{RequeueAfter: min(podPoll, deadline.Sub(now))}, false
+	}
+	s.Phase, s.CompletionTime = kur8iov1alpha1.StepSucceeded, &t
+	return ctrl.Result{}, true
+}
+
+// verify waits for the check to look at the target again after the fix.
+// Each new observation is one verification run; the first after the delay,
+// then up to retries more.
+func (r *RemediationReconciler) verify(ctx context.Context, ru *run) (ctrl.Result, error) {
+	rem, st, now, inc := ru.rem, &ru.rem.Status, ru.now, ru.inc
+	ver := ru.rb.Spec.Verification
+	delay := ver.Delay.Duration
+	if delay <= 0 {
+		delay = defaultVerificationDelay
+	}
+	first := stepsDone(st).Add(delay)
+	if now.Before(first) {
+		return ctrl.Result{RequeueAfter: first.Sub(now)}, nil
+	}
+	interval, err := r.checkInterval(ctx, inc.Spec.CheckRef)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+
+	obs := inc.Status.LastCheckedTime
+	counted := st.LastVerificationTime
+	if obs != nil && !obs.Time.Before(first) && (counted == nil || obs.After(counted.Time)) {
+		st.LastVerificationTime = obs.DeepCopy()
+		st.VerificationAttempts++
+		if !inc.Status.FaultPresent {
+			finish(rem, now, kur8iov1alpha1.RemediationSucceeded, ReasonSucceeded,
+				fmt.Sprintf("verification passed on run %d", st.VerificationAttempts))
+			return ctrl.Result{}, nil
+		}
+		if st.VerificationAttempts > ver.Retries {
+			finish(rem, now, kur8iov1alpha1.RemediationFailed, ReasonFailed,
+				fmt.Sprintf("verification failed %d times; the fault is still present", st.VerificationAttempts))
+			return ctrl.Result{}, nil
+		}
+		setProgress(st, rem.Generation, metav1.ConditionTrue, ReasonVerifying,
+			fmt.Sprintf("verification run %d saw the fault; %d retries left", st.VerificationAttempts,
+				ver.Retries-st.VerificationAttempts+1))
+	}
+	// Every run should have happened by now, with one interval to spare.
+	deadline := first.Add(time.Duration(ver.Retries+2) * interval)
+	if !now.Before(deadline) {
+		finish(rem, now, kur8iov1alpha1.RemediationFailed, ReasonFailed, fmt.Sprintf(
+			"verification got %d of %d check results by %s; is check %s running?",
+			st.VerificationAttempts, ver.Retries+1, deadline.Format(time.RFC3339), inc.Spec.CheckRef))
+		return ctrl.Result{}, nil
+	}
+	return ctrl.Result{RequeueAfter: min(interval, deadline.Sub(now))}, nil
+}
+
+func (r *RemediationReconciler) checkInterval(ctx context.Context, name string) (time.Duration, error) {
+	var c kur8iov1alpha1.Check
+	if err := r.Get(ctx, client.ObjectKey{Name: name}, &c); err != nil {
+		if apierrors.IsNotFound(err) {
+			return defaultCheckInterval, nil
+		}
+		return 0, fmt.Errorf("reading check %s: %w", name, err)
+	}
+	if c.Spec.Interval.Duration <= 0 {
+		return defaultCheckInterval, nil
+	}
+	return c.Spec.Interval.Duration, nil
+}
+
+// gate reads what the safety gate needs and runs it.
+func (r *RemediationReconciler) gate(ctx context.Context, ru *run) (safety.Verdict, error) {
+	rem := ru.rem
+	in := safety.Input{
+		Now:      ru.now,
+		Policy:   ru.policy,
+		Runbook:  ru.rb,
+		Target:   rem.Spec.Target,
+		Approval: rem.Spec.Approval,
+	}
+	if rem.Spec.NodeName != "" {
+		var node corev1.Node
+		err := r.Get(ctx, client.ObjectKey{Name: rem.Spec.NodeName}, &node)
+		switch {
+		case err == nil:
+			in.Node = &node
+		case !apierrors.IsNotFound(err):
+			return safety.Verdict{}, fmt.Errorf("reading node %s: %w", rem.Spec.NodeName, err)
+		}
+	}
+	if ns := rem.Spec.Target.Namespace; ns != "" {
+		var n corev1.Namespace
+		err := r.Get(ctx, client.ObjectKey{Name: ns}, &n)
+		switch {
+		case err == nil:
+			in.Namespace = &n
+		case !apierrors.IsNotFound(err):
+			return safety.Verdict{}, fmt.Errorf("reading namespace %s: %w", ns, err)
+		}
+	}
+	if in.Node != nil && isControlPlane(in.Node) {
+		q, err := r.quorum(ctx, in.Node.Name)
+		if err != nil {
+			return safety.Verdict{}, err
+		}
+		in.ControlPlane = q
+	}
+	for _, s := range ru.rb.Spec.Steps {
+		in.Steps = append(in.Steps, safety.StepTarget{Action: s.Action.Type, Object: r.stepObject(ctx, s.Action, in.Node)})
+	}
+	h, err := r.history(ctx, rem, ru.now)
+	if err != nil {
+		return safety.Verdict{}, err
+	}
+	in.History = h
+	return safety.Check(in), nil
+}
+
+func isControlPlane(n *corev1.Node) bool {
+	return slices.ContainsFunc(controlPlaneLabels, func(l string) bool { _, ok := n.Labels[l]; return ok })
+}
+
+// quorum counts the control-plane members and how many others are Ready.
+func (r *RemediationReconciler) quorum(ctx context.Context, self string) (*safety.Quorum, error) {
+	var nodes corev1.NodeList
+	if err := r.List(ctx, &nodes); err != nil {
+		return nil, fmt.Errorf("listing nodes: %w", err)
+	}
+	q := &safety.Quorum{}
+	for i := range nodes.Items {
+		n := &nodes.Items[i]
+		if !isControlPlane(n) {
+			continue
+		}
+		q.Members++
+		if n.Name != self && nodeReady(n) {
+			q.HealthyOthers++
+		}
+	}
+	return q, nil
+}
+
+func nodeReady(n *corev1.Node) bool {
+	for _, c := range n.Status.Conditions {
+		if c.Type == corev1.NodeReady {
+			return c.Status == corev1.ConditionTrue
+		}
+	}
+	return false
+}
+
+// stepObject returns the metadata of the object a step writes to, for the
+// ownership rule. nil means it could not be read.
+func (r *RemediationReconciler) stepObject(ctx context.Context, a kur8iov1alpha1.Action, node *corev1.Node) *metav1.ObjectMeta {
+	switch a.Type {
+	case kur8iov1alpha1.ActionCordon, kur8iov1alpha1.ActionDrain:
+		if node == nil {
+			return nil
+		}
+		return &node.ObjectMeta
+	case kur8iov1alpha1.ActionRolloutRestart:
+		if a.RolloutRestart == nil {
+			return nil
+		}
+		obj := &metav1.PartialObjectMetadata{}
+		obj.SetGroupVersionKind(appsv1.SchemeGroupVersion.WithKind(string(a.RolloutRestart.Kind)))
+		if err := r.APIReader.Get(ctx, client.ObjectKey{Namespace: a.RolloutRestart.Namespace, Name: a.RolloutRestart.Name}, obj); err != nil {
+			return nil
+		}
+		return &obj.ObjectMeta
+	}
+	return nil
+}
+
+// history gathers the other remediations' record for the gate. Dry runs do
+// not count.
+func (r *RemediationReconciler) history(ctx context.Context, self *kur8iov1alpha1.Remediation, now time.Time) (safety.History, error) {
+	var list kur8iov1alpha1.RemediationList
+	if err := r.APIReader.List(ctx, &list); err != nil {
+		return safety.History{}, fmt.Errorf("listing remediations: %w", err)
+	}
+	var h safety.History
+	key := safety.TargetKey(self.Spec.Target)
+	var finished []*kur8iov1alpha1.Remediation
+	for i := range list.Items {
+		o := &list.Items[i]
+		if o.Name == self.Name || o.Spec.DryRun {
+			continue
+		}
+		sameTarget := safety.TargetKey(o.Spec.Target) == key
+		if start := o.Status.StartTime; start != nil {
+			if now.Sub(start.Time) < time.Hour {
+				h.StartsLastHour = append(h.StartsLastHour, start.Time)
+			}
+			if sameTarget && o.Spec.RunbookRef == self.Spec.RunbookRef && start.After(h.LastRun) {
+				h.LastRun = start.Time
+			}
+		}
+		switch o.Status.Phase {
+		case kur8iov1alpha1.RemediationRunning, kur8iov1alpha1.RemediationVerifying:
+			if o.Spec.NodeName != "" && !slices.Contains(h.ActiveNodes, o.Spec.NodeName) {
+				h.ActiveNodes = append(h.ActiveNodes, o.Spec.NodeName)
+			}
+		case kur8iov1alpha1.RemediationSucceeded, kur8iov1alpha1.RemediationFailed:
+			if sameTarget && o.Status.CompletionTime != nil {
+				finished = append(finished, o)
+			}
+		}
+	}
+	// Failures in a row: newest first, until a success.
+	slices.SortFunc(finished, func(a, b *kur8iov1alpha1.Remediation) int {
+		return b.Status.CompletionTime.Compare(a.Status.CompletionTime.Time)
+	})
+	for _, o := range finished {
+		if o.Status.Phase != kur8iov1alpha1.RemediationFailed {
+			break
+		}
+		if h.ConsecutiveFailures == 0 {
+			h.LastFailure = o.Status.CompletionTime.Time
+		}
+		h.ConsecutiveFailures++
+	}
+	return h, nil
+}
+
+// recordBreaker updates the runbook's circuit breaker for a finished
+// remediation. It is safe to call again: a failure is counted once, by its
+// completion time, and a success only clears failures older than itself.
+func (r *RemediationReconciler) recordBreaker(ctx context.Context, rem *kur8iov1alpha1.Remediation) error {
+	done := rem.Status.CompletionTime
+	failed := rem.Status.Phase == kur8iov1alpha1.RemediationFailed
+	if rem.Spec.DryRun || done == nil || (!failed && rem.Status.Phase != kur8iov1alpha1.RemediationSucceeded) {
+		return nil
+	}
+	key := safety.TargetKey(rem.Spec.Target)
+	opened := false
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var rb kur8iov1alpha1.Runbook
+		if err := r.APIReader.Get(ctx, client.ObjectKey{Name: rem.Spec.RunbookRef}, &rb); err != nil {
+			return client.IgnoreNotFound(err)
+		}
+		policy, err := getPolicy(ctx, r.APIReader)
+		if err != nil {
+			return err
+		}
+		limit := int32(safety.DefaultCircuitBreakerFailures)
+		if policy != nil && policy.Spec.RateLimits.CircuitBreakerFailures > 0 {
+			limit = policy.Spec.RateLimits.CircuitBreakerFailures
+		}
+		bs := rb.Status.Breakers
+		i := slices.IndexFunc(bs, func(b kur8iov1alpha1.Breaker) bool { return b.Target == key })
+		switch {
+		case failed:
+			if i >= 0 && bs[i].LastFailureTime != nil && !bs[i].LastFailureTime.Before(done) {
+				return nil
+			}
+			if i < 0 {
+				bs = append(bs, kur8iov1alpha1.Breaker{Target: key})
+				i = len(bs) - 1
+			}
+			bs[i].Failures++
+			bs[i].LastFailureTime = done.DeepCopy()
+			opened = !bs[i].Open && bs[i].Failures >= limit
+			bs[i].Open = bs[i].Open || opened
+			bs = trimBreakers(bs)
+		default:
+			if i < 0 || (bs[i].LastFailureTime != nil && bs[i].LastFailureTime.After(done.Time)) {
+				return nil
+			}
+			bs = slices.Delete(bs, i, i+1)
+		}
+		rb.Status.Breakers = bs
+		if err := r.Status().Update(ctx, &rb); err != nil {
+			return err
+		}
+		if opened && r.Recorder != nil {
+			r.Recorder.Eventf(&rb, rem, corev1.EventTypeWarning, string(safety.ReasonCircuitOpen), "Disable",
+				"runbook disabled for %s after %d failed remediations", key, bs[i].Failures)
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("updating the circuit breaker of runbook %s: %w", rem.Spec.RunbookRef, err)
+	}
+	return nil
+}
+
+// trimBreakers keeps the list within the CRD limit by dropping the closed
+// entries with the oldest failures.
+func trimBreakers(bs []kur8iov1alpha1.Breaker) []kur8iov1alpha1.Breaker {
+	for len(bs) > maxBreakers {
+		oldest := -1
+		for i, b := range bs {
+			if b.Open {
+				continue
+			}
+			if oldest < 0 || b.LastFailureTime.Before(bs[oldest].LastFailureTime) {
+				oldest = i
+			}
+		}
+		if oldest < 0 {
+			return bs[len(bs)-maxBreakers:]
+		}
+		bs = slices.Delete(bs, oldest, oldest+1)
+	}
+	return bs
+}
+
+func findStep(rb *kur8iov1alpha1.Runbook, name kur8iov1alpha1.RuleName) *kur8iov1alpha1.Step {
+	for i := range rb.Spec.Steps {
+		if rb.Spec.Steps[i].Name == name {
+			return &rb.Spec.Steps[i]
+		}
+	}
+	return nil
+}
+
+func stepTimeout(s *kur8iov1alpha1.Step) time.Duration {
+	if s.Action.Type == kur8iov1alpha1.ActionDrain {
+		if s.Action.Drain != nil && s.Action.Drain.Timeout.Duration > 0 {
+			return s.Action.Drain.Timeout.Duration
+		}
+		return defaultDrainTimeout
+	}
+	if s.Timeout.Duration > 0 {
+		return s.Timeout.Duration
+	}
+	return defaultStepTimeout
+}
+
+// stepsDone is when the last step ended.
+func stepsDone(st *kur8iov1alpha1.RemediationStatus) time.Time {
+	var t time.Time
+	if st.StartTime != nil {
+		t = st.StartTime.Time
+	}
+	for _, s := range st.Steps {
+		if s.CompletionTime != nil && s.CompletionTime.After(t) {
+			t = s.CompletionTime.Time
+		}
+	}
+	return t
+}
+
+func finish(rem *kur8iov1alpha1.Remediation, now time.Time, phase kur8iov1alpha1.RemediationPhase, reason, msg string) {
+	t := metav1.NewTime(now)
+	rem.Status.Phase = phase
+	rem.Status.CompletionTime = &t
+	setProgress(&rem.Status, rem.Generation, metav1.ConditionFalse, reason, msg)
+}
+
+func setProgress(st *kur8iov1alpha1.RemediationStatus, gen int64, status metav1.ConditionStatus, reason, msg string) {
+	if reason == "" {
+		reason = ReasonBlocked
+	}
+	meta.SetStatusCondition(&st.Conditions, metav1.Condition{
+		Type:               ConditionProgressing,
+		Status:             status,
+		Reason:             reason,
+		Message:            cut(msg, maxConditionMessage),
+		ObservedGeneration: gen,
+	})
+}
+
+// phaseMessage is the Progressing message, for the incident's history.
+func phaseMessage(conds []metav1.Condition) string {
+	if c := meta.FindStatusCondition(conds, ConditionProgressing); c != nil {
+		return c.Message
+	}
+	return ""
+}
+
+func findings(v safety.Verdict) string {
+	parts := make([]string, 0, len(v.Findings))
+	for _, f := range v.Findings {
+		parts = append(parts, f.Message)
+	}
+	return strings.Join(parts, "; ")
+}
+
+func firstReason(v safety.Verdict, o safety.Outcome) safety.Reason {
+	for _, f := range v.Findings {
+		if f.Outcome == o {
+			return f.Reason
+		}
+	}
+	return ReasonBlocked
+}
+
+func retryAfter(v safety.Verdict, now time.Time) time.Duration {
+	if v.RetryAt.IsZero() {
+		return waitRetry
+	}
+	return max(v.RetryAt.Sub(now), time.Second)
+}
+
+// recordPhase emits an Event when the phase changed.
+func (r *RemediationReconciler) recordPhase(before, after *kur8iov1alpha1.Remediation) {
+	if r.Recorder == nil || before.Status.Phase == after.Status.Phase {
+		return
+	}
+	typ := corev1.EventTypeNormal
+	if after.Status.Phase == kur8iov1alpha1.RemediationFailed {
+		typ = corev1.EventTypeWarning
+	}
+	r.Recorder.Eventf(after, nil, typ, string(after.Status.Phase), "Phase", "%s", phaseMessage(after.Status.Conditions))
+}
+
+// SetupWithManager sets up the controller with the Manager. A change to an
+// incident's observations requeues its remediation, for verification.
 func (r *RemediationReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&kur8iov1alpha1.Remediation{}).
+		Watches(&kur8iov1alpha1.Incident{}, handler.EnqueueRequestsFromMapFunc(
+			func(_ context.Context, o client.Object) []reconcile.Request {
+				inc, ok := o.(*kur8iov1alpha1.Incident)
+				if !ok || inc.Status.RemediationRef == "" {
+					return nil
+				}
+				return []reconcile.Request{{Name: inc.Status.RemediationRef}}
+			})).
 		Named("remediation").
 		Complete(r)
 }

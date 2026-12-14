@@ -18,46 +18,263 @@ package controller
 
 import (
 	"context"
+	"fmt"
+	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/tools/events"
+	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+	"github.com/mnorrsken/kur8io/internal/engine"
+	"github.com/mnorrsken/kur8io/internal/incident"
 )
 
-// CheckReconciler reconciles a Check object
+// DefaultMaxObjects caps how many objects one Kubernetes-source check
+// evaluates per run.
+const DefaultMaxObjects = 5000
+
+// EventEvaluationFailed is emitted when faultWhen fails on some objects.
+const EventEvaluationFailed = "EvaluationFailed"
+
+// CheckReconciler validates Checks and runs those with a Kubernetes source on
+// their interval. Checks with a Node source are run by the node agent.
 type CheckReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
+	// APIReader reads the checked objects straight from the API server, so
+	// no informer is started for every kind a check names.
+	APIReader  client.Reader
+	RESTMapper meta.RESTMapper
+	Engine     *engine.Engine
+	Clock      clock.PassiveClock
+	Recorder   events.EventRecorder
+	MaxObjects int
 }
 
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=checks,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=checks,verbs=get;list;watch
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=checks/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=checks/finalizers,verbs=update
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=incidents,verbs=get;list;watch;create
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=incidents/status,verbs=get;update;patch
 
-// Reconcile is part of the main kubernetes reconciliation loop which aims to
-// move the current state of the cluster closer to the desired state.
-// TODO(user): Modify the Reconcile function to compare the state specified by
-// the Check object against the actual cluster state, and then
-// perform operations to make the cluster state reflect the state specified by
-// the user.
-//
-// For more details, check Reconcile and its Result here:
-// - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.0/pkg/reconcile
+// Read access for the objects that milestone 1 checks observe. Secrets and
+// ConfigMaps are deliberately not here.
+// +kubebuilder:rbac:groups="",resources=nodes;pods;namespaces;services;endpoints;events,verbs=get;list;watch
+// +kubebuilder:rbac:groups=apps,resources=deployments;daemonsets;statefulsets;replicasets,verbs=get;list;watch
+// +kubebuilder:rbac:groups=discovery.k8s.io,resources=endpointslices,verbs=get;list;watch
+// +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;list;watch
+// +kubebuilder:rbac:groups=apiregistration.k8s.io,resources=apiservices,verbs=get;list;watch
+// +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=validatingwebhookconfigurations;mutatingwebhookconfigurations,verbs=get;list;watch
+// +kubebuilder:rbac:groups=certificates.k8s.io,resources=certificatesigningrequests,verbs=get;list;watch
+
+// Reconcile validates a Check and, when it is due, runs it.
 func (r *CheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	_ = logf.FromContext(ctx)
+	var chk kur8iov1alpha1.Check
+	if err := r.Get(ctx, req.NamespacedName, &chk); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	base := chk.DeepCopy()
+	problems := validateCheck(r.Engine, &chk.Spec)
+	var gvk schema.GroupVersionKind
+	if src := chk.Spec.Source.Kubernetes; src != nil && chk.Spec.Source.Type == kur8iov1alpha1.SourceKubernetes {
+		var err error
+		if gvk, err = r.resolve(src); err != nil {
+			problems = append(problems, err.Error())
+		}
+	}
+	readyChanged := setReady(&chk.Status.Conditions, chk.Generation, problems)
+	generationChanged := chk.Status.ObservedGeneration != chk.Generation
+	chk.Status.ObservedGeneration = chk.Generation
 
-	// TODO(user): your logic here
+	var result ctrl.Result
+	if len(problems) == 0 && chk.Spec.Source.Type == kur8iov1alpha1.SourceKubernetes {
+		now := r.Clock.Now()
+		interval := chk.Spec.Interval.Duration
+		if interval <= 0 {
+			interval = 30 * time.Second
+		}
+		due := generationChanged || chk.Status.LastRunTime == nil || !now.Before(chk.Status.LastRunTime.Add(interval))
+		if !due {
+			return ctrl.Result{RequeueAfter: chk.Status.LastRunTime.Add(interval).Sub(now)}, nil
+		}
+		res, err := r.run(ctx, &chk, gvk, now)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		t := metav1.NewTime(now)
+		chk.Status.LastRunTime = &t
+		chk.Status.LastResult = res
+		result.RequeueAfter = interval
+	}
 
-	return ctrl.Result{}, nil
+	if err := r.Status().Patch(ctx, &chk, client.MergeFrom(base)); err != nil {
+		if apierrors.IsNotFound(err) {
+			return ctrl.Result{}, nil
+		}
+		return ctrl.Result{}, err
+	}
+	if readyChanged {
+		recordValidity(r.Recorder, &chk, problems)
+	}
+	return result, nil
 }
 
-// SetupWithManager sets up the controller with the Manager.
+// resolve checks that the source names a kind the API server serves.
+func (r *CheckReconciler) resolve(src *kur8iov1alpha1.KubernetesSource) (schema.GroupVersionKind, error) {
+	gv, err := schema.ParseGroupVersion(src.APIVersion)
+	if err != nil {
+		return schema.GroupVersionKind{}, fmt.Errorf("source.kubernetes.apiVersion: %w", err)
+	}
+	gvk := gv.WithKind(src.Kind)
+	if _, err := r.RESTMapper.RESTMapping(gvk.GroupKind(), gvk.Version); err != nil {
+		return schema.GroupVersionKind{}, fmt.Errorf("source.kubernetes: %s is not served: %w", gvk, err)
+	}
+	return gvk, nil
+}
+
+// validateCheck returns what is wrong with a check that the CRD schema cannot
+// check: CEL expressions that do not compile for the check's source.
+func validateCheck(e *engine.Engine, spec *kur8iov1alpha1.CheckSpec) []string {
+	kind := exprKind(spec.Source.Type)
+	var problems []string
+	if err := e.Compile(kind, string(spec.FaultWhen)); err != nil {
+		problems = append(problems, problemf("faultWhen: %v", err))
+	}
+	for _, ev := range spec.Evidence {
+		if err := e.Compile(kind, string(ev.Expression)); err != nil {
+			problems = append(problems, problemf("evidence %s: %v", ev.Name, err))
+		}
+	}
+	return problems
+}
+
+func exprKind(t kur8iov1alpha1.SourceType) engine.Kind {
+	if t == kur8iov1alpha1.SourceNode {
+		return engine.KindCheckNode
+	}
+	return engine.KindCheckKubernetes
+}
+
+// run evaluates a Kubernetes-source check on every matching object and
+// writes the observations to incidents.
+func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gvk schema.GroupVersionKind,
+	now time.Time) (kur8iov1alpha1.CheckResult, error) {
+	log := logf.FromContext(ctx)
+	src := chk.Spec.Source.Kubernetes
+	maxObjects := r.MaxObjects
+	if maxObjects <= 0 {
+		maxObjects = DefaultMaxObjects
+	}
+
+	list := &unstructured.UnstructuredList{}
+	list.SetGroupVersionKind(gvk.GroupVersion().WithKind(gvk.Kind + "List"))
+	opts := []client.ListOption{client.Limit(int64(maxObjects))}
+	if src.Namespace != "" {
+		opts = append(opts, client.InNamespace(src.Namespace))
+	}
+	if src.LabelSelector != nil {
+		sel, err := metav1.LabelSelectorAsSelector(src.LabelSelector)
+		if err != nil {
+			return kur8iov1alpha1.CheckError, fmt.Errorf("source.kubernetes.labelSelector: %w", err)
+		}
+		opts = append(opts, client.MatchingLabelsSelector{Selector: sel})
+	}
+	if err := r.APIReader.List(ctx, list, opts...); err != nil {
+		return kur8iov1alpha1.CheckError, fmt.Errorf("listing %s: %w", gvk, err)
+	}
+	// With more objects than the cap, the run is partial and cannot tell
+	// which targets are gone.
+	complete := list.GetContinue() == ""
+	if !complete {
+		log.Info("Check matches more objects than the cap; evaluating the first ones only",
+			"check", chk.Name, "cap", maxObjects)
+	}
+
+	obs := make([]incident.Observation, 0, len(list.Items))
+	var firstErr error
+	errCount := 0
+	for i := range list.Items {
+		o := evaluate(ctx, r.Engine, chk, &list.Items[i])
+		if o.Err != nil {
+			errCount++
+			if firstErr == nil {
+				firstErr = o.Err
+			}
+		}
+		obs = append(obs, o)
+	}
+	if err := incident.Apply(ctx, r.Client, now, chk, obs, complete); err != nil {
+		return kur8iov1alpha1.CheckError, err
+	}
+	if errCount > 0 && r.Recorder != nil {
+		r.Recorder.Eventf(chk, nil, corev1.EventTypeWarning, EventEvaluationFailed, "Evaluate",
+			"faultWhen failed on %d of %d objects, first: %s", errCount, len(list.Items), cut(firstErr.Error(), 512))
+	}
+	return summarize(obs), nil
+}
+
+// evaluate runs faultWhen, and the evidence rules if there is a fault, on one
+// object.
+func evaluate(ctx context.Context, e *engine.Engine, chk *kur8iov1alpha1.Check,
+	obj *unstructured.Unstructured) incident.Observation {
+	o := incident.Observation{
+		Target: kur8iov1alpha1.Target{Kind: obj.GetKind(), Namespace: obj.GetNamespace(), Name: obj.GetName()},
+	}
+	if o.Target.Kind == "" {
+		o.Target.Kind = chk.Spec.Source.Kubernetes.Kind
+	}
+	switch o.Target.Kind {
+	case "Node":
+		o.NodeName = obj.GetName()
+	case "Pod":
+		o.NodeName, _, _ = unstructured.NestedString(obj.Object, "spec", "nodeName")
+	}
+	vars := map[string]any{"object": obj.Object}
+	o.Fault, o.Err = e.EvalBool(ctx, engine.KindCheckKubernetes, string(chk.Spec.FaultWhen), vars)
+	if o.Err != nil || !o.Fault {
+		return o
+	}
+	for _, ev := range chk.Spec.Evidence {
+		val, err := e.EvalEvidence(ctx, engine.KindCheckKubernetes, string(ev.Expression), vars)
+		if err != nil {
+			val = engine.Truncate("<error: " + err.Error() + ">")
+		}
+		o.Evidence = append(o.Evidence, kur8iov1alpha1.EvidenceEntry{Name: ev.Name, Value: val})
+	}
+	return o
+}
+
+// summarize is Fault if any target is faulty, else Error if any failed to
+// evaluate, else Pass.
+func summarize(obs []incident.Observation) kur8iov1alpha1.CheckResult {
+	res := kur8iov1alpha1.CheckPass
+	for _, o := range obs {
+		switch {
+		case o.Err == nil && o.Fault:
+			return kur8iov1alpha1.CheckFault
+		case o.Err != nil:
+			res = kur8iov1alpha1.CheckError
+		}
+	}
+	return res
+}
+
+// SetupWithManager sets up the controller with the Manager. Only spec changes
+// trigger a reconcile; the run schedule comes from RequeueAfter.
 func (r *CheckReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&kur8iov1alpha1.Check{}).
+		For(&kur8iov1alpha1.Check{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Named("check").
 		Complete(r)
 }
