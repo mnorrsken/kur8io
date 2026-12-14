@@ -15,6 +15,8 @@ limitations under the License.
 */package distro
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -60,5 +62,18 @@ func TestAllowed(t *testing.T) {
 	}
 	if _, err := Get("openshift"); err == nil {
 		t.Error("Get accepted an unknown distribution")
+	}
+}
+
+func TestDetectHost(t *testing.T) {
+	root := t.TempDir()
+	if got := DetectHost(root); got != Kubeadm {
+		t.Fatalf("empty host: %s", got)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "run", "k3s", "containerd"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := DetectHost(root); got != K3s {
+		t.Fatalf("host with /run/k3s: %s", got)
 	}
 }

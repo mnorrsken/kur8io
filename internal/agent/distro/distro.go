@@ -19,6 +19,8 @@ package distro
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -44,6 +46,9 @@ type Distribution struct {
 	CNIConfDirs []string
 	// Units the agent may restart. There is no free-text unit name.
 	Units []string
+	// APIEndpoints are the API server endpoints on the node itself, tried
+	// in order. On a node without an API server none of them answers.
+	APIEndpoints []string
 }
 
 var all = map[string]Distribution{
@@ -52,6 +57,9 @@ var all = map[string]Distribution{
 		CRISockets:  []string{"/run/containerd/containerd.sock", "/run/crio/crio.sock"},
 		CNIConfDirs: []string{"/etc/cni/net.d"},
 		Units:       []string{"kubelet.service", "containerd.service", "crio.service"},
+		// The API server on control-plane nodes. Workers have none: they
+		// need the control-plane endpoints from the chart.
+		APIEndpoints: []string{"127.0.0.1:6443"},
 	},
 	K3s: {
 		Name:       K3s,
@@ -61,6 +69,9 @@ var all = map[string]Distribution{
 		CNIConfDirs: []string{"/etc/cni/net.d", "/var/lib/rancher/k3s/agent/etc/cni/net.d"},
 		// The kubelet and containerd run inside k3s.
 		Units: []string{"k3s.service", "k3s-agent.service"},
+		// Servers listen on 6443. Agents run a load balancer on 6444 that
+		// forwards to all servers.
+		APIEndpoints: []string{"127.0.0.1:6443", "127.0.0.1:6444"},
 	},
 }
 
@@ -77,6 +88,16 @@ func Get(name string) (Distribution, error) {
 // with "+k3s"; everything else is treated as kubeadm.
 func Detect(node *corev1.Node) string {
 	if strings.Contains(node.Status.NodeInfo.KubeletVersion, "+k3s") {
+		return K3s
+	}
+	return Kubeadm
+}
+
+// DetectHost names the distribution from the host's files, for when no Node
+// is known yet: k3s keeps its runtime state in /run/k3s. hostRoot is where
+// the host's / is mounted.
+func DetectHost(hostRoot string) string {
+	if fi, err := os.Stat(filepath.Join(hostRoot, "run", "k3s")); err == nil && fi.IsDir() {
 		return K3s
 	}
 	return Kubeadm

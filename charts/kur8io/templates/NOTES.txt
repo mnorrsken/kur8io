@@ -4,6 +4,11 @@ This is a pre-alpha build. Every domain starts in observe: Kuratio records
 incidents and diagnoses but changes nothing until the cluster Policy sets a
 domain to suggest or enforce.
 
+The controller and the agent run on the host network and the agent as root,
+so the namespace must allow privileged pods:
+
+  kubectl label namespace {{ .Release.Namespace }} pod-security.kubernetes.io/enforce=privileged
+
 Check that the controller is running:
 
   kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}

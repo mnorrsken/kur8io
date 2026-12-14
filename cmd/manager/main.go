@@ -38,6 +38,7 @@ import (
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/actions"
+	"github.com/mnorrsken/kur8io/internal/apiserver"
 	"github.com/mnorrsken/kur8io/internal/controller"
 	"github.com/mnorrsken/kur8io/internal/engine"
 	"github.com/mnorrsken/kur8io/internal/metrics"
@@ -65,6 +66,7 @@ func main() {
 	var probeAddr string
 	var secureMetrics bool
 	var enableHTTP2 bool
+	var apiEndpoints string
 	var tlsOpts []func(*tls.Config)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
@@ -80,6 +82,9 @@ func main() {
 	flag.StringVar(&metricsCertKey, "metrics-cert-key", "tls.key", "The name of the metrics server key file.")
 	flag.BoolVar(&enableHTTP2, "enable-http2", false,
 		"If set, HTTP/2 will be enabled for the metrics server")
+	flag.StringVar(&apiEndpoints, "api-endpoints", "",
+		"API server endpoints (host:port, comma-separated) tried in order instead of the kubernetes Service. "+
+			"\"local\" stands for the API server on this node (127.0.0.1:6443). Empty uses the in-cluster config.")
 	opts := zap.Options{
 		Development: true,
 	}
@@ -142,7 +147,20 @@ func main() {
 		metricsServerOptions.KeyName = metricsCertKey
 	}
 
-	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
+	// Talk to the API server directly, so the controller works with
+	// kube-proxy or the CNI down.
+	cfg := ctrl.GetConfigOrDie()
+	eps, err := apiserver.Parse(apiEndpoints, []string{"127.0.0.1:6443"})
+	if err != nil {
+		setupLog.Error(err, "Invalid --api-endpoints")
+		os.Exit(1)
+	}
+	if len(eps) > 0 {
+		setupLog.Info("Using API server endpoints", "endpoints", eps)
+		cfg = apiserver.Config(cfg, &apiserver.Dialer{Endpoints: eps, Log: setupLog})
+	}
+
+	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
 		Scheme:                 scheme,
 		Metrics:                metricsServerOptions,
 		HealthProbeBindAddress: probeAddr,

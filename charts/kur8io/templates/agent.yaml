@@ -86,6 +86,7 @@ spec:
             - --health-probe-bind-address=127.0.0.1:{{ .Values.agent.healthPort }}
             - --state-dir=/var/lib/kur8io
             - --host-root=/host
+            - --api-endpoints={{ include "kur8io.apiEndpoints" . }}
             - --zap-log-level={{ .Values.agent.logLevel }}
             - --zap-devel=false
           env:

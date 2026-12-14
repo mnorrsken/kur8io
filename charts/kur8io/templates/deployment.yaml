@@ -24,6 +24,13 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ include "kur8io.serviceAccountName" . }}
+      # Host network and the node's resolver: the controller must work with
+      # the CNI and CoreDNS down.
+      hostNetwork: true
+      dnsPolicy: Default
+      {{- with .Values.manager.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       terminationGracePeriodSeconds: 10
@@ -34,7 +41,8 @@ spec:
           command: ["/manager"]
           args:
             - --leader-elect={{ .Values.manager.leaderElect }}
-            - --health-probe-bind-address=:8081
+            - --health-probe-bind-address=127.0.0.1:{{ .Values.manager.healthPort }}
+            - --api-endpoints={{ include "kur8io.apiEndpoints" . }}
             {{- if .Values.metrics.enabled }}
             - --metrics-bind-address=:{{ .Values.metrics.port }}
             {{- else }}
@@ -44,7 +52,7 @@ spec:
             - --zap-devel=false
           ports:
             - name: health
-              containerPort: 8081
+              containerPort: {{ .Values.manager.healthPort }}
               protocol: TCP
             {{- if .Values.metrics.enabled }}
             - name: metrics
@@ -55,12 +63,14 @@ spec:
             {{- toYaml .Values.securityContext | nindent 12 }}
           livenessProbe:
             httpGet:
+              host: 127.0.0.1
               path: /healthz
               port: health
             initialDelaySeconds: 15
             periodSeconds: 20
           readinessProbe:
             httpGet:
+              host: 127.0.0.1
               path: /readyz
               port: health
             initialDelaySeconds: 5
@@ -71,10 +81,23 @@ spec:
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.affinity }}
       affinity:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+        {{- if .Values.affinity }}
+        {{- toYaml .Values.affinity | nindent 8 }}
+        {{- else }}
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: Exists
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  {{- include "kur8io.selectorLabels" . | nindent 18 }}
+        {{- end }}
       {{- with .Values.tolerations }}
       tolerations:
         {{- toYaml . | nindent 8 }}

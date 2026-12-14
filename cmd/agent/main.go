@@ -21,21 +21,17 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"fmt"
 	"net/http"
 	"os"
 	"time"
 
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
-	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
-	"k8s.io/client-go/rest"
 	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
@@ -45,6 +41,7 @@ import (
 	"github.com/mnorrsken/kur8io/internal/agent/probe"
 	"github.com/mnorrsken/kur8io/internal/agent/store"
 	"github.com/mnorrsken/kur8io/internal/agent/systemd"
+	"github.com/mnorrsken/kur8io/internal/apiserver"
 	"github.com/mnorrsken/kur8io/internal/engine"
 	"github.com/mnorrsken/kur8io/internal/version"
 )
@@ -56,6 +53,7 @@ func main() {
 		hostRoot     string
 		distribution string
 		healthAddr   string
+		apiEndpoints string
 	)
 	flag.StringVar(&nodeName, "node-name", os.Getenv("NODE_NAME"), "The node this agent runs on.")
 	flag.StringVar(&stateDir, "state-dir", "/var/lib/kur8io", "Directory for the journal and the snapshot.")
@@ -63,19 +61,22 @@ func main() {
 	flag.StringVar(&distribution, "distribution", distro.Auto,
 		"Kubernetes distribution: kubeadm, k3s or auto (from the Node object).")
 	flag.StringVar(&healthAddr, "health-probe-bind-address", ":8082", "Address of /healthz and /readyz.")
+	flag.StringVar(&apiEndpoints, "api-endpoints", "",
+		"API server endpoints (host:port, comma-separated) tried in order instead of the kubernetes Service. "+
+			"\"local\" stands for the distribution's endpoints on this node. Empty uses the in-cluster config.")
 	opts := zap.Options{}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 	log := ctrl.Log.WithName("agent")
 
-	if err := run(nodeName, stateDir, hostRoot, distribution, healthAddr); err != nil {
+	if err := run(nodeName, stateDir, hostRoot, distribution, healthAddr, apiEndpoints); err != nil {
 		log.Error(err, "Agent failed")
 		os.Exit(1)
 	}
 }
 
-func run(nodeName, stateDir, hostRoot, distribution, healthAddr string) error {
+func run(nodeName, stateDir, hostRoot, distribution, healthAddr, apiEndpoints string) error {
 	log := ctrl.Log.WithName("agent")
 	if nodeName == "" {
 		return errors.New("--node-name or NODE_NAME is required")
@@ -101,13 +102,21 @@ func run(nodeName, stateDir, hostRoot, distribution, healthAddr string) error {
 	scheme := runtime.NewScheme()
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
 	utilruntime.Must(kur8iov1alpha1.AddToScheme(scheme))
-	cfg := ctrl.GetConfigOrDie()
-
-	d, err := resolveDistribution(ctx, distribution, st, cfg, scheme, nodeName)
+	d, err := resolveDistribution(distribution, st, hostRoot)
 	if err != nil {
 		return err
 	}
 	log.Info("Distribution", "name", d.Name)
+
+	cfg := ctrl.GetConfigOrDie()
+	eps, err := apiserver.Parse(apiEndpoints, d.APIEndpoints)
+	if err != nil {
+		return err
+	}
+	if len(eps) > 0 {
+		log.Info("Using API server endpoints", "endpoints", eps)
+		cfg = apiserver.Config(cfg, &apiserver.Dialer{Endpoints: eps, Log: log})
+	}
 
 	eng, err := engine.New()
 	if err != nil {
@@ -151,34 +160,14 @@ func run(nodeName, stateDir, hostRoot, distribution, healthAddr string) error {
 	return a.RunAPI(ctx)
 }
 
-// resolveDistribution uses the flag, else the node in the snapshot, else asks
-// the API server for the node, retrying until it answers.
-func resolveDistribution(ctx context.Context, name string, st *store.Store, cfg *rest.Config,
-	scheme *runtime.Scheme, nodeName string) (distro.Distribution, error) {
+// resolveDistribution uses the flag, else the node in the snapshot, else the
+// host's files. It needs no API server, so the agent starts during an outage.
+func resolveDistribution(name string, st *store.Store, hostRoot string) (distro.Distribution, error) {
 	if name != distro.Auto {
 		return distro.Get(name)
 	}
 	if n := st.Get().Node; n != nil {
 		return distro.Get(distro.Detect(n))
 	}
-	c, err := client.New(cfg, client.Options{Scheme: scheme})
-	if err != nil {
-		return distro.Distribution{}, fmt.Errorf("creating client: %w", err)
-	}
-	wait := 5 * time.Second
-	for {
-		var n corev1.Node
-		err := c.Get(ctx, client.ObjectKey{Name: nodeName}, &n)
-		if err == nil {
-			_ = st.SetNode(&n)
-			return distro.Get(distro.Detect(&n))
-		}
-		ctrl.Log.WithName("agent").Error(err, "Cannot read the node to detect the distribution; retrying")
-		select {
-		case <-ctx.Done():
-			return distro.Distribution{}, ctx.Err()
-		case <-time.After(wait):
-		}
-		wait = min(wait*2, 2*time.Minute)
-	}
+	return distro.Get(distro.DetectHost(hostRoot))
 }

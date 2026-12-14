@@ -1,4 +1,7 @@
-replicaCount: 1
+# The controller runs on control-plane nodes, one replica per node, with
+# leader election. With two, a replica whose local API server is down loses
+# the lease and the other takes over. Set 1 on a single control-plane node.
+replicaCount: 2
 
 image:
   repository: ghcr.io/mnorrsken/kur8io
@@ -38,8 +41,32 @@ resources:
     memory: 256Mi
 
 nodeSelector: {}
-tolerations: []
+# Control-plane taints of kubeadm and k3s.
+tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule
+  - key: node-role.kubernetes.io/master
+    operator: Exists
+    effect: NoSchedule
+  - key: CriticalAddonsOnly
+    operator: Exists
+# Empty means: only on nodes labelled node-role.kubernetes.io/control-plane,
+# at most one replica per node. Anything set here replaces that.
 affinity: {}
+
+# How the controller and the agent reach the API server. They connect
+# directly, never through the kubernetes Service, which needs kube-proxy or
+# the CNI: things Kuratio may have to repair. Endpoints are host:port, tried
+# in order for each new connection.
+apiServer:
+  # "local" is the API server on the node itself: 127.0.0.1:6443, and for
+  # the agent on k3s also k3s's load balancer on 127.0.0.1:6444. An empty
+  # list (and no extraEndpoints) falls back to the kubernetes Service.
+  endpoints: [local]
+  # Tried after the local ones. kubeadm workers have no local API server:
+  # list the control-plane nodes or the control-plane VIP here.
+  extraEndpoints: []
 
 # Prometheus metrics: controller-runtime's and Kuratio's own (kur8io_*),
 # served over HTTPS with a self-signed certificate. A scraper needs a token
@@ -60,6 +87,10 @@ manager:
   leaderElect: true
   # Log level for the zap logger: debug, info or error.
   logLevel: info
+  # The controller runs on the host network; /healthz and /readyz listen on
+  # 127.0.0.1 at this port.
+  healthPort: 8081
+  priorityClassName: system-cluster-critical
 
 # The node agent: a DaemonSet on every node, on the host network. It probes
 # its node (kubelet, container runtime, CNI configuration, systemd units) and

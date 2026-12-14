@@ -52,3 +52,10 @@ helm.sh/chart: {{ include "kur8io.chart" . }}
 app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
+
+{{/*
+API server endpoints for --api-endpoints: the endpoints, then the extra ones.
+*/}}
+{{- define "kur8io.apiEndpoints" -}}
+{{- concat (.Values.apiServer.endpoints | default list) (.Values.apiServer.extraEndpoints | default list) | join "," -}}
+{{- end }}
