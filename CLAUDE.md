@@ -1,0 +1,99 @@
+# Kuratio (kur8io)
+
+Offline-first Kubernetes operator that detects and repairs faults in cluster
+infrastructure (control plane, etcd, kubelet, runtime, CNI, DNS; later storage,
+capacity, networking) with built-in rules. Application workloads are out of scope.
+
+The design in the Gypsum wiki is the source of truth: page `Kuratio` (overview,
+architecture, safety model, open questions, decisions) and `Kuratio Milestone 1
+Core Systems` (current) through `Kuratio Milestone 6 Platform Extensions`. Read
+the page for the area you touch first. Cross-repo conventions are wiki skills
+("Go Project Layout", "Helm Chart Conventions", ...); only what differs is here.
+
+## Build and test
+
+- `make test` (envtest) before every commit; `make verify` adds lint, govulncheck
+  and build.
+- Kubebuilder v4 layout, but the manager is `cmd/manager`, not `cmd/main.go`.
+
+## Facts
+
+| Item | Value |
+| --- | --- |
+| Name / handle | Kuratio / `kur8io` |
+| Repository | `github.com/mnorrsken/kur8io` |
+| API group | `kur8io.nlforge.se`, starting at `v1alpha1` |
+| License | Apache-2.0 |
+| Stack | Go, controller-runtime (kubebuilder v4 layout), CEL |
+| Distributions, milestone 1 | kubeadm and k3s (proposed, not yet decided) |
+| CNI plugins, milestone 1 | Flannel and Cilium |
+
+## Architecture in one screen
+
+- **Controller**: Deployment on control-plane nodes, leader-elected. Owns
+  incidents, matches rules, schedules remediations, enforces policy.
+- **Node agent**: DaemonSet on every node. Node-local probes and actions
+  (kubelet, runtime, CNI config, systemd units).
+- **Plugins**: gRPC over a Unix socket, interface `v1alpha1`. Built-in domains
+  use the same interface as third-party plugins.
+- Controller and agent run on host networking, to survive broken pod networking.
+- Stages per incident, each an interface: detect, diagnose, remediate, verify.
+- API objects: `Check`, `Runbook`, `Incident`, `Remediation`, `Policy`.
+- Distribution adapters hide how components run (static pods on kubeadm, one
+  k3s process, operators on OpenShift).
+- API outage: the agent on control-plane nodes acts from runbooks cached on
+  disk, writes a local journal, and syncs incidents when the API returns.
+
+## Safety rules (never relax these)
+
+- **No LLM required.** Detection, diagnosis and repair run from shipped rules
+  with no dependency outside the cluster. LLM escalation (milestone 5) is
+  optional, off by default, and can only pick a catalog runbook that then
+  needs approval.
+- **Typed actions only.** No free-form or run-arbitrary-shell primitive, not
+  even for tests or debugging. Rule packs are signed.
+- **A new install changes nothing.** Every domain starts in `observe`. Modes:
+  `observe` records, `suggest` creates remediations awaiting approval,
+  `enforce` runs low-risk runbooks only.
+- **High-risk runbooks need approval in every mode.**
+- **Blast radius:** one node at a time. No action on a control-plane node or
+  etcd member unless quorum holds without it.
+- **Rate limits:** cooldown per runbook and target, global actions-per-hour
+  cap, exponential backoff. Circuit breaker disables a runbook for a target
+  after repeated failed verifications and escalates.
+- **Ownership:** never patch resources managed by GitOps or another operator.
+  Prefer actions that do not change desired state (restarts).
+- **Pause:** a maintenance window or pause annotation stops all actions on a
+  node, namespace or cluster.
+- **Dry run** for every action. **Verify** after every action.
+- **Audit:** Kubernetes Events, incident state history, Prometheus metrics,
+  agent journal.
+- **Least privilege:** no cluster-admin; one ServiceAccount and RBAC per
+  domain plugin.
+- **Never automatic:** etcd restore from snapshot, finalizer removal, data
+  deletion or lowering redundancy on a degraded storage backend.
+- **The operator must not depend on what it repairs.** It must detect and act
+  with the CNI down and with one API server down.
+- **No rule merges without a fault-injection test** (kind and k3s).
+
+`Undiagnosed`: no diagnoser matches, two disagree, verification fails after
+retries, or the incident keeps reopening after a verified fix. It gets a
+bounded, redacted evidence bundle and a notification (webhook or
+Alertmanager), then waits for a human.
+
+## Framework decisions (2026-12-14)
+
+- All five kinds are cluster-scoped.
+- No admission webhooks: CRD CEL validation, plus CEL compiled by the
+  controller with errors in status.
+- Controller and agent talk only through API objects, never directly.
+- While the API is unreachable the agent only probes and journals (interim).
+
+## Open questions (do not decide these in code)
+
+- Milestone 1 distributions (kubeadm and k3s proposed).
+- How much the node agent may do while the API is unreachable.
+- Which fencing operator to integrate with for node loss.
+- Soak period before a domain may move to `enforce`.
+
+If work needs one settled, ask. Record decisions on wiki `Kuratio`, then here.
