@@ -1,135 +1,62 @@
-# kur8io
-// TODO(user): Add simple overview of use/purpose
+# Kuratio (kur8io)
 
-## Description
-// TODO(user): An in-depth paragraph about your project and overview of use
+Kuratio is an offline-first Kubernetes operator that detects and repairs faults
+in cluster infrastructure: control plane, etcd, kubelet, container runtime, CNI
+and DNS. It works from built-in rules and needs nothing outside the cluster.
+Application workloads are out of scope.
 
-## Getting Started
+> **Status: pre-alpha.** The API (`kur8io.nlforge.se/v1alpha1`) and the
+> controller are in place, but the controllers do not detect or repair anything
+> yet. Installing it changes nothing in the cluster.
 
-### Prerequisites
-- go version v1.24.6+
-- docker version 17.03+.
-- kubectl version v1.11.3+.
-- Access to a Kubernetes v1.11.3+ cluster.
+## Principles
 
-### To Deploy on the cluster
-**Build and push your image to the location specified by `IMG`:**
+- **Offline first.** Detection, diagnosis and repair run from shipped rules. An
+  LLM is never required.
+- **Bounded actions.** Every repair is a typed, pre-written action with
+  preconditions and verification. Nothing runs free-form commands.
+- **Changes nothing by default.** Every domain starts in `observe` mode and is
+  promoted by hand to `suggest` (remediations wait for approval) or `enforce`
+  (low-risk runbooks run automatically).
 
-```sh
-make docker-build docker-push IMG=<some-registry>/kur8io:tag
-```
+## API
 
-**NOTE:** This image ought to be published in the personal registry you specified.
-And it is required to have access to pull the image from the working environment.
-Make sure you have the proper permission to the registry if the above commands don’t work.
+All kinds are cluster-scoped.
 
-**Install the CRDs into the cluster:**
+| Kind | Purpose |
+| --- | --- |
+| `Check` | What to observe, from which source, and how often |
+| `Runbook` | Maps a diagnosis to ordered, typed actions with risk level, verification and cooldown |
+| `Incident` | One detected fault: evidence, diagnosis, state history |
+| `Remediation` | One run of a runbook; waits for approval when the policy or risk requires it |
+| `Policy` | The singleton `cluster`: mode per domain, rate limits, maintenance windows, exclusions |
 
-```sh
-make install
-```
+Examples are in [`config/samples`](config/samples).
 
-**Deploy the Manager to the cluster with the image specified by `IMG`:**
-
-```sh
-make deploy IMG=<some-registry>/kur8io:tag
-```
-
-> **NOTE**: If you encounter RBAC errors, you may need to grant yourself cluster-admin
-privileges or be logged in as admin.
-
-**Create instances of your solution**
-You can apply the samples (examples) from the config/sample:
+## Helm chart
 
 ```sh
-kubectl apply -k config/samples/
+helm install kur8io oci://ghcr.io/mnorrsken/charts/kur8io --version <version> \
+  --namespace kur8io-system --create-namespace
 ```
 
->**NOTE**: Ensure that the samples has default values to test it out.
+No Secret and no required values. The image is
+`ghcr.io/mnorrsken/kur8io` (linux/amd64, linux/arm64). CRDs are installed from
+the chart's `crds/` folder on first install only; Helm does not upgrade them, so
+apply `charts/kur8io/crds/` by hand after an upgrade that changes them.
 
-### To Uninstall
-**Delete the instances (CRs) from the cluster:**
+## Development
 
 ```sh
-kubectl delete -k config/samples/
+make test     # envtest: unit and API validation tests
+make verify   # test, lint, govulncheck, chart lint, build
+make run      # run the manager against the current kube context
 ```
 
-**Delete the APIs(CRDs) from the cluster:**
-
-```sh
-make uninstall
-```
-
-**UnDeploy the controller from the cluster:**
-
-```sh
-make undeploy
-```
-
-## Project Distribution
-
-Following the options to release and provide this solution to the users.
-
-### By providing a bundle with all YAML files
-
-1. Build the installer for the image built and published in the registry:
-
-```sh
-make build-installer IMG=<some-registry>/kur8io:tag
-```
-
-**NOTE:** The makefile target mentioned above generates an 'install.yaml'
-file in the dist directory. This file contains all the resources built
-with Kustomize, which are necessary to install this project without its
-dependencies.
-
-2. Using the installer
-
-Users can just run 'kubectl apply -f <URL for YAML BUNDLE>' to install
-the project, i.e.:
-
-```sh
-kubectl apply -f https://raw.githubusercontent.com/<org>/kur8io/<tag or branch>/dist/install.yaml
-```
-
-### By providing a Helm Chart
-
-1. Build the chart using the optional helm plugin
-
-```sh
-kubebuilder edit --plugins=helm/v2-alpha
-```
-
-2. See that a chart was generated under 'dist/chart', and users
-can obtain this solution from there.
-
-**NOTE:** If you change the project, you need to update the Helm Chart
-using the same command above to sync the latest changes. Furthermore,
-if you create webhooks, you need to use the above command with
-the '--force' flag and manually ensure that any custom configuration
-previously added to 'dist/chart/values.yaml' or 'dist/chart/manager/manager.yaml'
-is manually re-applied afterwards.
-
-## Contributing
-// TODO(user): Add detailed information on how you would like others to contribute to this project
-
-**NOTE:** Run `make help` for more information on all potential `make` targets
-
-More information can be found via the [Kubebuilder Documentation](https://book.kubebuilder.io/introduction.html)
+Requires Go, Helm and Docker. Generated files (`config/crd/bases`,
+`config/rbac/role.yaml`, and their copies in the chart via `make helm-sync`) are
+never edited by hand.
 
 ## License
 
-Copyright 2026.
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-
+Apache-2.0. See [LICENSE](LICENSE).

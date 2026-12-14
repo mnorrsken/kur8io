@@ -1,0 +1,13 @@
+Kuratio {{ .Chart.AppVersion }} is installed in namespace {{ .Release.Namespace }}.
+
+This is a pre-alpha build: the five CRDs and the controller are in place, but
+the controllers do not detect or repair anything yet. Nothing in the cluster is
+changed by this release.
+
+Check that the controller is running:
+
+  kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
+
+CRDs are installed from the chart's crds/ folder on first install only. Helm
+does not upgrade or delete them; apply them by hand after an upgrade that
+changes them.

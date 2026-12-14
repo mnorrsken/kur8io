@@ -1,0 +1,301 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  name: remediations.kur8io.nlforge.se
+spec:
+  group: kur8io.nlforge.se
+  names:
+    kind: Remediation
+    listKind: RemediationList
+    plural: remediations
+    singular: remediation
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.incidentRef
+      name: Incident
+      type: string
+    - jsonPath: .spec.runbookRef
+      name: Runbook
+      type: string
+    - jsonPath: .spec.risk
+      name: Risk
+      type: string
+    - jsonPath: .spec.nodeName
+      name: Node
+      type: string
+    - jsonPath: .spec.approval
+      name: Approval
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Remediation is one execution of a runbook. It waits for approval when the
+          policy or the runbook's risk requires it.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: spec defines the desired state of Remediation
+            properties:
+              approval:
+                description: |-
+                  approval is set by a human when the remediation waits for approval.
+                  Who set it is recorded in the object's managed fields and in an Event.
+                enum:
+                - Approved
+                - Rejected
+                type: string
+              dryRun:
+                description: dryRun reports what each step would do without doing
+                  it.
+                type: boolean
+              incidentRef:
+                description: incidentRef is the name of the Incident this remediation
+                  fixes.
+                maxLength: 253
+                minLength: 1
+                type: string
+                x-kubernetes-validations:
+                - message: incidentRef is immutable
+                  rule: self == oldSelf
+              nodeName:
+                description: |-
+                  nodeName is the node whose agent runs the node-local steps. Agents
+                  watch only remediations with their own node name.
+                maxLength: 253
+                type: string
+              risk:
+                description: risk copied from the runbook when the remediation was
+                  created.
+                enum:
+                - low
+                - high
+                type: string
+                x-kubernetes-validations:
+                - message: risk is immutable
+                  rule: self == oldSelf
+              runbookGeneration:
+                description: |-
+                  runbookGeneration pins the runbook version. If the runbook changes
+                  before the remediation runs, the remediation is skipped.
+                format: int64
+                minimum: 1
+                type: integer
+                x-kubernetes-validations:
+                - message: runbookGeneration is immutable
+                  rule: self == oldSelf
+              runbookRef:
+                description: runbookRef is the name of the Runbook to run.
+                maxLength: 253
+                minLength: 1
+                type: string
+                x-kubernetes-validations:
+                - message: runbookRef is immutable
+                  rule: self == oldSelf
+              target:
+                description: target of the remediation, copied from the incident.
+                properties:
+                  kind:
+                    description: kind of the target, such as Node, Pod, DaemonSet
+                      or APIService.
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                  name:
+                    description: name of the target.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  namespace:
+                    description: namespace of the target. Empty for cluster-scoped
+                      targets.
+                    maxLength: 63
+                    type: string
+                required:
+                - kind
+                - name
+                type: object
+                x-kubernetes-validations:
+                - message: target is immutable
+                  rule: self == oldSelf
+            required:
+            - incidentRef
+            - risk
+            - runbookGeneration
+            - runbookRef
+            - target
+            type: object
+            x-kubernetes-validations:
+            - message: nodeName is immutable
+              rule: has(self.nodeName) == has(oldSelf.nodeName) && (!has(self.nodeName)
+                || self.nodeName == oldSelf.nodeName)
+            - message: dryRun is immutable
+              rule: has(self.dryRun) == has(oldSelf.dryRun) && (!has(self.dryRun)
+                || self.dryRun == oldSelf.dryRun)
+            - message: approval can be set once and not changed
+              rule: '!has(oldSelf.approval) || (has(self.approval) && self.approval
+                == oldSelf.approval)'
+          status:
+            description: status defines the observed state of Remediation
+            properties:
+              completionTime:
+                description: completionTime is when the remediation reached a final
+                  phase.
+                format: date-time
+                type: string
+              conditions:
+                description: conditions represent the current state of the Remediation.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              phase:
+                description: phase of the remediation.
+                enum:
+                - Pending
+                - AwaitingApproval
+                - Running
+                - Verifying
+                - Succeeded
+                - Failed
+                - Rejected
+                - Skipped
+                type: string
+              startTime:
+                description: startTime is when the first step started.
+                format: date-time
+                type: string
+              steps:
+                description: steps in runbook order.
+                items:
+                  description: StepStatus is the outcome of one step.
+                  properties:
+                    completionTime:
+                      description: completionTime is when the step ended.
+                      format: date-time
+                      type: string
+                    message:
+                      description: message says what the step did, or in a dry run
+                        what it would do.
+                      maxLength: 1024
+                      type: string
+                    name:
+                      description: name of the step in the runbook.
+                      pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
+                      type: string
+                    phase:
+                      description: phase of the step.
+                      enum:
+                      - Pending
+                      - Running
+                      - Succeeded
+                      - Failed
+                      - Skipped
+                      type: string
+                    startTime:
+                      description: startTime is when the step started.
+                      format: date-time
+                      type: string
+                  required:
+                  - name
+                  - phase
+                  type: object
+                maxItems: 16
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              verificationAttempts:
+                description: verificationAttempts counts verification runs so far.
+                format: int32
+                type: integer
+            type: object
+        required:
+        - spec
+        type: object
+    selectableFields:
+    - jsonPath: .spec.nodeName
+    served: true
+    storage: true
+    subresources:
+      status: {}

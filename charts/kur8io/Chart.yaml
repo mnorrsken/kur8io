@@ -1,0 +1,19 @@
+apiVersion: v2
+name: kur8io
+description: >-
+  Kuratio, an offline-first operator that detects and repairs faults in
+  Kubernetes cluster infrastructure. Pre-alpha: the controllers do not act yet.
+type: application
+# version and appVersion are set from the git tag by CI. Do not bump by hand.
+version: 0.0.0
+appVersion: "0.0.0"
+keywords:
+  - operator
+  - remediation
+  - self-healing
+  - infrastructure
+home: https://github.com/mnorrsken/kur8io
+sources:
+  - https://github.com/mnorrsken/kur8io
+maintainers:
+  - name: mnorrsken

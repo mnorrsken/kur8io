@@ -1,0 +1,441 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  name: runbooks.kur8io.nlforge.se
+spec:
+  group: kur8io.nlforge.se
+  names:
+    kind: Runbook
+    listKind: RunbookList
+    plural: runbooks
+    singular: runbook
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.domain
+      name: Domain
+      type: string
+    - jsonPath: .spec.diagnosis.name
+      name: Diagnosis
+      type: string
+    - jsonPath: .spec.risk
+      name: Risk
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Runbook maps a diagnosis to ordered actions with preconditions, risk level,
+          verification and cooldown.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: spec defines the desired state of Runbook
+            properties:
+              cooldown:
+                default: 30m
+                description: |-
+                  cooldown is the least time between two runs of this runbook on the
+                  same target.
+                type: string
+                x-kubernetes-validations:
+                - message: cooldown must be between 1m and 168h
+                  rule: duration(self) >= duration('1m') && duration(self) <= duration('168h')
+              diagnosis:
+                description: diagnosis this runbook fixes.
+                properties:
+                  checks:
+                    description: |-
+                      checks are the names of the Checks whose incidents this diagnosis can
+                      explain.
+                    items:
+                      maxLength: 253
+                      type: string
+                    maxItems: 16
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: set
+                  name:
+                    description: name of the diagnosis, such as kubelet-unresponsive.
+                    pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
+                    type: string
+                  when:
+                    description: |-
+                      when narrows the match. It sees `incident` and `evidence`, a map of
+                      the incident's evidence. Empty means every incident of the checks.
+                    maxLength: 2048
+                    minLength: 1
+                    type: string
+                required:
+                - checks
+                - name
+                type: object
+              domain:
+                description: domain this runbook belongs to. The Policy sets the mode
+                  per domain.
+                pattern: ^[a-z][a-z0-9-]{0,62}$
+                type: string
+              risk:
+                description: risk of the runbook. High-risk runbooks need approval
+                  in every mode.
+                enum:
+                - low
+                - high
+                type: string
+              steps:
+                description: steps run in order. A failed step stops the remediation.
+                items:
+                  description: Step is one action in a runbook.
+                  properties:
+                    action:
+                      description: action to run.
+                      properties:
+                        drain:
+                          description: drain evicts the pods on the incident's node.
+                            Drain cordons first.
+                          properties:
+                            deleteEmptyDirData:
+                              description: deleteEmptyDirData allows evicting pods
+                                that use emptyDir volumes.
+                              type: boolean
+                            timeout:
+                              default: 10m
+                              description: timeout for the whole drain.
+                              type: string
+                              x-kubernetes-validations:
+                              - message: timeout must be more than 0s and at most
+                                  2h
+                                rule: duration(self) > duration('0s') && duration(self)
+                                  <= duration('2h')
+                          type: object
+                        restartPod:
+                          description: |-
+                            restartPod deletes pods so their controller recreates them. Without
+                            it, the incident's target pod is restarted.
+                          properties:
+                            labelSelector:
+                              description: labelSelector selects the pods.
+                              properties:
+                                matchExpressions:
+                                  description: matchExpressions is a list of label
+                                    selector requirements. The requirements are ANDed.
+                                  items:
+                                    description: |-
+                                      A label selector requirement is a selector that contains values, a key, and an operator that
+                                      relates the key and values.
+                                    properties:
+                                      key:
+                                        description: key is the label key that the
+                                          selector applies to.
+                                        type: string
+                                      operator:
+                                        description: |-
+                                          operator represents a key's relationship to a set of values.
+                                          Valid operators are In, NotIn, Exists and DoesNotExist.
+                                        type: string
+                                      values:
+                                        description: |-
+                                          values is an array of string values. If the operator is In or NotIn,
+                                          the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                          the values array must be empty. This array is replaced during a strategic
+                                          merge patch.
+                                        items:
+                                          type: string
+                                        type: array
+                                        x-kubernetes-list-type: atomic
+                                    required:
+                                    - key
+                                    - operator
+                                    type: object
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                                matchLabels:
+                                  additionalProperties:
+                                    type: string
+                                  description: |-
+                                    matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                                    map is equivalent to an element of matchExpressions, whose key field is "key", the
+                                    operator is "In", and the values array contains only "value". The requirements are ANDed.
+                                  type: object
+                              type: object
+                              x-kubernetes-map-type: atomic
+                            namespace:
+                              description: namespace of the pods.
+                              maxLength: 63
+                              minLength: 1
+                              type: string
+                            onIncidentNode:
+                              default: true
+                              description: |-
+                                onIncidentNode limits the pods to the incident's node. Pods are
+                                restarted one at a time.
+                              type: boolean
+                          required:
+                          - labelSelector
+                          - namespace
+                          type: object
+                        restartSystemdUnit:
+                          description: |-
+                            restartSystemdUnit restarts a unit on the incident's node through the
+                            node agent. The agent refuses units outside its allowlist.
+                          properties:
+                            unit:
+                              description: unit to restart.
+                              pattern: ^[a-zA-Z0-9@._-]{1,250}\.service$
+                              type: string
+                          required:
+                          - unit
+                          type: object
+                        rolloutRestart:
+                          description: rolloutRestart restarts a workload the way
+                            kubectl rollout restart does.
+                          properties:
+                            kind:
+                              description: kind of the workload.
+                              enum:
+                              - Deployment
+                              - DaemonSet
+                              - StatefulSet
+                              type: string
+                            name:
+                              description: name of the workload.
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                            namespace:
+                              description: namespace of the workload.
+                              maxLength: 63
+                              minLength: 1
+                              type: string
+                          required:
+                          - kind
+                          - name
+                          - namespace
+                          type: object
+                        type:
+                          description: type of the action.
+                          enum:
+                          - RestartPod
+                          - RolloutRestart
+                          - RestartSystemdUnit
+                          - Cordon
+                          - Drain
+                          type: string
+                      required:
+                      - type
+                      type: object
+                      x-kubernetes-validations:
+                      - message: restartPod is only allowed for type RestartPod
+                        rule: '!has(self.restartPod) || self.type == ''RestartPod'''
+                      - message: rolloutRestart is required for type RolloutRestart
+                          and not allowed otherwise
+                        rule: (self.type == 'RolloutRestart') == has(self.rolloutRestart)
+                      - message: restartSystemdUnit is required for type RestartSystemdUnit
+                          and not allowed otherwise
+                        rule: (self.type == 'RestartSystemdUnit') == has(self.restartSystemdUnit)
+                      - message: drain is only allowed for type Drain
+                        rule: '!has(self.drain) || self.type == ''Drain'''
+                    name:
+                      description: name of the step, unique in the runbook.
+                      pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
+                      type: string
+                    preconditions:
+                      description: |-
+                        preconditions must all be true right before the step runs, or the
+                        remediation stops. They see `incident` and `target`.
+                      items:
+                        description: |-
+                          CELExpression is a CEL expression. The controller compiles it and reports
+                          compile errors in the owning object's Ready condition.
+                        maxLength: 2048
+                        minLength: 1
+                        type: string
+                      maxItems: 8
+                      type: array
+                    timeout:
+                      default: 5m
+                      description: timeout of the step.
+                      type: string
+                      x-kubernetes-validations:
+                      - message: timeout must be more than 0s and at most 2h
+                        rule: duration(self) > duration('0s') && duration(self) <=
+                          duration('2h')
+                  required:
+                  - action
+                  - name
+                  type: object
+                maxItems: 16
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              verification:
+                default: {}
+                description: verification after the last step.
+                properties:
+                  delay:
+                    default: 30s
+                    description: delay before the first verification run.
+                    type: string
+                    x-kubernetes-validations:
+                    - message: delay must be between 0s and 1h
+                      rule: duration(self) >= duration('0s') && duration(self) <=
+                        duration('1h')
+                  retries:
+                    default: 3
+                    description: |-
+                      retries after the first failed verification run, one check interval
+                      apart. When all fail, the incident is Undiagnosed.
+                    format: int32
+                    maximum: 10
+                    minimum: 0
+                    type: integer
+                type: object
+            required:
+            - diagnosis
+            - domain
+            - risk
+            - steps
+            type: object
+            x-kubernetes-validations:
+            - message: a runbook with a Cordon or Drain step must have risk high
+              rule: self.risk == 'high' || self.steps.all(s, !(s.action.type in ['Cordon',
+                'Drain']))
+          status:
+            description: status defines the observed state of Runbook
+            properties:
+              breakers:
+                description: |-
+                  breakers holds circuit-breaker state per target. A target with no
+                  entry has no failures.
+                items:
+                  description: Breaker is the circuit-breaker state of this runbook
+                    for one target.
+                  properties:
+                    failures:
+                      description: failures counts failed verifications in a row.
+                      format: int32
+                      type: integer
+                    lastFailureTime:
+                      description: lastFailureTime is the time of the last failed
+                        verification.
+                      format: date-time
+                      type: string
+                    open:
+                      description: open is true when the runbook is disabled for this
+                        target.
+                      type: boolean
+                    target:
+                      description: target key, kind/namespace/name.
+                      maxLength: 400
+                      type: string
+                  required:
+                  - failures
+                  - target
+                  type: object
+                maxItems: 256
+                type: array
+                x-kubernetes-list-map-keys:
+                - target
+                x-kubernetes-list-type: map
+              conditions:
+                description: |-
+                  conditions: Ready is True when the spec is valid and every CEL
+                  expression compiles.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              observedGeneration:
+                description: observedGeneration is the generation the status was computed
+                  for.
+                format: int64
+                type: integer
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

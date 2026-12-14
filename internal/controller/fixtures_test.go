@@ -34,7 +34,7 @@ const (
 
 func validCheck(name string) *kur8iov1alpha1.Check {
 	return &kur8iov1alpha1.Check{
-		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Name: name,
 		Spec: kur8iov1alpha1.CheckSpec{
 			Domain: testDomain,
 			Source: kur8iov1alpha1.CheckSource{
@@ -48,7 +48,7 @@ func validCheck(name string) *kur8iov1alpha1.Check {
 
 func validRunbook(name string) *kur8iov1alpha1.Runbook {
 	return &kur8iov1alpha1.Runbook{
-		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Name: name,
 		Spec: kur8iov1alpha1.RunbookSpec{
 			Domain: testDomain,
 			Diagnosis: kur8iov1alpha1.Diagnosis{
@@ -69,7 +69,7 @@ func validRunbook(name string) *kur8iov1alpha1.Runbook {
 
 func validIncident(name string) *kur8iov1alpha1.Incident {
 	return &kur8iov1alpha1.Incident{
-		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Name: name,
 		Spec: kur8iov1alpha1.IncidentSpec{
 			Fingerprint: "3f2a9c1b7e6d5a40",
 			CheckRef:    "kubelet-healthz",
@@ -82,7 +82,7 @@ func validIncident(name string) *kur8iov1alpha1.Incident {
 
 func validRemediation(name string) *kur8iov1alpha1.Remediation {
 	return &kur8iov1alpha1.Remediation{
-		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Name: name,
 		Spec: kur8iov1alpha1.RemediationSpec{
 			IncidentRef:       "kubelet-healthz-worker-1",
 			RunbookRef:        "restart-kubelet",
@@ -96,7 +96,7 @@ func validRemediation(name string) *kur8iov1alpha1.Remediation {
 
 func validPolicy() *kur8iov1alpha1.Policy {
 	return &kur8iov1alpha1.Policy{
-		ObjectMeta: metav1.ObjectMeta{Name: kur8iov1alpha1.PolicyName},
+		Name: kur8iov1alpha1.PolicyName,
 	}
 }
 

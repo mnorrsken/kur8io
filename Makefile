@@ -107,7 +107,21 @@ vuln: ## Check dependencies and stdlib for known vulnerabilities.
 	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
 
 .PHONY: verify
-verify: test lint vuln build ## The full local gate: tests, lint, vulnerabilities, build.
+verify: test lint vuln helm-lint build ## The full local gate: tests, lint, vulnerabilities, chart, build.
+
+CHART ?= charts/kur8io
+
+.PHONY: helm-sync
+helm-sync: manifests ## Copy the generated CRDs and manager role into the chart. The generated files are the source of truth.
+	@mkdir -p $(CHART)/crds $(CHART)/files
+	rm -f $(CHART)/crds/*.yaml
+	cp config/crd/bases/*.yaml $(CHART)/crds/
+	cp config/rbac/role.yaml $(CHART)/files/manager-role.yaml
+
+.PHONY: helm-lint
+helm-lint: helm-sync ## Lint the chart and check that it renders.
+	helm lint $(CHART)
+	helm template kur8io $(CHART) --namespace kur8io-system > /dev/null
 
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint linter
@@ -135,7 +149,7 @@ run: manifests generate fmt vet ## Run a controller from your host.
 # (i.e. docker build --platform linux/arm64). However, you must enable docker buildKit for it.
 # More info: https://docs.docker.com/develop/develop-images/build_enhancements/
 # Override BASE_IMAGE to build from another registry, e.g.
-# make docker-build IMG=<img> BASE_IMAGE=docker.io/library/golang:1.26
+# make docker-build IMG=<img> BASE_IMAGE=docker.io/library/golang:1.27-alpine
 .PHONY: docker-build
 docker-build: ## Build docker image with the manager.
 	$(CONTAINER_TOOL) build $(if $(BASE_IMAGE),--build-arg BASE_IMAGE=$(BASE_IMAGE)) --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) -t ${IMG} .

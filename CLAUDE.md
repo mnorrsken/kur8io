@@ -12,9 +12,13 @@ the page for the area you touch first. Cross-repo conventions are wiki skills
 
 ## Build and test
 
-- `make test` (envtest) before every commit; `make verify` adds lint, govulncheck
-  and build.
+- `make test` (envtest) before every commit; `make verify` adds lint, govulncheck,
+  chart lint and build.
 - Kubebuilder v4 layout, but the manager is `cmd/manager`, not `cmd/main.go`.
+- `charts/kur8io/crds/` and `files/manager-role.yaml` are copies made by
+  `make helm-sync`; change the Go markers, never the copies.
+- Release: a `v*` tag runs `release.yml` (image and chart to ghcr). CHANGELOG
+  heading is `## [X.Y.Z] - YYYY-MM-DD`; the release fails without it.
 
 ## Facts
 
@@ -38,20 +42,17 @@ the page for the area you touch first. Cross-repo conventions are wiki skills
   use the same interface as third-party plugins.
 - Controller and agent run on host networking, to survive broken pod networking.
 - Stages per incident, each an interface: detect, diagnose, remediate, verify.
-- API objects: `Check`, `Runbook`, `Incident`, `Remediation`, `Policy`.
-- Distribution adapters hide how components run (static pods on kubeadm, one
-  k3s process, operators on OpenShift).
+- Distribution adapters hide how components run (kubeadm, k3s, OpenShift).
 - API outage: the agent on control-plane nodes acts from runbooks cached on
   disk, writes a local journal, and syncs incidents when the API returns.
 
 ## Safety rules (never relax these)
 
-- **No LLM required.** Detection, diagnosis and repair run from shipped rules
-  with no dependency outside the cluster. LLM escalation (milestone 5) is
-  optional, off by default, and can only pick a catalog runbook that then
-  needs approval.
+- **No LLM required.** Rules ship with the operator; no dependency outside the
+  cluster. LLM escalation (milestone 5) is optional and can only pick a catalog
+  runbook that then needs approval.
 - **Typed actions only.** No free-form or run-arbitrary-shell primitive, not
-  even for tests or debugging. Rule packs are signed.
+  even for tests or debugging, and no `RunJob`. Rule packs are signed.
 - **A new install changes nothing.** Every domain starts in `observe`. Modes:
   `observe` records, `suggest` creates remediations awaiting approval,
   `enforce` runs low-risk runbooks only.
@@ -66,8 +67,7 @@ the page for the area you touch first. Cross-repo conventions are wiki skills
 - **Pause:** a maintenance window or pause annotation stops all actions on a
   node, namespace or cluster.
 - **Dry run** for every action. **Verify** after every action.
-- **Audit:** Kubernetes Events, incident state history, Prometheus metrics,
-  agent journal.
+- **Audit:** Events, incident history, Prometheus metrics, agent journal.
 - **Least privilege:** no cluster-admin; one ServiceAccount and RBAC per
   domain plugin.
 - **Never automatic:** etcd restore from snapshot, finalizer removal, data
@@ -77,9 +77,8 @@ the page for the area you touch first. Cross-repo conventions are wiki skills
 - **No rule merges without a fault-injection test** (kind and k3s).
 
 `Undiagnosed`: no diagnoser matches, two disagree, verification fails after
-retries, or the incident keeps reopening after a verified fix. It gets a
-bounded, redacted evidence bundle and a notification (webhook or
-Alertmanager), then waits for a human.
+retries, or the incident keeps reopening. It gets a bounded, redacted evidence
+bundle and a notification (webhook or Alertmanager), then waits for a human.
 
 ## Framework decisions (2026-12-14)
 
@@ -88,6 +87,7 @@ Alertmanager), then waits for a human.
   controller with errors in status.
 - Controller and agent talk only through API objects, never directly.
 - While the API is unreachable the agent only probes and journals (interim).
+- No `RunJob` primitive: a Job with any image runs any command.
 
 ## Open questions (do not decide these in code)
 

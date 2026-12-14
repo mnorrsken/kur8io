@@ -1,0 +1,205 @@
+name: Release
+run-name: Release ${{ github.ref_name }}
+
+# A v* tag builds and publishes the container image and the Helm chart, then
+# creates the GitHub release. Nothing publishes unless the tests pass, and the
+# chart is published only after its image exists.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions: {}
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+  CHART: charts/kur8io
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+
+      - name: Tests (envtest)
+        run: make test
+
+      - name: Generated files and chart copies are up to date
+        run: |
+          make helm-sync
+          git diff --exit-code
+
+      - name: Chart lint
+        run: make helm-lint
+
+      - name: govulncheck
+        run: make vuln
+
+  image:
+    name: Build, scan and push image
+    runs-on: ubuntu-latest
+    needs: test
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to the container registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            type=raw,value=latest
+
+      - name: Build args
+        id: args
+        run: |
+          echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          echo "commit=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      # Scan before pushing, so nothing with a fixable vulnerability ships.
+      - name: Build image for scanning
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: kur8io:scan
+          build-args: |
+            VERSION=${{ steps.args.outputs.version }}
+            COMMIT=${{ steps.args.outputs.commit }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Trivy image scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: kur8io:scan
+          scanners: vuln
+          ignore-unfixed: true
+          exit-code: '1'
+          version: v0.76.2
+
+      - name: Build and push multi-arch image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ steps.args.outputs.version }}
+            COMMIT=${{ steps.args.outputs.commit }}
+          cache-from: type=gha
+
+  chart:
+    name: Package and push Helm chart
+    runs-on: ubuntu-latest
+    needs: image
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+
+      - name: Set chart version from the tag
+        run: |
+          TAG_NO_V="${GITHUB_REF_NAME#v}"
+          sed -i "s/^version:.*/version: ${TAG_NO_V}/" "$CHART/Chart.yaml"
+          sed -i "s/^appVersion:.*/appVersion: \"${TAG_NO_V}\"/" "$CHART/Chart.yaml"
+
+      - name: Lint and package
+        run: |
+          helm lint "$CHART"
+          mkdir -p .helm-packages
+          helm package "$CHART" -d .helm-packages
+
+      - name: Push chart to GHCR
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GITHUB_TOKEN"
+          helm push .helm-packages/*.tgz "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts"
+
+  release:
+    name: GitHub release
+    runs-on: ubuntu-latest
+    needs: [image, chart]
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Release notes from CHANGELOG
+        run: |
+          VERSION_NO_V="${GITHUB_REF_NAME#v}"
+          awk -v v="$VERSION_NO_V" '
+            $0 ~ "^## \\[" v "\\]" { found = 1; next }
+            found && /^## /          { exit }
+            found                    { print }
+          ' CHANGELOG.md > notes.md
+          [ -s notes.md ] || { echo "No CHANGELOG section for $VERSION_NO_V" >&2; exit 1; }
+          cat >> notes.md <<EOF
+
+          ## Install
+
+          Container image: \`ghcr.io/${GITHUB_REPOSITORY}:${VERSION_NO_V}\` (linux/amd64, linux/arm64).
+
+          \`\`\`sh
+          helm install kur8io oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts/kur8io --version ${VERSION_NO_V} \\
+            --namespace kur8io-system --create-namespace
+          \`\`\`
+          EOF
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "$GITHUB_REF_NAME" --title "Release $GITHUB_REF_NAME" --notes-file notes.md
