@@ -120,6 +120,77 @@ spec:
           status:
             description: status defines the observed state of Incident
             properties:
+              bundle:
+                description: bundle is the evidence bundle of the latest Undiagnosed
+                  episode.
+                properties:
+                  collectedTime:
+                    description: collectedTime is when the bundle was collected.
+                    format: date-time
+                    type: string
+                  errors:
+                    description: errors met while collecting, such as a target that
+                      no longer exists.
+                    items:
+                      maxLength: 512
+                      type: string
+                    maxItems: 8
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  events:
+                    description: events are the newest Events about the target, newest
+                      first.
+                    items:
+                      description: BundleEvent is one Kubernetes Event in an evidence
+                        bundle.
+                      properties:
+                        count:
+                          description: count of occurrences.
+                          format: int32
+                          type: integer
+                        message:
+                          description: message of the event, redacted and cut to 512
+                            bytes.
+                          maxLength: 512
+                          type: string
+                        reason:
+                          description: reason of the event.
+                          maxLength: 128
+                          type: string
+                        source:
+                          description: source is the component that reported the event.
+                          maxLength: 253
+                          type: string
+                        time:
+                          description: time the event was last seen.
+                          format: date-time
+                          type: string
+                        type:
+                          description: type is Normal or Warning.
+                          maxLength: 32
+                          type: string
+                      type: object
+                    maxItems: 20
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  runbooks:
+                    description: runbooks are the runbooks of the incident's domain
+                      that name its check.
+                    items:
+                      maxLength: 253
+                      type: string
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  target:
+                    description: |-
+                      target is the target object's metadata and status as JSON, redacted
+                      and cut to 8192 bytes. Spec and data are left out.
+                    maxLength: 8192
+                    type: string
+                required:
+                - collectedTime
+                type: object
               conditions:
                 description: conditions represent the current state of the Incident.
                 items:
@@ -271,6 +342,34 @@ spec:
                 description: lastSeenTime is when the check last saw the fault.
                 format: date-time
                 type: string
+              notification:
+                description: |-
+                  notification tracks the notices of the current Undiagnosed episode. It
+                  is cleared once the notices that the incident is over are delivered.
+                properties:
+                  alertSentTime:
+                    description: |-
+                      alertSentTime is when the alert was last posted to Alertmanager. It is
+                      posted again every minute while the incident is Undiagnosed.
+                    format: date-time
+                    type: string
+                  lastError:
+                    description: lastError is the last delivery error, empty after
+                      a success.
+                    maxLength: 1024
+                    type: string
+                  since:
+                    description: since is when the Undiagnosed episode began.
+                    format: date-time
+                    type: string
+                  webhookSentTime:
+                    description: webhookSentTime is when the webhook accepted the
+                      notice.
+                    format: date-time
+                    type: string
+                required:
+                - since
+                type: object
               phase:
                 description: phase of the incident.
                 enum:

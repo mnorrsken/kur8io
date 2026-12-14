@@ -1,0 +1,15 @@
+# The notification webhook URL is read from a Secret in this namespace only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
+    app.kubernetes.io/name: kur8io
+    app.kubernetes.io/managed-by: kustomize
+  name: notification-role
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get

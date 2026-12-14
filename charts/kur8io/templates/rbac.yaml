@@ -55,6 +55,33 @@ subjects:
     name: {{ include "kur8io.serviceAccountName" . }}
     namespace: {{ .Release.Namespace }}
 {{- end }}
+---
+# The notification webhook URL is read from a Secret in this namespace only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "kur8io.fullname" . }}-notification
+  labels:
+    {{- include "kur8io.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "kur8io.fullname" . }}-notification
+  labels:
+    {{- include "kur8io.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "kur8io.fullname" . }}-notification
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kur8io.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
 {{- if .Values.metrics.enabled }}
 ---
 # The metrics endpoint checks each scraper's token with a TokenReview and its

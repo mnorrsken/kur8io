@@ -94,6 +94,93 @@ type EvidenceEntry struct {
 	Value string `json:"value"`
 }
 
+// EvidenceBundle is what a human gets when an incident is Undiagnosed: the
+// state around the fault at the time, redacted and bounded. It is collected
+// once per Undiagnosed episode and kept after the incident resolves.
+type EvidenceBundle struct {
+	// collectedTime is when the bundle was collected.
+	// +required
+	CollectedTime metav1.Time `json:"collectedTime"`
+
+	// target is the target object's metadata and status as JSON, redacted
+	// and cut to 8192 bytes. Spec and data are left out.
+	// +optional
+	// +kubebuilder:validation:MaxLength=8192
+	Target string `json:"target,omitempty"`
+
+	// events are the newest Events about the target, newest first.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=20
+	Events []BundleEvent `json:"events,omitempty"`
+
+	// runbooks are the runbooks of the incident's domain that name its check.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:MaxLength=253
+	Runbooks []string `json:"runbooks,omitempty"`
+
+	// errors met while collecting, such as a target that no longer exists.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=8
+	// +kubebuilder:validation:items:MaxLength=512
+	Errors []string `json:"errors,omitempty"`
+}
+
+// BundleEvent is one Kubernetes Event in an evidence bundle.
+type BundleEvent struct {
+	// time the event was last seen.
+	// +optional
+	Time metav1.Time `json:"time,omitzero"`
+
+	// type is Normal or Warning.
+	// +optional
+	// +kubebuilder:validation:MaxLength=32
+	Type string `json:"type,omitempty"`
+
+	// reason of the event.
+	// +optional
+	// +kubebuilder:validation:MaxLength=128
+	Reason string `json:"reason,omitempty"`
+
+	// message of the event, redacted and cut to 512 bytes.
+	// +optional
+	// +kubebuilder:validation:MaxLength=512
+	Message string `json:"message,omitempty"`
+
+	// count of occurrences.
+	// +optional
+	Count int32 `json:"count,omitempty"`
+
+	// source is the component that reported the event.
+	// +optional
+	// +kubebuilder:validation:MaxLength=253
+	Source string `json:"source,omitempty"`
+}
+
+// NotificationStatus records the notices sent for one Undiagnosed episode.
+type NotificationStatus struct {
+	// since is when the Undiagnosed episode began.
+	// +required
+	Since metav1.Time `json:"since"`
+
+	// webhookSentTime is when the webhook accepted the notice.
+	// +optional
+	WebhookSentTime *metav1.Time `json:"webhookSentTime,omitempty"`
+
+	// alertSentTime is when the alert was last posted to Alertmanager. It is
+	// posted again every minute while the incident is Undiagnosed.
+	// +optional
+	AlertSentTime *metav1.Time `json:"alertSentTime,omitempty"`
+
+	// lastError is the last delivery error, empty after a success.
+	// +optional
+	// +kubebuilder:validation:MaxLength=1024
+	LastError string `json:"lastError,omitempty"`
+}
+
 // DiagnosisResult is the diagnosis the controller settled on.
 type DiagnosisResult struct {
 	// name of the diagnosis.
@@ -184,6 +271,15 @@ type IncidentStatus struct {
 	// +listType=atomic
 	// +kubebuilder:validation:MaxItems=50
 	History []HistoryEntry `json:"history,omitempty"`
+
+	// bundle is the evidence bundle of the latest Undiagnosed episode.
+	// +optional
+	Bundle *EvidenceBundle `json:"bundle,omitempty"`
+
+	// notification tracks the notices of the current Undiagnosed episode. It
+	// is cleared once the notices that the incident is over are delivered.
+	// +optional
+	Notification *NotificationStatus `json:"notification,omitempty"`
 
 	// conditions represent the current state of the Incident.
 	// +listType=map

@@ -1,0 +1,210 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/ // Package notify announces Undiagnosed incidents through a webhook or
+// Alertmanager.
+package notify
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+)
+
+// Version of the webhook payload.
+const Version = "kur8io.nlforge.se/v1alpha1"
+
+// Statuses of a notice.
+const (
+	StatusUndiagnosed = "undiagnosed"
+	StatusResolved    = "resolved"
+)
+
+// AlertName is the alertname label of Kuratio's alerts.
+const AlertName = "KuratioUndiagnosed"
+
+// DefaultTimeout bounds one delivery.
+const DefaultTimeout = 10 * time.Second
+
+// Notice is one announcement about an incident.
+type Notice struct {
+	Status   string
+	Incident *kur8iov1alpha1.Incident
+	// Since is when the Undiagnosed episode began.
+	Since time.Time
+}
+
+// Sender delivers notices over HTTP.
+type Sender struct {
+	Client *http.Client
+}
+
+// Payload is the JSON body of a webhook notice.
+type Payload struct {
+	Version     string                         `json:"version"`
+	Status      string                         `json:"status"`
+	Incident    string                         `json:"incident"`
+	Domain      string                         `json:"domain"`
+	Check       string                         `json:"check"`
+	Target      kur8iov1alpha1.Target          `json:"target"`
+	NodeName    string                         `json:"nodeName,omitempty"`
+	Phase       string                         `json:"phase"`
+	Reason      string                         `json:"reason,omitempty"`
+	Message     string                         `json:"message,omitempty"`
+	Since       time.Time                      `json:"since"`
+	FirstSeen   *time.Time                     `json:"firstSeenTime,omitempty"`
+	Evidence    []kur8iov1alpha1.EvidenceEntry `json:"evidence,omitempty"`
+	Bundle      *kur8iov1alpha1.EvidenceBundle `json:"bundle,omitempty"`
+	Remediation string                         `json:"remediation,omitempty"`
+	Command     string                         `json:"command"`
+}
+
+// NewPayload builds the webhook body of a notice.
+func NewPayload(n Notice) Payload {
+	inc := n.Incident
+	st := &inc.Status
+	p := Payload{
+		Version:     Version,
+		Status:      n.Status,
+		Incident:    inc.Name,
+		Domain:      string(inc.Spec.Domain),
+		Check:       inc.Spec.CheckRef,
+		Target:      inc.Spec.Target,
+		NodeName:    inc.Spec.NodeName,
+		Phase:       string(st.Phase),
+		Reason:      string(st.UndiagnosedReason),
+		Message:     lastMessage(inc),
+		Since:       n.Since.UTC(),
+		Evidence:    st.Evidence,
+		Remediation: st.RemediationRef,
+		Command:     "kubectl get incident.kur8io.nlforge.se " + inc.Name + " -o yaml",
+	}
+	if st.FirstSeenTime != nil {
+		t := st.FirstSeenTime.UTC()
+		p.FirstSeen = &t
+	}
+	if n.Status == StatusUndiagnosed {
+		p.Bundle = st.Bundle
+	}
+	return p
+}
+
+// Webhook POSTs the notice as JSON. Any 2xx is success.
+func (s *Sender) Webhook(ctx context.Context, rawURL string, n Notice) error {
+	body, err := json.Marshal(NewPayload(n))
+	if err != nil {
+		return err
+	}
+	return s.post(ctx, rawURL, body)
+}
+
+// alert is one alert of the Alertmanager v2 API.
+type alert struct {
+	Labels      map[string]string `json:"labels"`
+	Annotations map[string]string `json:"annotations"`
+	StartsAt    time.Time         `json:"startsAt"`
+	EndsAt      time.Time         `json:"endsAt"`
+}
+
+// Alert posts the incident as one alert to Alertmanager's v2 API. endsAt in
+// the future keeps it firing until then; endsAt now resolves it.
+func (s *Sender) Alert(ctx context.Context, baseURL string, n Notice, endsAt time.Time) error {
+	inc := n.Incident
+	labels := map[string]string{
+		"alertname":   AlertName,
+		"severity":    "warning",
+		"incident":    inc.Name,
+		"domain":      string(inc.Spec.Domain),
+		"check":       inc.Spec.CheckRef,
+		"target_kind": inc.Spec.Target.Kind,
+		"target_name": inc.Spec.Target.Name,
+	}
+	if inc.Spec.Target.Namespace != "" {
+		labels["target_namespace"] = inc.Spec.Target.Namespace
+	}
+	if inc.Spec.NodeName != "" {
+		labels["node"] = inc.Spec.NodeName
+	}
+	if r := inc.Status.UndiagnosedReason; r != "" {
+		labels["reason"] = string(r)
+	}
+	a := alert{
+		Labels: labels,
+		Annotations: map[string]string{
+			"summary": fmt.Sprintf("Kuratio cannot handle %s %s (check %s)",
+				strings.ToLower(inc.Spec.Target.Kind), inc.Spec.Target.Name, inc.Spec.CheckRef),
+			"description": lastMessage(inc),
+			"command":     "kubectl get incident.kur8io.nlforge.se " + inc.Name + " -o yaml",
+		},
+		StartsAt: n.Since.UTC(),
+		EndsAt:   endsAt.UTC(),
+	}
+	body, err := json.Marshal([]alert{a})
+	if err != nil {
+		return err
+	}
+	return s.post(ctx, strings.TrimSuffix(baseURL, "/")+"/api/v2/alerts", body)
+}
+
+func (s *Sender) post(ctx context.Context, rawURL string, body []byte) error {
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("%q is not an http or https URL", redactURL(rawURL))
+	}
+	ctx, cancel := context.WithTimeout(ctx, DefaultTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "kur8io")
+	resp, err := s.Client.Do(req)
+	if err != nil {
+		// The error text holds the URL, which may carry a token.
+		return fmt.Errorf("posting to %s: %s", redactURL(rawURL), strings.ReplaceAll(err.Error(), rawURL, redactURL(rawURL)))
+	}
+	defer func() { _ = resp.Body.Close() }()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return fmt.Errorf("posting to %s: status %d", redactURL(rawURL), resp.StatusCode)
+	}
+	return nil
+}
+
+// redactURL keeps scheme and host only: webhook paths and queries often hold
+// tokens.
+func redactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "the configured URL"
+	}
+	return u.Scheme + "://" + u.Host + "/…"
+}
+
+func lastMessage(inc *kur8iov1alpha1.Incident) string {
+	h := inc.Status.History
+	if len(h) == 0 {
+		return ""
+	}
+	return h[len(h)-1].Message
+}

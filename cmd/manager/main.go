@@ -20,6 +20,7 @@ import (
 	"crypto/tls"
 	"flag"
 	"os"
+	"strings"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
@@ -39,9 +40,11 @@ import (
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/actions"
 	"github.com/mnorrsken/kur8io/internal/apiserver"
+	"github.com/mnorrsken/kur8io/internal/bundle"
 	"github.com/mnorrsken/kur8io/internal/controller"
 	"github.com/mnorrsken/kur8io/internal/engine"
 	"github.com/mnorrsken/kur8io/internal/metrics"
+	"github.com/mnorrsken/kur8io/internal/notify"
 	"github.com/mnorrsken/kur8io/internal/version"
 	// +kubebuilder:scaffold:imports
 )
@@ -67,6 +70,7 @@ func main() {
 	var secureMetrics bool
 	var enableHTTP2 bool
 	var apiEndpoints string
+	var namespace string
 	var tlsOpts []func(*tls.Config)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
@@ -82,6 +86,8 @@ func main() {
 	flag.StringVar(&metricsCertKey, "metrics-cert-key", "tls.key", "The name of the metrics server key file.")
 	flag.BoolVar(&enableHTTP2, "enable-http2", false,
 		"If set, HTTP/2 will be enabled for the metrics server")
+	flag.StringVar(&namespace, "namespace", ownNamespace(),
+		"Kuratio's namespace, where the notification webhook Secret is read.")
 	flag.StringVar(&apiEndpoints, "api-endpoints", "",
 		"API server endpoints (host:port, comma-separated) tried in order instead of the kubernetes Service. "+
 			"\"local\" stands for the API server on this node (127.0.0.1:6443). Empty uses the in-cluster config.")
@@ -248,6 +254,18 @@ func main() {
 		setupLog.Error(err, "Failed to create controller", "controller", "remediation")
 		os.Exit(1)
 	}
+	if err := (&controller.NotificationReconciler{
+		Client:    mgr.GetClient(),
+		APIReader: mgr.GetAPIReader(),
+		Clock:     clk,
+		Recorder:  recorder,
+		Namespace: namespace,
+		Sender:    &notify.Sender{Client: notify.NewHTTPClient(mgr.GetAPIReader())},
+		Collector: &bundle.Collector{Reader: mgr.GetAPIReader()},
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "Failed to create controller", "controller", "notification")
+		os.Exit(1)
+	}
 	if err := (&controller.PolicyReconciler{
 		Client:   mgr.GetClient(),
 		Scheme:   mgr.GetScheme(),
@@ -273,4 +291,14 @@ func main() {
 		setupLog.Error(err, "Failed to run manager")
 		os.Exit(1)
 	}
+}
+
+// ownNamespace is the namespace of the pod's ServiceAccount, or
+// kur8io-system outside a cluster.
+func ownNamespace() string {
+	b, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
+	if ns := strings.TrimSpace(string(b)); err == nil && ns != "" {
+		return ns
+	}
+	return "kur8io-system"
 }

@@ -114,11 +114,17 @@ var (
 		Namespace: namespace, Name: "circuit_breakers_opened_total",
 		Help: "Circuit breakers opened, by runbook.",
 	}, []string{labelRunbook})
+
+	// Notifications counts notices about Undiagnosed incidents.
+	Notifications = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: namespace, Name: "notifications_total",
+		Help: "Notices about Undiagnosed incidents, by channel (webhook, alertmanager), status (undiagnosed, resolved) and result (ok, error).",
+	}, []string{"channel", "status", labelResult})
 )
 
 func init() {
 	crmetrics.Registry.MustRegister(CheckRuns, CheckEvaluationErrors, CELEvaluations, IncidentTransitions,
-		GateVerdicts, GateFindings, Steps, Verifications, Remediations, BreakersOpened)
+		GateVerdicts, GateFindings, Steps, Verifications, Remediations, BreakersOpened, Notifications)
 }
 
 // Bool is a label value for a bool.
