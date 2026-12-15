@@ -1,0 +1,61 @@
+# Built-in runbooks for k3s nodes, shared by the kubelet and container
+# runtime checks: on k3s the kubelet and containerd both run inside the k3s
+# (server) or k3s-agent unit, so the fix for either is a restart of that
+# unit. One runbook for both checks means one restart and one cooldown when
+# both faults show at once. Which runbook applies comes from the evidence
+# that both checks record (kubelet-version, control-plane).
+#
+# Fault tests: test/fault/k3s_test.go (k3s lab VMs: k3s-agent.service). The
+# server runbook has none: with one server, stopping k3s stops the API, and
+# acting without the API is an open question.
+# k3s agent nodes: the kubelet and containerd run inside k3s-agent.
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: node-restart-k3s-agent
+spec:
+  domain: node
+  diagnosis:
+    name: k3s-agent-unresponsive
+    checks: [node-kubelet-healthz, node-container-runtime]
+    when: "'kubelet-version' in evidence && evidence['kubelet-version'].contains('+k3s') && evidence['control-plane'] != 'true'"
+  risk: low
+  steps:
+    - name: restart-k3s-agent
+      action:
+        type: RestartSystemdUnit
+        restartSystemdUnit:
+          unit: k3s-agent.service
+      timeout: 2m
+  verification:
+    delay: 30s
+    retries: 3
+  cooldown: 30m
+---
+# k3s servers: the kubelet runs inside k3s together with the API server,
+# controller manager, scheduler and often etcd, so a restart takes the
+# node's whole control plane down for a while. High risk: always approved
+# by a human, and the safety gate also checks quorum.
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: node-restart-k3s-server
+spec:
+  domain: node
+  diagnosis:
+    name: k3s-server-unresponsive
+    checks: [node-kubelet-healthz, node-container-runtime]
+    when: "'kubelet-version' in evidence && evidence['kubelet-version'].contains('+k3s') && evidence['control-plane'] == 'true'"
+  risk: high
+  steps:
+    - name: restart-k3s
+      action:
+        type: RestartSystemdUnit
+        restartSystemdUnit:
+          unit: k3s.service
+      timeout: 3m
+  verification:
+    delay: 60s
+    retries: 3
+  cooldown: 1h
+

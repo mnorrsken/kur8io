@@ -19,10 +19,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -35,6 +35,12 @@ import (
 	"sigs.k8s.io/yaml"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+	"github.com/mnorrsken/kur8io/internal/engine"
+)
+
+const (
+	kubeletCheck = "node-kubelet-healthz"
+	runtimeCheck = "node-container-runtime"
 )
 
 // rulesDir holds the built-in rules the chart installs.
@@ -113,8 +119,9 @@ var _ = Describe("Built-in rules", func() {
 		}
 	})
 
-	DescribeTable("the kubelet rule picks one runbook per node type",
-		func(version, controlPlane, want string) {
+	ruleCase := 0
+	DescribeTable("the node rules pick one runbook per node type",
+		func(check, version, controlPlane, runtime, want string) {
 			checks, runbooks := loadRules()
 			rr := &RunbookReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Engine: newEngine()}
 			for _, c := range checks {
@@ -125,12 +132,15 @@ var _ = Describe("Built-in rules", func() {
 				_, err := rr.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(rb)})
 				Expect(err).NotTo(HaveOccurred())
 			}
-			name := "kubelet-" + strings.NewReplacer("+", "-", ".", "-").Replace(version) + "-" + controlPlane
-			inc := faultyIncident(ctx, name, "node-kubelet-healthz", testT0)
+			ruleCase++
+			inc := faultyIncident(ctx, fmt.Sprintf("rule-case-%d", ruleCase), check, testT0)
 			inc.Status.Evidence = []kur8iov1alpha1.EvidenceEntry{
 				{Name: "error", Value: "connection refused"},
 				{Name: "kubelet-version", Value: version},
 				{Name: "control-plane", Value: controlPlane},
+			}
+			if check == "node-container-runtime" {
+				inc.Status.Evidence = append(inc.Status.Evidence, kur8iov1alpha1.EvidenceEntry{Name: "runtime", Value: runtime})
 			}
 			Expect(k8sClient.Status().Update(ctx, inc)).To(Succeed())
 
@@ -140,14 +150,82 @@ var _ = Describe("Built-in rules", func() {
 			_, err := ir.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(inc)})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(inc), inc)).To(Succeed())
+			if want == "" {
+				Expect(inc.Status.UndiagnosedReason).To(Equal(kur8iov1alpha1.UndiagnosedNoMatch), "history: %v", inc.Status.History)
+				return
+			}
 			Expect(inc.Status.UndiagnosedReason).To(BeEmpty(), "history: %v", inc.Status.History)
 			Expect(inc.Status.Diagnosis).NotTo(BeNil())
 			Expect(inc.Status.Diagnosis.RunbookRef).To(Equal(want))
 		},
-		Entry("kubeadm worker", "v1.37.0", "false", "node-restart-kubelet"),
-		Entry("kubeadm control plane", "v1.37.0", "true", "node-restart-kubelet"),
-		Entry("k3s agent", "v1.37.3+k3s1", "false", "node-restart-k3s-agent"),
-		Entry("k3s server", "v1.37.3+k3s1", "true", "node-restart-k3s-server"),
-		Entry("node not known yet", "", "false", "node-restart-kubelet"),
+		Entry("kubelet, kubeadm worker", kubeletCheck, "v1.37.0", "false", "", "node-restart-kubelet"),
+		Entry("kubelet, kubeadm control plane", kubeletCheck, "v1.37.0", "true", "", "node-restart-kubelet"),
+		Entry("kubelet, k3s agent", kubeletCheck, "v1.37.3+k3s1", "false", "", "node-restart-k3s-agent"),
+		Entry("kubelet, k3s server", kubeletCheck, "v1.37.3+k3s1", "true", "", "node-restart-k3s-server"),
+		Entry("kubelet, node not known yet", kubeletCheck, "", "false", "", "node-restart-kubelet"),
+		Entry("runtime, kubeadm containerd", runtimeCheck, "v1.37.0", "false", "containerd://2.3.7", "node-restart-containerd"),
+		Entry("runtime, kubeadm CRI-O", runtimeCheck, "v1.37.0", "true", "cri-o://1.37.1", "node-restart-crio"),
+		Entry("runtime, k3s agent", runtimeCheck, "v1.37.3+k3s1", "false", "containerd://2.3.7-k3s1", "node-restart-k3s-agent"),
+		Entry("runtime, k3s server", runtimeCheck, "v1.37.3+k3s1", "true", "containerd://2.3.7-k3s1", "node-restart-k3s-server"),
+		Entry("runtime, unknown runtime", runtimeCheck, "v1.37.0", "false", "docker://27.0.1", ""),
+		Entry("runtime, node not known yet", runtimeCheck, "", "false", "", ""),
+	)
+
+	DescribeTable("the CoreDNS rule sees a pod that runs but stays not ready",
+		func(mut func(pod map[string]any), want bool) {
+			checks, _ := loadRules()
+			var chk *kur8iov1alpha1.Check
+			for _, c := range checks {
+				if c.Name == "dns-coredns-not-ready" {
+					chk = c
+				}
+			}
+			Expect(chk).NotTo(BeNil())
+			pod := map[string]any{
+				"metadata": map[string]any{"name": "coredns-1", "namespace": "kube-system"},
+				"spec":     map[string]any{"nodeName": "worker-1"},
+				podStatus: map[string]any{
+					"phase": "Running",
+					"containerStatuses": []any{map[string]any{
+						"name": "coredns", "restartCount": int64(0), "state": map[string]any{"running": map[string]any{}},
+					}},
+					"conditions": []any{map[string]any{"type": "Ready", "status": "False", "message": "containers not ready"}},
+				},
+			}
+			mut(pod)
+			got, err := newEngine().EvalBool(ctx, engine.KindCheckKubernetes, string(chk.Spec.FaultWhen),
+				map[string]any{"object": pod})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got).To(Equal(want))
+			// Evidence is only taken when the fault is present.
+			for _, ev := range chk.Spec.Evidence {
+				if !want {
+					break
+				}
+				_, err := newEngine().EvalEvidence(ctx, engine.KindCheckKubernetes, string(ev.Expression),
+					map[string]any{"object": pod})
+				Expect(err).NotTo(HaveOccurred(), "evidence %s", ev.Name)
+			}
+		},
+		Entry("running, not ready", func(map[string]any) {}, true),
+		Entry("ready", func(p map[string]any) {
+			status(p)["conditions"] = []any{map[string]any{"type": "Ready", "status": "True"}}
+		}, false),
+		Entry("crash looping", func(p map[string]any) {
+			c := status(p)["containerStatuses"].([]any)[0].(map[string]any)
+			c["state"] = map[string]any{"waiting": map[string]any{"reason": "CrashLoopBackOff"}}
+		}, false),
+		Entry("terminating", func(p map[string]any) {
+			p["metadata"].(map[string]any)["deletionTimestamp"] = "2026-12-15T12:00:00Z"
+		}, false),
+		Entry("pending", func(p map[string]any) {
+			status(p)["phase"] = "Pending"
+		}, false),
+		Entry("no status yet", func(p map[string]any) { p[podStatus] = map[string]any{"phase": "Running"} }, false),
 	)
 })
+
+const podStatus = "status"
+
+// status returns a pod's status map, for the CoreDNS rule table.
+func status(pod map[string]any) map[string]any { return pod[podStatus].(map[string]any) }

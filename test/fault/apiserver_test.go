@@ -81,7 +81,7 @@ func TestKubeletStoppedWithOneAPIServerDown(t *testing.T) {
 	nodeExec(t, worker, "systemctl", "stop", "kubelet")
 	stopped := time.Now()
 
-	waitKubeletRepaired(ctx, t, worker, "kubelet", stopped, 5*time.Minute)
+	waitRepaired(ctx, t, kubeletCheck, worker, "kubelet", stopped, 5*time.Minute)
 	// The API server must still be down: otherwise this proved nothing.
 	if out, err := onNode(cp, "curl", "-sk", "--max-time", "2", "https://127.0.0.1:6443/livez"); err == nil {
 		t.Fatalf("API server on %s is back (%s); the fault was not in place", cp, out)

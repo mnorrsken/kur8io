@@ -50,7 +50,7 @@ func TestKubeletStoppedOnWorker(t *testing.T) {
 	t.Cleanup(func() { _, _ = onNode(worker, "systemctl", "start", "kubelet") })
 	stopped := time.Now()
 
-	waitKubeletRepaired(ctx, t, worker, "kubelet", stopped, 4*time.Minute)
+	waitRepaired(ctx, t, kubeletCheck, worker, "kubelet", stopped, 4*time.Minute)
 	eventually(t, "incident resolved", 2*time.Minute, func() (bool, string) {
 		inc := incidentFor(ctx, kubeletCheck, worker)
 		if inc == nil {
@@ -119,16 +119,28 @@ func readyWord(ok bool) string {
 	return "not ready"
 }
 
-// waitKubeletRepaired waits until the kubelet incident on node has a
-// Remediation that succeeded, fails the test if it ends any other way, and
-// checks that unit, which runs the kubelet, is active again. It returns the
-// Remediation.
-func waitKubeletRepaired(ctx context.Context, t *testing.T, node, unit string, stopped time.Time,
+// waitRepaired waits until the incident of check on node has a Remediation
+// that succeeded, fails the test if it ends any other way, and checks that
+// unit is active again. It returns the Remediation.
+func waitRepaired(ctx context.Context, t *testing.T, check, node, unit string, stopped time.Time,
+	timeout time.Duration) *kur8iov1alpha1.Remediation {
+	t.Helper()
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, check, node) },
+		stopped, timeout)
+	if got := nodeExec(t, node, "systemctl", "is-active", unit); got != "active" {
+		t.Fatalf("%s is %s after the fix", unit, got)
+	}
+	return rem
+}
+
+// waitRemediated waits until the incident that find returns has a
+// Remediation that succeeded, and fails the test if it ends any other way.
+func waitRemediated(ctx context.Context, t *testing.T, find func() *kur8iov1alpha1.Incident, stopped time.Time,
 	timeout time.Duration) *kur8iov1alpha1.Remediation {
 	t.Helper()
 	var rem kur8iov1alpha1.Remediation
 	eventually(t, "remediation succeeded", timeout, func() (bool, string) {
-		inc := incidentFor(ctx, kubeletCheck, node)
+		inc := find()
 		if inc == nil {
 			return false, "no incident yet"
 		}
@@ -149,8 +161,5 @@ func waitKubeletRepaired(ctx context.Context, t *testing.T, node, unit string, s
 		}
 		return false, fmt.Sprintf("remediation %s %v", rem.Status.Phase, rem.Status.Conditions)
 	})
-	if got := nodeExec(t, node, "systemctl", "is-active", unit); got != "active" {
-		t.Fatalf("%s is %s after the fix", unit, got)
-	}
 	return &rem
 }

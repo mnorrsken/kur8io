@@ -1,0 +1,78 @@
+# Built-in rule: a CoreDNS pod runs but stays not ready.
+#
+# Its process is up (the liveness probe passes, so the kubelet leaves it
+# alone) but its readiness probe keeps failing, so it gets no DNS traffic and
+# the cluster runs on fewer DNS replicas than it should. Common causes are a
+# plugin stuck after losing the API server, or a pod network that went bad
+# for this one pod. A new pod fixes both.
+#
+# The fix deletes that one pod (targetOnly), so its Deployment makes a new
+# one. The Deployment itself is never changed: on k3s it belongs to k3s's own
+# deploy controller, and elsewhere often to GitOps. A crash-looping CoreDNS
+# is not this rule: its containers are not all running, and a new pod would
+# crash the same way.
+#
+# Fault test: test/fault/coredns_test.go (kind and the k3s lab: the pod's
+# readiness port is blocked inside its network namespace).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: dns-coredns-not-ready
+spec:
+  domain: dns
+  interval: 30s
+  # Long enough for a normal start (readiness waits for the API sync) and
+  # for a rollout, which replaces pods one by one.
+  for: 3m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Pod
+      namespace: kube-system
+      labelSelector:
+        matchLabels:
+          k8s-app: kube-dns
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) &&
+    object.status.phase == 'Running' &&
+    has(object.status.containerStatuses) &&
+    object.status.containerStatuses.all(c, has(c.state.running)) &&
+    has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type == 'Ready' && c.status == 'False')
+  evidence:
+    - name: node
+      expression: "has(object.spec.nodeName) ? object.spec.nodeName : ''"
+    - name: restarts
+      expression: "has(object.status.containerStatuses) ? object.status.containerStatuses.map(c, c.restartCount).sum() : 0"
+    - name: ready-message
+      expression: "has(object.status.conditions) ? object.status.conditions.filter(c, c.type == 'Ready').map(c, has(c.message) ? c.message : '').join('; ') : ''"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: dns-restart-coredns-pod
+spec:
+  domain: dns
+  diagnosis:
+    name: coredns-pod-stuck-not-ready
+    checks: [dns-coredns-not-ready]
+  risk: low
+  steps:
+    - name: restart-pod
+      action:
+        type: RestartPod
+        restartPod:
+          namespace: kube-system
+          labelSelector:
+            matchLabels:
+              k8s-app: kube-dns
+          targetOnly: true
+      timeout: 2m
+  # The check runs again on the incident's target, the old pod, which is gone
+  # once the restart is done. A replacement that is not ready gets its own
+  # incident, after the check's for.
+  verification:
+    delay: 30s
+    retries: 3
+  cooldown: 30m

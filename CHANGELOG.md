@@ -7,10 +7,15 @@
 - **Detect, diagnose, remediate, verify** — Checks write Incidents, Incidents are matched to Runbooks, Remediations run the actions (high risk waits for approval) and the result is verified. Actions: `RestartPod`, `RolloutRestart`, `Cordon`, `Drain`, all with dry run.
 - **Node agent** — DaemonSet that probes kubelet healthz, the container runtime (CRI), CNI config, systemd units, HTTP, TCP and DNS, and runs `RestartSystemdUnit` from a fixed allowlist per distribution (kubeadm, k3s). It keeps a local journal and snapshot in `/var/lib/kur8io` and keeps probing while the API is down.
 - **Undiagnosed incidents** — a redacted evidence bundle in `status.bundle`, and notifications through the Policy's webhook (URL read from a Secret in Kuratio's namespace) and Alertmanager (posted every minute, resolved at the end). In-cluster `.svc` URLs work.
-- **First built-in rule** — kubelet not answering restarts `kubelet.service` (kubeadm), `k3s-agent.service` (k3s agents, low risk) or `k3s.service` (k3s servers, high risk). Installed from the chart's `rules/` folder (`rules.enabled`). Every domain still starts in `observe`.
+- **Built-in rules** — installed from the chart's `rules/` folder (`rules.enabled`); every domain still starts in `observe`.
+  - Kubelet not answering (30 s) restarts `kubelet.service` (kubeadm), `k3s-agent.service` (k3s agents, low risk) or `k3s.service` (k3s servers, high risk).
+  - Container runtime not answering over CRI (60 s) restarts `containerd.service` or `crio.service` (kubeadm), or the k3s units above.
+  - A CoreDNS pod running but not ready (3 min) is deleted, that pod only, so its Deployment makes a new one. The Deployment is never changed.
+- **Check `for`** — how long a fault must last before Kuratio acts. Incidents record `status.faultSince`.
+- **RestartPod `targetOnly`** — restart only the incident's own pod.
 - **Metrics** — `kur8io_*` and controller-runtime metrics on the controller's `/metrics`. Chart values `metrics.enabled` and `metrics.serviceMonitor.enabled`.
 - **Direct API endpoints** — `--api-endpoints` on both binaries, chart values `apiServer.endpoints` (default `[local]`) and `apiServer.extraEndpoints`.
-- **Fault-injection tests** — `make test-fault` on kind.
+- **Fault-injection tests** — `make test-fault` and `make test-fault-ha` on kind (also in CI), and `make test-fault-k3s` on a k3s lab of two VMs.
 
 ### Changed
 - **Controller placement** — the controller now runs on control-plane nodes with host networking, `replicaCount` 2, one per node.

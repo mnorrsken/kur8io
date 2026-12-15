@@ -81,6 +81,12 @@ type RestartPodAction struct {
 	// +optional
 	// +kubebuilder:default=true
 	OnIncidentNode *bool `json:"onIncidentNode,omitempty"`
+
+	// targetOnly restarts only the incident's target, which must be a Pod in
+	// namespace that labelSelector matches. Other matching pods, such as a
+	// healthy replica on the same node, are left alone.
+	// +optional
+	TargetOnly bool `json:"targetOnly,omitempty"`
 }
 
 // WorkloadKind is a kind that supports a rollout restart.

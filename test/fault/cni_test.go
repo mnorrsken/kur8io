@@ -74,7 +74,7 @@ func TestKubeletStoppedWithCNIDown(t *testing.T) {
 	nodeExec(t, worker, "systemctl", "stop", "kubelet")
 	stopped := time.Now()
 
-	waitKubeletRepaired(ctx, t, worker, "kubelet", stopped, 4*time.Minute)
+	waitRepaired(ctx, t, kubeletCheck, worker, "kubelet", stopped, 4*time.Minute)
 	eventually(t, "CNI still down after the fix", time.Minute, func() (bool, string) {
 		msg := readyMessage(ctx, worker)
 		return strings.Contains(msg, "network not ready"), msg

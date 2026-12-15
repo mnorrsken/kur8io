@@ -164,6 +164,10 @@ func (e *Executor) restartPod(ctx context.Context, req Request) (Result, error) 
 	if onNode {
 		opts = append(opts, client.MatchingFieldsSelector{Selector: fields.OneTermEqualSelector("spec.nodeName", req.NodeName)})
 	}
+	if p.TargetOnly && (req.Target.Kind != "Pod" || req.Target.Namespace != p.Namespace) {
+		return Result{}, fmt.Errorf("targetOnly needs a Pod target in namespace %s; the incident's target is %s %s/%s",
+			p.Namespace, req.Target.Kind, req.Target.Namespace, req.Target.Name)
+	}
 	var pods corev1.PodList
 	if err := e.Reader.List(ctx, &pods, opts...); err != nil {
 		return Result{}, fmt.Errorf("listing pods: %w", err)
@@ -172,6 +176,9 @@ func (e *Executor) restartPod(ctx context.Context, req Request) (Result, error) 
 	terminating := ""
 	for i := range pods.Items {
 		pod := &pods.Items[i]
+		if p.TargetOnly && pod.Name != req.Target.Name {
+			continue
+		}
 		switch {
 		case pod.DeletionTimestamp != nil:
 			terminating = pod.Name

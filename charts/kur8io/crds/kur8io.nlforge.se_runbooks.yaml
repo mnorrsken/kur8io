@@ -195,6 +195,12 @@ spec:
                                 onIncidentNode limits the pods to the incident's node. Pods are
                                 restarted one at a time.
                               type: boolean
+                            targetOnly:
+                              description: |-
+                                targetOnly restarts only the incident's target, which must be a Pod in
+                                namespace that labelSelector matches. Other matching pods, such as a
+                                healthy replica on the same node, are left alone.
+                              type: boolean
                           required:
                           - labelSelector
                           - namespace

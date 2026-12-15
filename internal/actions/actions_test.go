@@ -41,6 +41,9 @@ const (
 	ns    = "kube-system"
 )
 
+// allRestarted is the message of the round that finds nothing left to do.
+const allRestarted = "all matching pods restarted"
+
 var t0 = time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 
 func controller(kind string) []metav1.OwnerReference {
@@ -89,6 +92,12 @@ func restartPod(onNode *bool) kur8iov1alpha1.Action {
 	}
 }
 
+func restartTarget() kur8iov1alpha1.Action {
+	a := restartPod(nil)
+	a.RestartPod.TargetOnly = true
+	return a
+}
+
 func TestRestartPod(t *testing.T) {
 	ctx := context.Background()
 	rs := controller("ReplicaSet")
@@ -101,6 +110,7 @@ func TestRestartPod(t *testing.T) {
 		pods   []*corev1.Pod
 		action kur8iov1alpha1.Action
 		node   string
+		target kur8iov1alpha1.Target
 		dryRun bool
 		// rounds are the messages of each call, the last one Done.
 		rounds  []string
@@ -112,14 +122,14 @@ func TestRestartPod(t *testing.T) {
 			pods:   []*corev1.Pod{pod("a", node1, rs), pod("b", node1, rs), pod("c", node2, rs)},
 			action: restartPod(nil),
 			node:   node1,
-			rounds: []string{"deleted pod a; 1 left to restart", "deleted pod b; 0 left to restart", "all matching pods restarted"},
+			rounds: []string{"deleted pod a; 1 left to restart", "deleted pod b; 0 left to restart", allRestarted},
 			kept:   []string{"c"},
 		},
 		{
 			name:   "restarts on every node when onIncidentNode is false",
 			pods:   []*corev1.Pod{pod("a", node1, rs), pod("c", node2, rs)},
 			action: restartPod(new(false)),
-			rounds: []string{"deleted pod a; 1 left to restart", "deleted pod c; 0 left to restart", "all matching pods restarted"},
+			rounds: []string{"deleted pod a; 1 left to restart", "deleted pod c; 0 left to restart", allRestarted},
 		},
 		{
 			name:   "waits while a pod is terminating",
@@ -153,6 +163,32 @@ func TestRestartPod(t *testing.T) {
 			wantErr: "no pod matches",
 		},
 		{
+			name:   "targetOnly restarts the incident's pod and no other",
+			pods:   []*corev1.Pod{pod("a", node1, rs), pod("b", node1, rs)},
+			action: restartTarget(),
+			node:   node1,
+			target: kur8iov1alpha1.Target{Kind: "Pod", Namespace: ns, Name: "b"},
+			rounds: []string{"deleted pod b; 0 left to restart", allRestarted},
+			kept:   []string{"a"},
+		},
+		{
+			name:    "targetOnly refuses a target the selector does not match",
+			pods:    []*corev1.Pod{pod("a", node1, rs), pod("z", node1, rs, func(p *corev1.Pod) { p.Labels = nil })},
+			action:  restartTarget(),
+			node:    node1,
+			target:  kur8iov1alpha1.Target{Kind: "Pod", Namespace: ns, Name: "z"},
+			wantErr: "no pod matches",
+			kept:    []string{"a", "z"},
+		},
+		{
+			name:    "targetOnly refuses a target that is not a pod",
+			pods:    []*corev1.Pod{pod("a", node1, rs)},
+			action:  restartTarget(),
+			node:    node1,
+			target:  kur8iov1alpha1.Target{Kind: "Node", Name: node1},
+			wantErr: "needs a Pod target",
+		},
+		{
 			name:    "needs a node when onIncidentNode is set",
 			action:  restartPod(nil),
 			wantErr: "has no node",
@@ -172,7 +208,7 @@ func TestRestartPod(t *testing.T) {
 			}
 			e, c := newExecutor(t, objs...)
 			started := t0.Add(time.Hour)
-			req := Request{Action: tt.action, NodeName: tt.node, DryRun: tt.dryRun, Now: started, Started: started}
+			req := Request{Action: tt.action, Target: tt.target, NodeName: tt.node, DryRun: tt.dryRun, Now: started, Started: started}
 			for i, want := range tt.rounds {
 				res, err := e.Run(ctx, req)
 				if err != nil {

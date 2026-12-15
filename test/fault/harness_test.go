@@ -40,6 +40,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/clientcmd"
@@ -137,7 +138,10 @@ func setup() error {
 	pol := &kur8iov1alpha1.Policy{Name: kur8iov1alpha1.PolicyName}
 	_, err = controllerutilCreateOrUpdate(ctx, pol, func() {
 		pol.Spec.DefaultMode = kur8iov1alpha1.ModeObserve
-		pol.Spec.Domains = []kur8iov1alpha1.DomainPolicy{{Name: "node", Mode: kur8iov1alpha1.ModeEnforce}}
+		pol.Spec.Domains = []kur8iov1alpha1.DomainPolicy{
+			{Name: "node", Mode: kur8iov1alpha1.ModeEnforce},
+			{Name: "dns", Mode: kur8iov1alpha1.ModeEnforce},
+		}
 	})
 	return err
 }
@@ -316,8 +320,6 @@ func eventually(t *testing.T, what string, timeout time.Duration, cond func() (b
 }
 
 // incidentFor returns the incident of a check on a node, if there is one.
-//
-//nolint:unparam // every rule's test will pass its own check
 func incidentFor(ctx context.Context, check, node string) *kur8iov1alpha1.Incident {
 	var list kur8iov1alpha1.IncidentList
 	if err := env.Client.List(ctx, &list); err != nil {
@@ -358,4 +360,27 @@ func dump(t *testing.T) {
 	out, _ := run("kubectl", "--context", env.Context, "get",
 		"incidents.kur8io.nlforge.se,remediations.kur8io.nlforge.se", "-o", "yaml")
 	t.Logf("objects:\n%s", out)
+}
+
+// shortCooldown sets a runbook's cooldown to a minute for one test and puts
+// it back afterwards. Tests that run the same runbook on the same node one
+// after another need it; the cooldown itself is covered by envtest.
+func shortCooldown(t *testing.T, name string) {
+	t.Helper()
+	ctx := context.Background()
+	var rb kur8iov1alpha1.Runbook
+	if err := env.Client.Get(ctx, client.ObjectKey{Name: name}, &rb); err != nil {
+		t.Fatal(err)
+	}
+	was := rb.Spec.Cooldown
+	rb.Spec.Cooldown = metav1.Duration{Duration: time.Minute}
+	if err := env.Client.Update(ctx, &rb); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := env.Client.Get(ctx, client.ObjectKey{Name: name}, &rb); err == nil {
+			rb.Spec.Cooldown = was
+			_ = env.Client.Update(ctx, &rb)
+		}
+	})
 }
