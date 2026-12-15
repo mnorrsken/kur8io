@@ -57,3 +57,5 @@ spec:
     delay: 30s
     retries: 3
   cooldown: 30m
+  # The agent may run it on its own while it cannot reach the API.
+  offline: true

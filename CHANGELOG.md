@@ -18,13 +18,14 @@
 - **Agent limited to its own node** — a ValidatingAdmissionPolicy (CEL in the API server, no webhook) lets each node agent write only the Incidents and Remediations of its own node, from the node name in its service account token. Chart value `agent.ownNodeOnly` (default `true`).
 - **Agent metrics** — the node agent serves `/metrics` on the node's network (chart value `agent.metricsPort`, default 8083; plain HTTP): `kur8io_agent_check_runs_total` and `kur8io_agent_api_syncs_total`. With `metrics.serviceMonitor.enabled` a PodMonitor scrapes it.
 - **Learned API endpoints** — the node agent learns the API servers from the `kubernetes` EndpointSlice, keeps them in its snapshot and tries them after the configured endpoints, then the `kubernetes` Service. kubeadm workers no longer need `apiServer.extraEndpoints`.
+- **Offline runbooks** — Runbook `spec.offline`. After 5 minutes without any API server, the node agent runs such a runbook from its snapshot on its own node: low risk and `RestartSystemdUnit` only (CRD validation), domain in `enforce` in the cached Policy, gate with cooldown, pause and soak, never on a control-plane or etcd node. Journal entries `offline`, and an `OfflineRemediation` Event on the node when the API is back. The built-in kubelet, containerd, CRI-O and k3s-agent runbooks are marked offline.
 - **Held remediations notify** — a remediation the safety gate has held for 30 minutes is announced like an Undiagnosed incident (alert `KuratioRemediationHeld`).
 - **Metrics** — `kur8io_*` and controller-runtime metrics on the controller's `/metrics`. Chart values `metrics.enabled` and `metrics.serviceMonitor.enabled`.
 - **Direct API endpoints** — `--api-endpoints` on both binaries, chart values `apiServer.endpoints` (default `[local]`) and `apiServer.extraEndpoints`.
 - **Fault-injection tests** — `make test-fault` and `make test-fault-ha` on kind (also in CI), and `make test-fault-k3s` on a k3s lab of two VMs.
 
 ### Changed
-- **Controller placement** — the controller now runs on control-plane nodes with host networking, `replicaCount` 2, one per node.
+- **Controller placement** — the controller now runs on control-plane nodes with host networking, `replicaCount` 2, one per node. Upgrades replace the replicas one at a time, the old pod first.
 - **Namespace** — needs the label `pod-security.kubernetes.io/enforce=privileged`.
 - **Agent AppArmor** — chart value `agent.appArmorProfile` (default `Unconfined`), because the default profile blocks D-Bus. The agent talks to systemd over its private socket and falls back to the system bus.
 - **Safety gate** — the quorum rule now applies only to node-side actions and to pods of control-plane components; restarting CoreDNS or a CNI agent on a control-plane node waits only for "one node at a time".

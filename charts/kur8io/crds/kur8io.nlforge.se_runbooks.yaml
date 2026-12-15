@@ -100,6 +100,14 @@ spec:
                   per domain.
                 pattern: ^[a-z][a-z0-9-]{0,62}$
                 type: string
+              offline:
+                description: |-
+                  offline lets the node agent run this runbook from its cached copy
+                  while it cannot reach any API server: only on its own node, only with
+                  the domain in enforce in its cached Policy, and only after 5 minutes
+                  without the API. It must be low risk with RestartSystemdUnit steps
+                  only.
+                type: boolean
               risk:
                 description: risk of the runbook. High-risk runbooks need approval
                   in every mode.
@@ -333,6 +341,10 @@ spec:
             - message: a runbook with a Cordon or Drain step must have risk high
               rule: self.risk == 'high' || self.steps.all(s, !(s.action.type in ['Cordon',
                 'Drain']))
+            - message: an offline runbook must have risk low and only RestartSystemdUnit
+                steps
+              rule: '!has(self.offline) || !self.offline || (self.risk == ''low''
+                && self.steps.all(s, s.action.type == ''RestartSystemdUnit''))'
           status:
             description: status defines the observed state of Runbook
             properties:

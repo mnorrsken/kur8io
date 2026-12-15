@@ -54,6 +54,9 @@ const (
 // defaultInterval applies when a check sets none.
 const defaultInterval = 30 * time.Second
 
+// writeTimeout bounds writing one check's result to the API.
+const writeTimeout = 30 * time.Second
+
 // Runner runs the node checks on their intervals. It works from the Store,
 // not the API, so it keeps probing while the API server is unreachable; the
 // results then go to the journal only, and the next run after the API
@@ -74,6 +77,8 @@ type Runner struct {
 	failed  map[string]bool // last run could not be evaluated
 	sync    syncState
 	beat    time.Time
+
+	off offlineState
 }
 
 // SetClient sets the API client; nil while the API is not available.
@@ -81,6 +86,12 @@ func (r *Runner) SetClient(c client.Client) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.client = c
+	switch {
+	case c != nil:
+		r.off.lostSince = time.Time{}
+	case r.off.lostSince.IsZero():
+		r.off.lostSince = r.Clock.Now()
+	}
 }
 
 // Heartbeat is when the loop last ran, for the liveness probe.
@@ -92,6 +103,11 @@ func (r *Runner) Heartbeat() time.Time {
 
 // Run ticks every second until ctx ends and starts the checks that are due.
 func (r *Runner) Run(ctx context.Context) error {
+	r.mu.Lock()
+	if r.client == nil && r.off.lostSince.IsZero() {
+		r.off.lostSince = r.Clock.Now()
+	}
+	r.mu.Unlock()
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
 	for {
@@ -217,10 +233,18 @@ func (r *Runner) RunCheck(ctx context.Context, c *kur8iov1alpha1.Check, node *co
 	r.mu.Lock()
 	cl := r.client
 	r.mu.Unlock()
+	r.trackFault(c.Name, o.Fault)
 	err := fmt.Errorf("the API server is not available")
 	if cl != nil {
-		err = incident.Apply(ctx, cl, r.Clock.Now(), c, []incident.Observation{o}, false)
+		// Bounded, so an API server that drops packets cannot hold the check
+		// (and its offline action) for minutes.
+		wctx, cancel := context.WithTimeout(ctx, writeTimeout)
+		err = incident.Apply(wctx, cl, r.Clock.Now(), c, []incident.Observation{o}, false)
+		cancel()
 	}
+	// Only a fault is always written; a healthy run often makes no call.
+	r.trackAPI(err, cl != nil && o.Fault && o.Err == nil)
+	r.actOffline(ctx, c, o)
 	if err != nil {
 		metrics.AgentSyncs.WithLabelValues("failed").Inc()
 		r.note(func() bool { was := r.sync; r.sync = syncFailed; return was != syncFailed },
@@ -228,6 +252,7 @@ func (r *Runner) RunCheck(ctx context.Context, c *kur8iov1alpha1.Check, node *co
 		return
 	}
 	metrics.AgentSyncs.WithLabelValues("ok").Inc()
+	r.reportOffline(ctx, cl)
 	r.note(func() bool { was := r.sync; r.sync = syncOK; return was != syncOK },
 		journal.Entry{Kind: journal.KindSynced, Check: c.Name})
 }

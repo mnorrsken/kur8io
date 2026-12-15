@@ -31,12 +31,14 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
+	eventsv1 "k8s.io/api/events/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	clocktesting "k8s.io/utils/clock/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
@@ -51,13 +53,15 @@ import (
 )
 
 const (
-	nodeName  = "worker-1"
-	checkName = "kubelet-healthz"
-	unitName  = "k3s-agent.service"
-	stepName  = "restart"
-	remUID    = "uid-1"
-	roleLabel = "role"
-	restarted = "restarted k3s-agent.service"
+	nodeName    = "worker-1"
+	checkName   = "kubelet-healthz"
+	unitName    = "k3s-agent.service"
+	nodeDomain  = "node"
+	kubeletUnit = "kubelet.service"
+	stepName    = "restart"
+	remUID      = "uid-1"
+	roleLabel   = "role"
+	restarted   = "restarted k3s-agent.service"
 )
 
 var t0 = time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
@@ -91,7 +95,7 @@ func healthCheck(selector *metav1.LabelSelector) kur8iov1alpha1.Check {
 	return kur8iov1alpha1.Check{
 		Name: checkName,
 		Spec: kur8iov1alpha1.CheckSpec{
-			Domain: "node",
+			Domain: nodeDomain,
 			Source: kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourceNode,
 				Node: &kur8iov1alpha1.NodeSource{Probe: kur8iov1alpha1.ProbeKubeletHealthz, NodeSelector: selector}},
 			FaultWhen: "!result.ok",
@@ -301,7 +305,7 @@ func TestExecutor(t *testing.T) {
 			phase: kur8iov1alpha1.StepSucceeded, message: restarted, restarts: 1},
 		{name: "dry run restarts nothing", unit: unitName, dryRun: true, units: &fakeUnits{state: loaded},
 			phase: kur8iov1alpha1.StepSucceeded, message: "dry run: would restart k3s-agent.service, now active (running)"},
-		{name: "refuses a unit not on the allowlist", unit: "kubelet.service", units: &fakeUnits{state: loaded},
+		{name: "refuses a unit not on the allowlist", unit: kubeletUnit, units: &fakeUnits{state: loaded},
 			phase: kur8iov1alpha1.StepFailed, message: "may not be restarted on k3s"},
 		{name: "fails on a unit the node does not have", unit: unitName,
 			units: &fakeUnits{state: systemd.State{LoadState: "not-found"}},
@@ -441,4 +445,190 @@ func TestAPIEndpoints(t *testing.T) {
 	if want := []string{"10.0.0.1:6443", "[fd00::3]:6443"}; strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("endpoints = %v, want %v", got, want)
 	}
+}
+
+func TestOffline(t *testing.T) {
+	ctx := context.Background()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "down", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	eng, err := engine.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kubeadm, _ := distro.Get(distro.Kubeadm)
+	tests := []struct {
+		name     string
+		change   func(rb *kur8iov1alpha1.Runbook, p *kur8iov1alpha1.Policy, n *corev1.Node)
+		restarts int
+		noted    string
+	}{
+		{name: "runs the offline runbook", restarts: 1, noted: "ran runbook restart-kubelet without the API"},
+		{name: "not a runbook marked offline", change: func(rb *kur8iov1alpha1.Runbook, _ *kur8iov1alpha1.Policy, _ *corev1.Node) {
+			rb.Spec.Offline = false
+		}, noted: "no offline runbook matches"},
+		{name: "domain in suggest", change: func(_ *kur8iov1alpha1.Runbook, p *kur8iov1alpha1.Policy, _ *corev1.Node) {
+			p.Spec.Domains[0].Mode = kur8iov1alpha1.ModeSuggest
+		}, noted: "held: AwaitingApproval"},
+		{name: "domain still soaking", change: func(_ *kur8iov1alpha1.Runbook, p *kur8iov1alpha1.Policy, _ *corev1.Node) {
+			p.Spec.SoakPeriod = nil
+		}, noted: "held: AwaitingApproval"},
+		{name: "control-plane node: quorum unknown", change: func(_ *kur8iov1alpha1.Runbook, _ *kur8iov1alpha1.Policy, n *corev1.Node) {
+			n.Labels = map[string]string{"node-role.kubernetes.io/control-plane": ""}
+		}, noted: "QuorumAtRisk"},
+		{name: "paused node", change: func(_ *kur8iov1alpha1.Runbook, _ *kur8iov1alpha1.Policy, n *corev1.Node) {
+			n.Annotations = map[string]string{"kur8io.nlforge.se/pause": "true"}
+		}, noted: "held: Paused"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			j, dir := openJournal(t)
+			st, err := store.Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			rb, pol, node := offlineRunbook(), enforcePolicy(), &corev1.Node{Name: nodeName}
+			if tt.change != nil {
+				tt.change(&rb, pol, node)
+			}
+			if err := errors.Join(st.SetRunbooks([]kur8iov1alpha1.Runbook{rb}), st.SetPolicy(pol), st.SetNode(node)); err != nil {
+				t.Fatal(err)
+			}
+			units := &fakeUnits{}
+			clk := clocktesting.NewFakePassiveClock(t0)
+			r := &Runner{NodeName: nodeName, Store: st, Engine: eng, Journal: j, Clock: clk,
+				Env: &probe.Env{KubeletHealthzURL: srv.URL, Distro: kubeadm, Units: units}}
+			chk := healthCheck(nil)
+			r.SetClient(nil)
+
+			r.RunCheck(ctx, &chk, nil)
+			if len(units.restarts) != 0 {
+				t.Fatal("acted before the API was gone for 5 minutes")
+			}
+			clk.SetTime(t0.Add(OfflineAfter))
+			r.RunCheck(ctx, &chk, nil)
+			if len(units.restarts) != tt.restarts {
+				t.Fatalf("restarts = %v, want %d", units.restarts, tt.restarts)
+			}
+			if got := journalMessages(t, dir, journal.KindOffline); !strings.Contains(got, tt.noted) {
+				t.Fatalf("offline journal = %q, want %q", got, tt.noted)
+			}
+			if tt.restarts == 0 {
+				return
+			}
+
+			// The cooldown holds a second run.
+			clk.SetTime(t0.Add(OfflineAfter + time.Minute))
+			r.RunCheck(ctx, &chk, nil)
+			if len(units.restarts) != 1 {
+				t.Fatalf("restarts = %v after the first run", units.restarts)
+			}
+			if got := journalMessages(t, dir, journal.KindOffline); !strings.Contains(got, "Cooldown") {
+				t.Fatalf("offline journal = %q", got)
+			}
+
+			// The action is reported once the API is back.
+			c := newClient(t)
+			r.SetClient(c)
+			r.RunCheck(ctx, &chk, nil)
+			var evs eventsv1.EventList
+			if err := c.List(ctx, &evs); err != nil || len(evs.Items) != 1 {
+				t.Fatalf("events = %+v, %v", evs.Items, err)
+			}
+			if ev := evs.Items[0]; ev.Reason != "OfflineRemediation" || ev.Regarding.Name != nodeName ||
+				!strings.Contains(ev.Note, "restarted "+kubeletUnit) {
+				t.Fatalf("event = %+v", ev)
+			}
+		})
+	}
+}
+
+// journalMessages joins the messages of one kind of entry.
+func journalMessages(t *testing.T, dir, kind string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, journal.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
+		var e journal.Entry
+		if err := json.Unmarshal([]byte(line), &e); err == nil && e.Kind == kind {
+			out = append(out, e.Message)
+		}
+	}
+	return strings.Join(out, " | ")
+}
+
+// TestOfflineAPIUnanswered: the agent still has its client, but the API
+// servers do not answer. A healthy check that makes no API call must not
+// count as the API being back.
+func TestOfflineAPIUnanswered(t *testing.T) {
+	ctx := context.Background()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "down", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	eng, err := engine.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kubeadm, _ := distro.Get(distro.Kubeadm)
+	j, _ := openJournal(t)
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(st.SetRunbooks([]kur8iov1alpha1.Runbook{offlineRunbook()}), st.SetPolicy(enforcePolicy()),
+		st.SetNode(&corev1.Node{Name: nodeName})); err != nil {
+		t.Fatal(err)
+	}
+	unanswered := errors.New("dial tcp 10.0.0.1:6443: i/o timeout")
+	cl := interceptor.NewClient(newClient(t).(client.WithWatch), interceptor.Funcs{
+		Create: func(context.Context, client.WithWatch, client.Object, ...client.CreateOption) error {
+			return unanswered
+		},
+		SubResourcePatch: func(context.Context, client.Client, string, client.Object, client.Patch,
+			...client.SubResourcePatchOption) error {
+			return unanswered
+		},
+	})
+	units := &fakeUnits{}
+	clk := clocktesting.NewFakePassiveClock(t0)
+	r := &Runner{NodeName: nodeName, Store: st, Engine: eng, Journal: j, Clock: clk,
+		Env: &probe.Env{KubeletHealthzURL: srv.URL, Distro: kubeadm, Units: units}}
+	r.SetClient(cl)
+	faulty, healthy := healthCheck(nil), healthCheck(nil)
+	healthy.Name, healthy.Spec.FaultWhen = "always-healthy", "false"
+
+	r.RunCheck(ctx, &faulty, nil) // the write fails: the API is gone from now
+	clk.SetTime(t0.Add(4 * time.Minute))
+	r.RunCheck(ctx, &healthy, nil) // no call, no proof either way
+	clk.SetTime(t0.Add(OfflineAfter))
+	r.RunCheck(ctx, &faulty, nil)
+	if len(units.restarts) != 1 {
+		t.Fatalf("restarts = %v, want one after 5 minutes without an answer", units.restarts)
+	}
+}
+
+// offlineRunbook restarts the kubelet and may run without the API.
+func offlineRunbook() kur8iov1alpha1.Runbook {
+	return kur8iov1alpha1.Runbook{Name: "restart-kubelet", Spec: kur8iov1alpha1.RunbookSpec{
+		Domain:    nodeDomain,
+		Diagnosis: kur8iov1alpha1.Diagnosis{Name: "kubelet-down", Checks: []string{checkName}},
+		Risk:      kur8iov1alpha1.RiskLow,
+		Offline:   true,
+		Steps: []kur8iov1alpha1.Step{{Name: "restart", Action: kur8iov1alpha1.Action{
+			Type:               kur8iov1alpha1.ActionRestartSystemdUnit,
+			RestartSystemdUnit: &kur8iov1alpha1.RestartSystemdUnitAction{Unit: kubeletUnit}}}},
+		Cooldown: metav1.Duration{Duration: 30 * time.Minute},
+	}}
+}
+
+// enforcePolicy puts the node domain in enforce, with no soak.
+func enforcePolicy() *kur8iov1alpha1.Policy {
+	return &kur8iov1alpha1.Policy{Name: kur8iov1alpha1.PolicyName, Spec: kur8iov1alpha1.PolicySpec{
+		Domains:    []kur8iov1alpha1.DomainPolicy{{Name: nodeDomain, Mode: kur8iov1alpha1.ModeEnforce}},
+		SoakPeriod: &metav1.Duration{}}}
 }

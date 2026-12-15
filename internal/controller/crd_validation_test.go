@@ -23,6 +23,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -82,6 +83,19 @@ var _ = Describe("CRD validation", func() {
 			})
 			return r
 		}(), "a runbook with a Cordon or Drain step must have risk high"),
+		Entry("runbook: offline with risk high", func() client.Object {
+			r := validRunbook("bad-offline-risk")
+			r.Spec.Offline, r.Spec.Risk = true, kur8iov1alpha1.RiskHigh
+			return r
+		}(), "an offline runbook must have risk low and only RestartSystemdUnit steps"),
+		Entry("runbook: offline with a pod step", func() client.Object {
+			r := validRunbook("bad-offline-pod")
+			r.Spec.Offline = true
+			r.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRestartPod,
+				RestartPod: &kur8iov1alpha1.RestartPodAction{Namespace: "kube-system",
+					LabelSelector: metav1.LabelSelector{MatchLabels: map[string]string{"a": "b"}}}}
+			return r
+		}(), "an offline runbook must have risk low and only RestartSystemdUnit steps"),
 		Entry("runbook: Cordon with risk low", func() client.Object {
 			r := validRunbook("bad-cordon-risk")
 			r.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionCordon}

@@ -57,7 +57,7 @@ type Executor struct {
 	Recorder events.EventRecorder
 }
 
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=checks;runbooks,verbs=get;list;watch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=checks;runbooks;policies,verbs=get;list;watch
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=remediations,verbs=get;list;watch
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=remediations/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=incidents,verbs=get;list;watch;create

@@ -198,6 +198,7 @@ type Verification struct {
 
 // RunbookSpec maps a diagnosis to ordered actions.
 // +kubebuilder:validation:XValidation:rule="self.risk == 'high' || self.steps.all(s, !(s.action.type in ['Cordon', 'Drain']))",message="a runbook with a Cordon or Drain step must have risk high"
+// +kubebuilder:validation:XValidation:rule="!has(self.offline) || !self.offline || (self.risk == 'low' && self.steps.all(s, s.action.type == 'RestartSystemdUnit'))",message="an offline runbook must have risk low and only RestartSystemdUnit steps"
 type RunbookSpec struct {
 	// domain this runbook belongs to. The Policy sets the mode per domain.
 	// +required
@@ -230,6 +231,14 @@ type RunbookSpec struct {
 	// +kubebuilder:default="30m"
 	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1m') && duration(self) <= duration('168h')",message="cooldown must be between 1m and 168h"
 	Cooldown metav1.Duration `json:"cooldown,omitzero"`
+
+	// offline lets the node agent run this runbook from its cached copy
+	// while it cannot reach any API server: only on its own node, only with
+	// the domain in enforce in its cached Policy, and only after 5 minutes
+	// without the API. It must be low risk with RestartSystemdUnit steps
+	// only.
+	// +optional
+	Offline bool `json:"offline,omitempty"`
 }
 
 // Breaker is the circuit-breaker state of this runbook for one target.

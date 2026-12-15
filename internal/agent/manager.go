@@ -25,6 +25,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
@@ -131,6 +132,8 @@ func (a *Agent) newManager() (manager.Manager, error) {
 		For(&kur8iov1alpha1.Check{}).
 		Watches(&corev1.Node{}, all).
 		Watches(&discoveryv1.EndpointSlice{}, all).
+		Watches(&kur8iov1alpha1.Runbook{}, all).
+		Watches(&kur8iov1alpha1.Policy{}, all).
 		Complete(reconcile.Func(func(ctx context.Context, _ reconcile.Request) (reconcile.Result, error) {
 			return reconcile.Result{}, a.sync(ctx, mgr.GetClient())
 		}))
@@ -154,6 +157,21 @@ func (a *Agent) sync(ctx context.Context, c client.Client) error {
 	}
 	var errs []error
 	if err := a.Store.SetChecks(checks.Items); err != nil {
+		errs = append(errs, err)
+	}
+	var rbs kur8iov1alpha1.RunbookList
+	if err := c.List(ctx, &rbs); err != nil {
+		errs = append(errs, err)
+	} else if err := a.Store.SetRunbooks(rbs.Items); err != nil {
+		errs = append(errs, err)
+	}
+	var pol kur8iov1alpha1.Policy
+	switch err := c.Get(ctx, client.ObjectKey{Name: kur8iov1alpha1.PolicyName}, &pol); {
+	case err == nil:
+		errs = append(errs, a.Store.SetPolicy(&pol))
+	case apierrors.IsNotFound(err):
+		errs = append(errs, a.Store.SetPolicy(nil))
+	default:
 		errs = append(errs, err)
 	}
 	var node corev1.Node

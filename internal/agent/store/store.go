@@ -23,11 +23,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -47,6 +49,13 @@ type Snapshot struct {
 	// EndpointSlice, so the agent can reach them after a restart while the
 	// Service or the API is down.
 	APIEndpoints []string `json:"apiEndpoints,omitempty"`
+	// Runbooks are the runbooks the agent may run while the API is
+	// unreachable (spec.offline), with their status (circuit breakers).
+	Runbooks []kur8iov1alpha1.Runbook `json:"runbooks,omitempty"`
+	// Policy is the cluster Policy, status included (the soak).
+	Policy *kur8iov1alpha1.Policy `json:"policy,omitempty"`
+	// OfflineRuns is when the agent last ran each runbook on its own.
+	OfflineRuns map[string]time.Time `json:"offlineRuns,omitempty"`
 }
 
 // Store is a Snapshot in memory and on disk.
@@ -85,7 +94,67 @@ func (s *Store) Get() Snapshot {
 		out.Node = s.snap.Node.DeepCopy()
 	}
 	out.APIEndpoints = slices.Clone(s.snap.APIEndpoints)
+	for i := range s.snap.Runbooks {
+		out.Runbooks = append(out.Runbooks, *s.snap.Runbooks[i].DeepCopy())
+	}
+	if s.snap.Policy != nil {
+		out.Policy = s.snap.Policy.DeepCopy()
+	}
+	out.OfflineRuns = maps.Clone(s.snap.OfflineRuns)
 	return out
+}
+
+// SetRunbooks keeps the offline runbooks, trimmed to metadata, spec and
+// status.
+func (s *Store) SetRunbooks(all []kur8iov1alpha1.Runbook) error {
+	var rbs []kur8iov1alpha1.Runbook
+	for i := range all {
+		rb := &all[i]
+		if !rb.Spec.Offline {
+			continue
+		}
+		rbs = append(rbs, kur8iov1alpha1.Runbook{
+			TypeMeta: rb.TypeMeta,
+			Name:     rb.Name, UID: rb.UID, Generation: rb.Generation,
+			Spec:   *rb.Spec.DeepCopy(),
+			Status: *rb.Status.DeepCopy(),
+		})
+	}
+	slices.SortFunc(rbs, func(a, b kur8iov1alpha1.Runbook) int { return strings.Compare(a.Name, b.Name) })
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if equality.Semantic.DeepEqual(s.snap.Runbooks, rbs) {
+		return nil
+	}
+	s.snap.Runbooks = rbs
+	return s.save()
+}
+
+// SetPolicy keeps the Policy's spec and status; nil when there is none.
+func (s *Store) SetPolicy(p *kur8iov1alpha1.Policy) error {
+	var t *kur8iov1alpha1.Policy
+	if p != nil {
+		t = &kur8iov1alpha1.Policy{TypeMeta: p.TypeMeta, Name: p.Name, Generation: p.Generation,
+			Spec: *p.Spec.DeepCopy(), Status: *p.Status.DeepCopy()}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if equality.Semantic.DeepEqual(s.snap.Policy, t) {
+		return nil
+	}
+	s.snap.Policy = t
+	return s.save()
+}
+
+// SetOfflineRun records that the agent ran a runbook on its own at t.
+func (s *Store) SetOfflineRun(runbook string, t time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.snap.OfflineRuns == nil {
+		s.snap.OfflineRuns = map[string]time.Time{}
+	}
+	s.snap.OfflineRuns[runbook] = t
+	return s.save()
 }
 
 // SetAPIEndpoints keeps the API server endpoints, sorted. An empty list

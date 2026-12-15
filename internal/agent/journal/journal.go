@@ -41,6 +41,7 @@ const (
 	KindActionStart = "action-start" // a node-side step is about to run
 	KindActionEnd   = "action-end"   // it finished; Error is empty on success
 	KindAPIDown     = "api-down"     // the manager lost the API server
+	KindOffline     = "offline"      // what the agent did, or not, on its own without the API
 )
 
 // FileName of the current journal. The previous one is FileName + ".1".

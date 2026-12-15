@@ -22,6 +22,13 @@ Application workloads are out of scope.
   domain has run 7 days in `suggest` with no failed or rejected remediation
   (`spec.soakPeriod`); `kubectl get policy cluster -o yaml` shows how far each
   domain has come under `status.domains`.
+- **Works without the API.** When a node agent has reached no API server for
+  5 minutes, it may run a runbook marked `offline: true` on its own node: low
+  risk, `RestartSystemdUnit` steps only, the domain in `enforce` in its cached
+  Policy, and the same safety gate (cooldown, pause, soak). It never acts this
+  way on a control-plane or etcd node, because it cannot check quorum. It
+  writes what it did to its journal and posts an Event on the node when the
+  API is back.
 
 ## API
 
