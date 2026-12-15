@@ -41,6 +41,7 @@ import (
 const (
 	kubeletCheck = "node-kubelet-healthz"
 	runtimeCheck = "node-container-runtime"
+	networkCheck = "node-network-not-ready"
 )
 
 // rulesDir holds the built-in rules the chart installs.
@@ -133,14 +134,22 @@ var _ = Describe("Built-in rules", func() {
 				Expect(err).NotTo(HaveOccurred())
 			}
 			ruleCase++
-			inc := faultyIncident(ctx, fmt.Sprintf("rule-case-%d", ruleCase), check, testT0)
+			domain := kur8iov1alpha1.Domain(testDomain)
+			if check == networkCheck {
+				domain = "cni"
+			}
+			inc := faultyIncidentIn(ctx, domain, fmt.Sprintf("rule-case-%d", ruleCase), check, testT0)
 			inc.Status.Evidence = []kur8iov1alpha1.EvidenceEntry{
 				{Name: "error", Value: "connection refused"},
 				{Name: "kubelet-version", Value: version},
 				{Name: "control-plane", Value: controlPlane},
 			}
-			if check == "node-container-runtime" {
+			switch check {
+			case runtimeCheck:
 				inc.Status.Evidence = append(inc.Status.Evidence, kur8iov1alpha1.EvidenceEntry{Name: "runtime", Value: runtime})
+			case networkCheck:
+				// The CNI check records the node's providerID instead.
+				inc.Status.Evidence = append(inc.Status.Evidence, kur8iov1alpha1.EvidenceEntry{Name: "provider", Value: runtime})
 			}
 			Expect(k8sClient.Status().Update(ctx, inc)).To(Succeed())
 
@@ -159,6 +168,10 @@ var _ = Describe("Built-in rules", func() {
 			Expect(inc.Status.Diagnosis.RunbookRef).To(Equal(want))
 		},
 		Entry("kubelet, kubeadm worker", kubeletCheck, "v1.37.0", "false", "", "node-restart-kubelet"),
+		Entry("network, kind", networkCheck, "v1.37.0", "false", "kind://docker/kind/kind-worker", "cni-restart-kindnet"),
+		Entry("network, k3s agent", networkCheck, "v1.37.3+k3s1", "false", "k3s://k3s-agent", "cni-restart-k3s-agent"),
+		Entry("network, k3s server", networkCheck, "v1.37.3+k3s1", "true", "k3s://k3s-server", "cni-restart-k3s-server"),
+		Entry("network, other kubeadm: no runbook yet", networkCheck, "v1.37.0", "false", "", ""),
 		Entry("kubelet, kubeadm control plane", kubeletCheck, "v1.37.0", "true", "", "node-restart-kubelet"),
 		Entry("kubelet, k3s agent", kubeletCheck, "v1.37.3+k3s1", "false", "", "node-restart-k3s-agent"),
 		Entry("kubelet, k3s server", kubeletCheck, "v1.37.3+k3s1", "true", "", "node-restart-k3s-server"),

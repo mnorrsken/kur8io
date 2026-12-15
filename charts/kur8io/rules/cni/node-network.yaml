@@ -1,0 +1,125 @@
+# Built-in rule: a node's pod network is not ready.
+#
+# The kubelet runs, but the container runtime reports NetworkReady=false: no
+# CNI configuration, or the CNI agent did not write it. New pods cannot
+# start on the node and it turns NotReady. The fix is to restart what writes
+# the configuration on that node:
+#
+#   - k3s with its built-in Flannel: k3s-agent.service (agents, low risk) or
+#     k3s.service (servers, high risk, needs approval).
+#   - kind's kindnet: the kindnet pod on the node.
+#
+# Cilium and a standalone Flannel get their runbooks once there is a test
+# cluster with them; until then their nodes match no runbook and the
+# incident is Undiagnosed, which notifies a human.
+#
+# The check reads Node objects from the API, through the controller on the
+# host network, so it works while the CNI is down.
+#
+# Fault tests: test/fault/cni_rule_test.go (kind: the kindnet configuration
+# is removed; k3s lab: k3s's Flannel configuration is removed).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: node-network-not-ready
+spec:
+  domain: cni
+  interval: 30s
+  # A CNI agent that is starting writes its configuration within seconds.
+  for: 2m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Node
+  faultWhen: >-
+    has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type == 'Ready' && c.status == 'False' &&
+      has(c.message) && c.message.contains('NetworkReady=false'))
+  evidence:
+    - name: ready-message
+      expression: "object.status.conditions.filter(c, c.type == 'Ready').map(c, has(c.message) ? c.message : '').join('; ')"
+    - name: kubelet-version
+      expression: "has(object.status.nodeInfo) ? object.status.nodeInfo.kubeletVersion : ''"
+    - name: provider
+      expression: "has(object.spec.providerID) ? object.spec.providerID : ''"
+    - name: control-plane
+      expression: "has(object.metadata.labels) && 'node-role.kubernetes.io/control-plane' in object.metadata.labels"
+---
+# kind: kindnet writes the CNI configuration when it starts. kind nodes have
+# a providerID of kind://.
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: cni-restart-kindnet
+spec:
+  domain: cni
+  diagnosis:
+    name: kindnet-config-missing
+    checks: [node-network-not-ready]
+    when: "'provider' in evidence && evidence['provider'].startsWith('kind://')"
+  risk: low
+  steps:
+    - name: restart-kindnet
+      action:
+        type: RestartPod
+        restartPod:
+          namespace: kube-system
+          labelSelector:
+            matchLabels:
+              app: kindnet
+      timeout: 2m
+  verification:
+    delay: 30s
+    retries: 3
+  cooldown: 30m
+---
+# k3s agents: Flannel runs inside k3s-agent, which writes the configuration
+# when it starts.
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: cni-restart-k3s-agent
+spec:
+  domain: cni
+  diagnosis:
+    name: k3s-agent-network-not-ready
+    checks: [node-network-not-ready]
+    when: "'kubelet-version' in evidence && evidence['kubelet-version'].contains('+k3s') && evidence['control-plane'] != 'true'"
+  risk: low
+  steps:
+    - name: restart-k3s-agent
+      action:
+        type: RestartSystemdUnit
+        restartSystemdUnit:
+          unit: k3s-agent.service
+      timeout: 2m
+  verification:
+    delay: 30s
+    retries: 3
+  cooldown: 30m
+---
+# k3s servers: the restart takes the node's control plane down for a while.
+# High risk: always approved by a human.
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: cni-restart-k3s-server
+spec:
+  domain: cni
+  diagnosis:
+    name: k3s-server-network-not-ready
+    checks: [node-network-not-ready]
+    when: "'kubelet-version' in evidence && evidence['kubelet-version'].contains('+k3s') && evidence['control-plane'] == 'true'"
+  risk: high
+  steps:
+    - name: restart-k3s
+      action:
+        type: RestartSystemdUnit
+        restartSystemdUnit:
+          unit: k3s.service
+      timeout: 3m
+  verification:
+    delay: 60s
+    retries: 3
+  cooldown: 1h

@@ -11,6 +11,7 @@
   - Kubelet not answering (30 s) restarts `kubelet.service` (kubeadm), `k3s-agent.service` (k3s agents, low risk) or `k3s.service` (k3s servers, high risk).
   - Container runtime not answering over CRI (60 s) restarts `containerd.service` or `crio.service` (kubeadm), or the k3s units above.
   - A CoreDNS pod running but not ready (3 min) is deleted, that pod only, so its Deployment makes a new one. The Deployment is never changed.
+  - A node whose pod network is not ready (`NetworkReady=false`, 2 min) gets its CNI restarted: the kindnet pod on kind, `k3s-agent.service` or `k3s.service` (high risk) with k3s's built-in Flannel. Cilium and a standalone Flannel have no runbook yet: Undiagnosed.
 - **Check `for`** — how long a fault must last before Kuratio acts. Incidents record `status.faultSince`.
 - **RestartPod `targetOnly`** — restart only the incident's own pod.
 - **Soak period** — a domain set to `enforce` acts as `suggest` until it has run 7 days (`spec.soakPeriod`) without a failed or rejected remediation. `status.domains` shows each domain's soak.

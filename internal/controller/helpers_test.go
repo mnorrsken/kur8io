@@ -71,8 +71,16 @@ func readyRunbook(ctx context.Context, name, check string, mut func(*kur8iov1alp
 // after seeing the fault: Detected, fault present.
 func faultyIncident(ctx context.Context, name, check string, at time.Time) *kur8iov1alpha1.Incident {
 	GinkgoHelper()
+	return faultyIncidentIn(ctx, testDomain, name, check, at)
+}
+
+// faultyIncidentIn is faultyIncident in another domain.
+func faultyIncidentIn(ctx context.Context, domain kur8iov1alpha1.Domain, name, check string,
+	at time.Time) *kur8iov1alpha1.Incident {
+	GinkgoHelper()
 	inc := validIncident(name)
 	inc.Spec.CheckRef = check
+	inc.Spec.Domain = domain
 	create(ctx, inc)
 	t := metav1.NewTime(at)
 	inc.Status = kur8iov1alpha1.IncidentStatus{

@@ -141,6 +141,7 @@ func setup() error {
 		pol.Spec.Domains = []kur8iov1alpha1.DomainPolicy{
 			{Name: "node", Mode: kur8iov1alpha1.ModeEnforce},
 			{Name: "dns", Mode: kur8iov1alpha1.ModeEnforce},
+			{Name: "cni", Mode: kur8iov1alpha1.ModeEnforce},
 		}
 		// The suite tests the rules, not the soak.
 		pol.Spec.SoakPeriod = &metav1.Duration{}
