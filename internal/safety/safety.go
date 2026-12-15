@@ -172,6 +172,10 @@ type StepTarget struct {
 	// for RolloutRestart, the node for Cordon and Drain. nil when it could not
 	// be read; steps that change desired state are then refused.
 	Object *metav1.ObjectMeta
+	// ControlPlanePod is set when a pod the step acts on is a control-plane
+	// component (kube-apiserver, etcd, kube-scheduler,
+	// kube-controller-manager), or when that could not be ruled out.
+	ControlPlanePod bool
 }
 
 // History is what has happened before, gathered by the caller.
@@ -513,6 +517,20 @@ func checkOwnership(in Input) []Finding {
 	return fs
 }
 
+// needsQuorum reports whether a step on a control-plane node must keep
+// quorum: node-side actions do, and so do pod actions on a control-plane
+// component. Restarting another pod there, such as CoreDNS or a CNI agent,
+// does not take the node out of the control plane.
+func needsQuorum(s StepTarget) bool {
+	switch s.Action {
+	case kur8iov1alpha1.ActionRestartPod, kur8iov1alpha1.ActionRolloutRestart:
+		return s.ControlPlanePod
+	default:
+		// RestartSystemdUnit, Cordon, Drain and any action added later.
+		return true
+	}
+}
+
 func checkBlastRadius(in Input) []Finding {
 	if in.Node == nil {
 		return nil
@@ -523,7 +541,7 @@ func checkBlastRadius(in Input) []Finding {
 		fs = append(fs, wait(ReasonBlastRadius, time.Time{},
 			"a remediation is already running on node %s; one node at a time", others[0])...)
 	}
-	if q := in.ControlPlane; q != nil {
+	if q := in.ControlPlane; q != nil && slices.ContainsFunc(in.Steps, needsQuorum) {
 		need := q.Members/2 + 1
 		if q.HealthyOthers < need {
 			fs = append(fs, wait(ReasonQuorum, time.Time{},

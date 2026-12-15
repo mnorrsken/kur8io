@@ -390,3 +390,21 @@ func TestNodeSide(t *testing.T) {
 		t.Fatal("NodeSide is wrong")
 	}
 }
+
+func TestControlPlaneComponent(t *testing.T) {
+	tests := []struct {
+		ns     string
+		labels map[string]string
+		want   bool
+	}{
+		{metav1.NamespaceSystem, map[string]string{"tier": "control-plane", "component": "kube-apiserver"}, true},
+		{metav1.NamespaceSystem, map[string]string{"component": "etcd"}, true},
+		{metav1.NamespaceSystem, map[string]string{"k8s-app": "kube-dns"}, false},
+		{"default", map[string]string{"tier": "control-plane"}, false},
+	}
+	for _, tt := range tests {
+		if got := ControlPlaneComponent(tt.ns, tt.labels); got != tt.want {
+			t.Errorf("ControlPlaneComponent(%s, %v) = %v, want %v", tt.ns, tt.labels, got, tt.want)
+		}
+	}
+}

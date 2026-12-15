@@ -167,9 +167,8 @@ var _ = Describe("Remediation Controller", func() {
 		create(ctx, ns)
 		pod := &corev1.Pod{
 			Name: dnsName, Namespace: ns.Name, Labels: map[string]string{appLabel: dnsName},
-			OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "ReplicaSet", Name: dnsName,
-				UID: "00000000-0000-0000-0000-000000000001", Controller: new(true)}},
-			Spec: corev1.PodSpec{NodeName: testNode, Containers: []corev1.Container{{Name: "c", Image: "registry.k8s.io/pause:3.10"}}},
+			OwnerReferences: rsOwner(dnsName, "00000000-0000-0000-0000-000000000001"),
+			Spec:            corev1.PodSpec{NodeName: testNode, Containers: []corev1.Container{{Name: "c", Image: pauseImage}}},
 		}
 		create(ctx, pod)
 		rb := readyRunbook(ctx, "rem-restart", "rem-restart-check", func(rb *kur8iov1alpha1.Runbook) {
@@ -308,6 +307,36 @@ var _ = Describe("Remediation Controller", func() {
 		Expect(rem.Status.Phase).To(Equal(kur8iov1alpha1.RemediationPending))
 		Expect(progress(rem).Reason).To(Equal(string(safety.ReasonQuorum)))
 		Expect(res.RequeueAfter).To(Equal(time.Minute))
+
+		By("restarting a pod needs quorum only if it is a control-plane component")
+		for _, p := range []struct{ name, tier string }{{"rem-quorum-dns", ""}, {"rem-quorum-apiserver", "control-plane"}} {
+			pod := &corev1.Pod{
+				Name: p.name, Namespace: metav1.NamespaceSystem, Labels: map[string]string{appLabel: p.name},
+				OwnerReferences: rsOwner(p.name, "00000000-0000-0000-0000-000000000002"),
+				Spec:            corev1.PodSpec{NodeName: cpNode, Containers: []corev1.Container{{Name: "c", Image: pauseImage}}},
+			}
+			if p.tier != "" {
+				pod.Labels["tier"] = p.tier
+			}
+			create(ctx, pod)
+			prb := readyRunbook(ctx, p.name, "rem-quorum-check", func(rb *kur8iov1alpha1.Runbook) {
+				rb.Spec.Steps[0] = kur8iov1alpha1.Step{Name: "restart", Action: kur8iov1alpha1.Action{
+					Type: kur8iov1alpha1.ActionRestartPod,
+					RestartPod: &kur8iov1alpha1.RestartPodAction{Namespace: metav1.NamespaceSystem,
+						LabelSelector: metav1.LabelSelector{MatchLabels: map[string]string{appLabel: p.name}}},
+				}}
+			})
+			// The pod must be older than the step, or it counts as a replacement.
+			clk.SetTime(time.Now().Add(time.Minute).Truncate(time.Second))
+			prem := newRemediation(p.name, inc, prb, nil)
+			reconcileRem(prem)
+			if p.tier == "" {
+				Expect(prem.Status.Phase).To(Equal(kur8iov1alpha1.RemediationRunning), "%+v", prem.Status.Conditions)
+			} else {
+				Expect(prem.Status.Phase).To(Equal(kur8iov1alpha1.RemediationPending))
+				Expect(progress(prem).Reason).To(Equal(string(safety.ReasonQuorum)))
+			}
+		}
 	})
 
 	It("dry-runs a drain without changing anything, whatever the mode", func() {
@@ -317,9 +346,8 @@ var _ = Describe("Remediation Controller", func() {
 		create(ctx, ns)
 		pod := &corev1.Pod{
 			Name: appLabel, Namespace: ns.Name,
-			OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "ReplicaSet", Name: appLabel,
-				UID: "00000000-0000-0000-0000-000000000002", Controller: new(true)}},
-			Spec: corev1.PodSpec{NodeName: n.Name, Containers: []corev1.Container{{Name: "c", Image: "registry.k8s.io/pause:3.10"}}},
+			OwnerReferences: rsOwner(appLabel, "00000000-0000-0000-0000-000000000002"),
+			Spec:            corev1.PodSpec{NodeName: n.Name, Containers: []corev1.Container{{Name: "c", Image: pauseImage}}},
 		}
 		create(ctx, pod)
 		rb := readyRunbook(ctx, "rem-drain", "rem-drain-check", func(rb *kur8iov1alpha1.Runbook) {

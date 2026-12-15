@@ -502,7 +502,9 @@ func (r *RemediationReconciler) gate(ctx context.Context, ru *run) (safety.Verdi
 		in.ControlPlane = q
 	}
 	for _, s := range ru.rb.Spec.Steps {
-		in.Steps = append(in.Steps, safety.StepTarget{Action: s.Action.Type, Object: r.stepObject(ctx, s.Action, in.Node)})
+		obj := r.stepObject(ctx, s.Action, in.Node)
+		in.Steps = append(in.Steps, safety.StepTarget{Action: s.Action.Type, Object: obj,
+			ControlPlanePod: in.ControlPlane != nil && r.controlPlanePod(ctx, rem, s.Action, obj)})
 	}
 	h, err := r.history(ctx, rem, ru.now)
 	if err != nil {
@@ -548,6 +550,30 @@ func nodeReady(n *corev1.Node) bool {
 		if c.Type == corev1.NodeReady {
 			return c.Status == corev1.ConditionTrue
 		}
+	}
+	return false
+}
+
+// controlPlanePod reports whether a pod action may hit a control-plane
+// component. It answers true when it cannot tell, so the quorum rule applies.
+func (r *RemediationReconciler) controlPlanePod(ctx context.Context, rem *kur8iov1alpha1.Remediation,
+	a kur8iov1alpha1.Action, obj *metav1.ObjectMeta) bool {
+	switch a.Type {
+	case kur8iov1alpha1.ActionRestartPod:
+		if r.Actions == nil || a.RestartPod == nil {
+			return true
+		}
+		pods, err := r.Actions.RestartPodTargets(ctx, actions.Request{Action: a, Target: rem.Spec.Target, NodeName: rem.Spec.NodeName})
+		if err != nil {
+			return true
+		}
+		return slices.ContainsFunc(pods, func(p corev1.Pod) bool { return actions.ControlPlaneComponent(p.Namespace, p.Labels) })
+	case kur8iov1alpha1.ActionRolloutRestart:
+		if obj == nil {
+			return true
+		}
+		return actions.ControlPlaneComponent(obj.Namespace, obj.Labels) ||
+			actions.ControlPlaneComponent(obj.Namespace, map[string]string{"component": obj.Name})
 	}
 	return false
 }

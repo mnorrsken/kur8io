@@ -21,12 +21,10 @@ package fault
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
@@ -49,10 +47,15 @@ func TestCoreDNSStuckNotReady(t *testing.T) {
 	ctx := context.Background()
 	defer dump(t)
 
-	// The safety gate holds any action on a control-plane node while
-	// quorum cannot spare it, and these clusters have one control plane:
-	// CoreDNS must run on workers for Kuratio to restart it here.
-	pods := corednsOnWorkers(ctx, t)
+	// On these clusters CoreDNS runs on the only control-plane node too:
+	// deleting a pod that is not a control-plane component must not wait
+	// for quorum.
+	var list corev1.PodList
+	if err := env.Client.List(ctx, &list, client.InNamespace("kube-system"),
+		client.MatchingLabels{"k8s-app": "kube-dns"}); err != nil {
+		t.Fatal(err)
+	}
+	pods := list.Items
 	var victim *corev1.Pod
 	others := map[types.UID]string{}
 	for i := range pods {
@@ -122,46 +125,6 @@ func TestCoreDNSStuckNotReady(t *testing.T) {
 		}
 		return ready == len(pods), fmt.Sprintf("%d of %d ready: %s", ready, len(pods), strings.Join(names, ", "))
 	})
-}
-
-// corednsOnWorkers keeps CoreDNS off the control-plane nodes, through its
-// Deployment's node affinity, and returns its pods once they all run on
-// workers and are ready.
-func corednsOnWorkers(ctx context.Context, t *testing.T) []corev1.Pod {
-	t.Helper()
-	var dep appsv1.Deployment
-	if err := env.Client.Get(ctx, client.ObjectKey{Namespace: "kube-system", Name: "coredns"}, &dep); err != nil {
-		t.Fatal(err)
-	}
-	dep.Spec.Template.Spec.Affinity = &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
-		RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{
-			MatchExpressions: []corev1.NodeSelectorRequirement{{
-				Key: "node-role.kubernetes.io/control-plane", Operator: corev1.NodeSelectorOpDoesNotExist,
-			}},
-		}}},
-	}}
-	if err := env.Client.Update(ctx, &dep); err != nil {
-		t.Fatal(err)
-	}
-	want := int(*dep.Spec.Replicas)
-	var pods corev1.PodList
-	eventually(t, "CoreDNS on workers", 4*time.Minute, func() (bool, string) {
-		if err := env.Client.List(ctx, &pods, client.InNamespace("kube-system"),
-			client.MatchingLabels{"k8s-app": "kube-dns"}); err != nil {
-			return false, err.Error()
-		}
-		var where []string
-		ok := len(pods.Items) == want
-		for i := range pods.Items {
-			p := &pods.Items[i]
-			where = append(where, p.Name+"@"+p.Spec.NodeName)
-			if !podReady(p) || p.DeletionTimestamp != nil || slices.Contains(env.ControlPlanes, p.Spec.NodeName) {
-				ok = false
-			}
-		}
-		return ok, strings.Join(where, ", ")
-	})
-	return pods.Items
 }
 
 // podReady reports a pod's Ready condition.

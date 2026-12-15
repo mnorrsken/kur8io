@@ -147,38 +147,66 @@ func prefix(dry bool) string {
 // created after the step started are the replacements and are left alone.
 // Pods without a controller are refused: deleting one would not restart it.
 // A dry run sends every delete at once, as nothing goes away.
-func (e *Executor) restartPod(ctx context.Context, req Request) (Result, error) {
+// RestartPodTargets returns the pods a RestartPod action in req acts on:
+// those in its namespace that its selector matches, on the incident's node
+// unless onIncidentNode is false, and only the incident's pod with
+// targetOnly.
+func (e *Executor) RestartPodTargets(ctx context.Context, req Request) ([]corev1.Pod, error) {
 	p := req.Action.RestartPod
 	onNode := p.OnIncidentNode == nil || *p.OnIncidentNode
 	if onNode && req.NodeName == "" {
-		return Result{}, errors.New("onIncidentNode is set but the incident has no node")
+		return nil, errors.New("onIncidentNode is set but the incident has no node")
 	}
 	sel, err := metav1.LabelSelectorAsSelector(&p.LabelSelector)
 	if err != nil {
-		return Result{}, fmt.Errorf("labelSelector: %w", err)
+		return nil, fmt.Errorf("labelSelector: %w", err)
 	}
 	if sel.Empty() {
-		return Result{}, errors.New("labelSelector is empty; refusing to restart every pod in the namespace")
+		return nil, errors.New("labelSelector is empty; refusing to restart every pod in the namespace")
 	}
 	opts := []client.ListOption{client.InNamespace(p.Namespace), client.MatchingLabelsSelector{Selector: sel}}
 	if onNode {
 		opts = append(opts, client.MatchingFieldsSelector{Selector: fields.OneTermEqualSelector("spec.nodeName", req.NodeName)})
 	}
 	if p.TargetOnly && (req.Target.Kind != "Pod" || req.Target.Namespace != p.Namespace) {
-		return Result{}, fmt.Errorf("targetOnly needs a Pod target in namespace %s; the incident's target is %s %s/%s",
+		return nil, fmt.Errorf("targetOnly needs a Pod target in namespace %s; the incident's target is %s %s/%s",
 			p.Namespace, req.Target.Kind, req.Target.Namespace, req.Target.Name)
 	}
 	var pods corev1.PodList
 	if err := e.Reader.List(ctx, &pods, opts...); err != nil {
-		return Result{}, fmt.Errorf("listing pods: %w", err)
+		return nil, fmt.Errorf("listing pods: %w", err)
+	}
+	if p.TargetOnly {
+		pods.Items = slices.DeleteFunc(pods.Items, func(pod corev1.Pod) bool { return pod.Name != req.Target.Name })
+	}
+	return pods.Items, nil
+}
+
+// ControlPlaneComponent reports whether labels in namespace mark a pod of a
+// control-plane component, as kubeadm labels its static pods.
+func ControlPlaneComponent(namespace string, labels map[string]string) bool {
+	if namespace != metav1.NamespaceSystem {
+		return false
+	}
+	if labels["tier"] == "control-plane" {
+		return true
+	}
+	switch labels["component"] {
+	case "kube-apiserver", "etcd", "kube-scheduler", "kube-controller-manager":
+		return true
+	}
+	return false
+}
+
+func (e *Executor) restartPod(ctx context.Context, req Request) (Result, error) {
+	pods, err := e.RestartPodTargets(ctx, req)
+	if err != nil {
+		return Result{}, err
 	}
 	var old []*corev1.Pod
 	terminating := ""
-	for i := range pods.Items {
-		pod := &pods.Items[i]
-		if p.TargetOnly && pod.Name != req.Target.Name {
-			continue
-		}
+	for i := range pods {
+		pod := &pods[i]
 		switch {
 		case pod.DeletionTimestamp != nil:
 			terminating = pod.Name

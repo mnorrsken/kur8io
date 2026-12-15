@@ -246,6 +246,24 @@ func TestCheck(t *testing.T) {
 			Proceed, "", time.Time{}},
 		{"five members need three others", func(in *Input) { in.ControlPlane = &Quorum{Members: 5, HealthyOthers: 2} },
 			Wait, ReasonQuorum, time.Time{}},
+		{"a pod that is not control plane does not need quorum", func(in *Input) {
+			in.ControlPlane = &Quorum{Members: 1}
+			in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionRestartPod}}
+		}, Proceed, "", time.Time{}},
+		{"a control-plane pod needs quorum", func(in *Input) {
+			in.ControlPlane = &Quorum{Members: 1}
+			in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionRestartPod, ControlPlanePod: true}}
+		}, Wait, ReasonQuorum, time.Time{}},
+		{"a rollout restart of control-plane pods needs quorum", func(in *Input) {
+			in.ControlPlane = &Quorum{Members: 3, HealthyOthers: 1}
+			in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionRolloutRestart, ControlPlanePod: true,
+				Object: &metav1.ObjectMeta{Name: "x"}}}
+		}, Wait, ReasonQuorum, time.Time{}},
+		{"one node-side step among pod steps needs quorum", func(in *Input) {
+			in.ControlPlane = &Quorum{Members: 1}
+			in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionRestartPod},
+				{Action: kur8iov1alpha1.ActionRestartSystemdUnit}}
+		}, Wait, ReasonQuorum, time.Time{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

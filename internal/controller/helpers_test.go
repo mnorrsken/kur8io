@@ -21,6 +21,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -30,6 +31,16 @@ import (
 var testT0 = time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 
 // create creates obj and deletes it when the spec ends.
+const (
+	pauseImage = "registry.k8s.io/pause:3.10"
+	replicaSet = "ReplicaSet"
+)
+
+// rsOwner makes a ReplicaSet the controller of a pod.
+func rsOwner(name string, uid types.UID) []metav1.OwnerReference {
+	return []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: replicaSet, Name: name, UID: uid, Controller: new(true)}}
+}
+
 func create(ctx context.Context, obj client.Object) {
 	GinkgoHelper()
 	Expect(k8sClient.Create(ctx, obj)).To(Succeed())
