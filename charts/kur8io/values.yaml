@@ -64,8 +64,10 @@ apiServer:
   # the agent on k3s also k3s's load balancer on 127.0.0.1:6444. An empty
   # list (and no extraEndpoints) falls back to the kubernetes Service.
   endpoints: [local]
-  # Tried after the local ones. kubeadm workers have no local API server:
-  # list the control-plane nodes or the control-plane VIP here.
+  # Tried after the local ones. The agent also learns the API servers from
+  # the kubernetes EndpointSlice and keeps them on disk, and tries the
+  # kubernetes Service last, so kubeadm workers need nothing here; list the
+  # control-plane nodes or a VIP to reach them even on the first start.
   extraEndpoints: []
 
 # Prometheus metrics: controller-runtime's and Kuratio's own (kur8io_*),

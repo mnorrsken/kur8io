@@ -119,9 +119,13 @@ func run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, ap
 	if err != nil {
 		return err
 	}
+	var dialer *apiserver.Dialer
 	if len(eps) > 0 {
-		log.Info("Using API server endpoints", "endpoints", eps)
-		cfg = apiserver.Config(cfg, &apiserver.Dialer{Endpoints: eps, Log: log})
+		learned := st.Get().APIEndpoints
+		log.Info("Using API server endpoints", "endpoints", eps, "learned", learned)
+		dialer = &apiserver.Dialer{Endpoints: eps, Fallback: apiserver.HostPort(cfg.Host), Log: log}
+		dialer.SetLearned(learned)
+		cfg = apiserver.Config(cfg, dialer)
 	}
 
 	eng, err := engine.New()
@@ -147,6 +151,7 @@ func run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, ap
 		Journal:  j,
 		Runner:   runner,
 		Executor: &agent.Executor{NodeName: nodeName, Distro: d, Units: units, Journal: j, Clock: clk},
+		Dialer:   dialer,
 	}
 
 	serve(ctx, "Health", &http.Server{Addr: healthAddr, Handler: a.HealthHandler(), ReadHeaderTimeout: 5 * time.Second})

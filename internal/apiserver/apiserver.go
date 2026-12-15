@@ -86,16 +86,59 @@ func Config(base *rest.Config, d *Dialer) *rest.Config {
 	return cfg
 }
 
-// Dialer connects to the first endpoint that accepts a connection.
+// Dialer connects to the first endpoint that accepts a connection: the
+// configured Endpoints first, then the learned ones (SetLearned), then
+// Fallback.
 type Dialer struct {
 	Endpoints []string
+	// Fallback is tried last: the kubernetes Service, so an agent that has
+	// learned nothing yet, such as a new kubeadm worker, can still connect.
+	Fallback string
 	// Timeout per endpoint; DefaultDialTimeout when zero.
 	Timeout time.Duration
 	// Log, if set, gets a line whenever the endpoint in use changes.
 	Log logr.Logger
 
-	mu   sync.Mutex
-	last string
+	mu      sync.Mutex
+	last    string
+	learned []string
+}
+
+// SetLearned sets the endpoints tried after Endpoints, such as the API
+// servers listed in the kubernetes EndpointSlice.
+func (d *Dialer) SetLearned(eps []string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.learned = slices.Clone(eps)
+}
+
+// all is Endpoints followed by the learned endpoints not among them.
+func (d *Dialer) all() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := slices.Clone(d.Endpoints)
+	for _, ep := range append(slices.Clone(d.learned), d.Fallback) {
+		if ep != "" && !slices.Contains(out, ep) {
+			out = append(out, ep)
+		}
+	}
+	return out
+}
+
+// HostPort returns host:port of a rest.Config's Host URL, with the scheme's
+// default port, or "" if it has none.
+func HostPort(host string) string {
+	u, err := url.Parse(host)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	if u.Port() != "" {
+		return u.Host
+	}
+	if u.Scheme == "http" {
+		return net.JoinHostPort(u.Hostname(), "80")
+	}
+	return net.JoinHostPort(u.Hostname(), "443")
 }
 
 // DialContext ignores addr and dials the endpoints in order.
@@ -105,7 +148,7 @@ func (d *Dialer) DialContext(ctx context.Context, network, _ string) (net.Conn, 
 		timeout = DefaultDialTimeout
 	}
 	var errs []error
-	for _, ep := range d.Endpoints {
+	for _, ep := range d.all() {
 		var nd net.Dialer
 		dctx, cancel := context.WithTimeout(ctx, timeout)
 		conn, err := nd.DialContext(dctx, network, ep)

@@ -18,10 +18,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"strconv"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -39,6 +43,7 @@ import (
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/agent/journal"
 	"github.com/mnorrsken/kur8io/internal/agent/store"
+	"github.com/mnorrsken/kur8io/internal/apiserver"
 	"github.com/mnorrsken/kur8io/internal/incident"
 )
 
@@ -57,6 +62,9 @@ type Agent struct {
 	Journal  *journal.Journal
 	Runner   *Runner
 	Executor *Executor
+	// Dialer, if the agent dials the API servers itself, learns their
+	// endpoints from the kubernetes EndpointSlice.
+	Dialer *apiserver.Dialer
 }
 
 // RunAPI runs a controller-runtime manager for the API side: it keeps the
@@ -98,6 +106,10 @@ func (a *Agent) newManager() (manager.Manager, error) {
 			&kur8iov1alpha1.Remediation{}: {Field: fields.OneTermEqualSelector("spec.nodeName", a.NodeName)},
 			&kur8iov1alpha1.Incident{}:    {Label: mine},
 			&corev1.Node{}:                {Field: fields.OneTermEqualSelector("metadata.name", a.NodeName)},
+			&discoveryv1.EndpointSlice{}: {
+				Namespaces: map[string]cache.Config{metav1.NamespaceDefault: {}},
+				Label:      labels.SelectorFromSet(labels.Set{discoveryv1.LabelServiceName: "kubernetes"}),
+			},
 		}},
 	})
 	if err != nil {
@@ -109,13 +121,16 @@ func (a *Agent) newManager() (manager.Manager, error) {
 		return nil, err
 	}
 
-	// Checks and the node go into the store on every change.
+	// Checks, the node and the API endpoints go into the store on every
+	// change.
+	all := handler.EnqueueRequestsFromMapFunc(func(context.Context, client.Object) []reconcile.Request {
+		return []reconcile.Request{{}}
+	})
 	err = ctrl.NewControllerManagedBy(mgr).
 		Named("agent-sync").
 		For(&kur8iov1alpha1.Check{}).
-		Watches(&corev1.Node{}, handler.EnqueueRequestsFromMapFunc(func(context.Context, client.Object) []reconcile.Request {
-			return []reconcile.Request{{}}
-		})).
+		Watches(&corev1.Node{}, all).
+		Watches(&discoveryv1.EndpointSlice{}, all).
 		Complete(reconcile.Func(func(ctx context.Context, _ reconcile.Request) (reconcile.Result, error) {
 			return reconcile.Result{}, a.sync(ctx, mgr.GetClient())
 		}))
@@ -147,7 +162,44 @@ func (a *Agent) sync(ctx context.Context, c client.Client) error {
 			errs = append(errs, err)
 		}
 	}
+	var eps discoveryv1.EndpointSliceList
+	if err := c.List(ctx, &eps, client.InNamespace(metav1.NamespaceDefault),
+		client.MatchingLabels{discoveryv1.LabelServiceName: "kubernetes"}); err == nil {
+		learned := APIEndpoints(eps.Items)
+		if err := a.Store.SetAPIEndpoints(learned); err != nil {
+			errs = append(errs, err)
+		}
+		if a.Dialer != nil && len(learned) > 0 {
+			a.Dialer.SetLearned(learned)
+		}
+	}
 	return errors.Join(errs...)
+}
+
+// APIEndpoints returns host:port of every ready API server in the
+// kubernetes Service's EndpointSlices, on the port named https.
+func APIEndpoints(slices []discoveryv1.EndpointSlice) []string {
+	var out []string
+	for _, s := range slices {
+		var port int32
+		for _, p := range s.Ports {
+			if p.Port != nil && (port == 0 || (p.Name != nil && *p.Name == "https")) {
+				port = *p.Port
+			}
+		}
+		if port == 0 {
+			continue
+		}
+		for _, e := range s.Endpoints {
+			if e.Conditions.Ready != nil && !*e.Conditions.Ready {
+				continue
+			}
+			for _, addr := range e.Addresses {
+				out = append(out, net.JoinHostPort(addr, strconv.Itoa(int(port))))
+			}
+		}
+	}
+	return out
 }
 
 // HealthHandler serves /healthz and /readyz from the runner's heartbeat, so

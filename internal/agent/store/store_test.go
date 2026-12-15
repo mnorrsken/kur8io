@@ -17,6 +17,7 @@ limitations under the License.
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -94,6 +95,29 @@ func TestStore(t *testing.T) {
 	snap.Checks[0].Name = "changed"
 	if s2.Get().Checks[0].Name != "a" {
 		t.Fatal("Get returned shared memory")
+	}
+}
+
+func TestAPIEndpoints(t *testing.T) {
+	const second = "10.0.0.2:6443"
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAPIEndpoints([]string{second, "10.0.0.1:6443", second}); err != nil {
+		t.Fatal(err)
+	}
+	// An empty list keeps what was learned.
+	if err := s.SetAPIEndpoints(nil); err != nil {
+		t.Fatal(err)
+	}
+	s2, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s2.Get().APIEndpoints; !slices.Equal(got, []string{"10.0.0.1:6443", second}) {
+		t.Fatalf("endpoints = %v", got)
 	}
 }
 

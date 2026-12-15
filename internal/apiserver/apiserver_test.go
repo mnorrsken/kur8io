@@ -100,6 +100,45 @@ func TestDialerOrder(t *testing.T) {
 	}
 }
 
+const svc = "10.96.0.1:443"
+
+func TestHostPort(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://10.96.0.1:443": svc,
+		"https://10.96.0.1":     svc,
+		"https://[fd00::1]":     "[fd00::1]:443",
+		"":                      "",
+	} {
+		if got := HostPort(in); got != want {
+			t.Errorf("HostPort(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestDialerLearned(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	down := closedAddr(t)
+
+	// Learned endpoints come after the configured ones, without duplicates.
+	d := &Dialer{Endpoints: []string{down}, Fallback: svc, Timeout: time.Second}
+	d.SetLearned([]string{down, l.Addr().String()})
+	if got := d.all(); !slices.Equal(got, []string{down, l.Addr().String(), svc}) {
+		t.Fatalf("all = %v", got)
+	}
+	conn, err := d.DialContext(context.Background(), "tcp", "ignored:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.Close()
+	if d.Current() != l.Addr().String() {
+		t.Fatalf("Current = %q", d.Current())
+	}
+}
+
 // tlsServer serves /version with a certificate for ServerName only, signed by
 // a CA it returns in PEM.
 func tlsServer(t *testing.T) (*httptest.Server, []byte) {

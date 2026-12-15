@@ -43,6 +43,10 @@ type Snapshot struct {
 	Checks []kur8iov1alpha1.Check `json:"checks"`
 	// Node is the agent's node, trimmed to what checks read.
 	Node *corev1.Node `json:"node,omitempty"`
+	// APIEndpoints are the API servers (host:port) of the kubernetes
+	// EndpointSlice, so the agent can reach them after a restart while the
+	// Service or the API is down.
+	APIEndpoints []string `json:"apiEndpoints,omitempty"`
 }
 
 // Store is a Snapshot in memory and on disk.
@@ -80,7 +84,26 @@ func (s *Store) Get() Snapshot {
 	if s.snap.Node != nil {
 		out.Node = s.snap.Node.DeepCopy()
 	}
+	out.APIEndpoints = slices.Clone(s.snap.APIEndpoints)
 	return out
+}
+
+// SetAPIEndpoints keeps the API server endpoints, sorted. An empty list
+// keeps the old one: an outage must not erase what the agent learned.
+func (s *Store) SetAPIEndpoints(eps []string) error {
+	if len(eps) == 0 {
+		return nil
+	}
+	eps = slices.Clone(eps)
+	slices.Sort(eps)
+	eps = slices.Compact(eps)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if slices.Equal(s.snap.APIEndpoints, eps) {
+		return nil
+	}
+	s.snap.APIEndpoints = eps
+	return s.save()
 }
 
 // SetChecks keeps the checks with a Node source, trimmed to metadata and

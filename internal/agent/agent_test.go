@@ -30,6 +30,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -419,4 +420,25 @@ func readKinds(t *testing.T, dir string) []string {
 		out = append(out, e.Kind)
 	}
 	return out
+}
+
+func TestAPIEndpoints(t *testing.T) {
+	https, other := "https", "metrics"
+	port, otherPort := int32(6443), int32(9000)
+	notReady := false
+	slices := []discoveryv1.EndpointSlice{
+		{
+			Ports: []discoveryv1.EndpointPort{{Name: &other, Port: &otherPort}, {Name: &https, Port: &port}},
+			Endpoints: []discoveryv1.Endpoint{
+				{Addresses: []string{"10.0.0.1"}},
+				{Addresses: []string{"10.0.0.2"}, Conditions: discoveryv1.EndpointConditions{Ready: &notReady}},
+				{Addresses: []string{"fd00::3"}},
+			},
+		},
+		{Endpoints: []discoveryv1.Endpoint{{Addresses: []string{"10.0.0.9"}}}}, // no port
+	}
+	got := APIEndpoints(slices)
+	if want := []string{"10.0.0.1:6443", "[fd00::3]:6443"}; strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("endpoints = %v, want %v", got, want)
+	}
 }
