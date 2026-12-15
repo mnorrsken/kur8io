@@ -1,0 +1,52 @@
+{{- if and .Values.agent.enabled .Values.agent.ownNodeOnly }}
+# Limits each node agent to the Incidents and Remediations of its own node,
+# which RBAC cannot express. A ValidatingAdmissionPolicy runs CEL inside the
+# API server: there is no webhook that could fail. The agent's node comes
+# from its service account token (user extra
+# authentication.kubernetes.io/node-name).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "kur8io.fullname" . }}-agent-own-node
+  labels:
+    {{- include "kur8io.agentLabels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["kur8io.nlforge.se"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["incidents", "incidents/status", "remediations", "remediations/status"]
+  matchConditions:
+    - name: node-agent
+      expression: >-
+        request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:{{ include "kur8io.fullname" . }}-agent'
+  variables:
+    - name: node
+      expression: >-
+        has(request.userInfo.extra) &&
+        'authentication.kubernetes.io/node-name' in request.userInfo.extra &&
+        size(request.userInfo.extra['authentication.kubernetes.io/node-name']) > 0 ?
+        request.userInfo.extra['authentication.kubernetes.io/node-name'][0] : ''
+    - name: target
+      expression: "has(object.spec.nodeName) ? object.spec.nodeName : ''"
+  validations:
+    - expression: "variables.node != '' && variables.target == variables.node"
+      reason: Forbidden
+      messageExpression: >-
+        variables.node == '' ?
+        'the node agent token names no node; Kuratio needs a bound service account token' :
+        'the node agent on ' + variables.node + ' may only write objects of its own node, not ' +
+        (variables.target == '' ? 'one without a node' : variables.target)
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "kur8io.fullname" . }}-agent-own-node
+  labels:
+    {{- include "kur8io.agentLabels" . | nindent 4 }}
+spec:
+  policyName: {{ include "kur8io.fullname" . }}-agent-own-node
+  validationActions: [Deny]
+{{- end }}

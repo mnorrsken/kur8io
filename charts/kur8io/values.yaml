@@ -120,6 +120,9 @@ agent:
       memory: 32Mi
     limits:
       memory: 128Mi
+  # Let each agent write only the Incidents and Remediations of its own node,
+  # through a ValidatingAdmissionPolicy (CEL in the API server, no webhook).
+  ownNodeOnly: true
   # Run on every node, control plane and tainted nodes included.
   tolerations:
     - operator: Exists
