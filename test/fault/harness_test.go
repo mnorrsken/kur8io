@@ -34,6 +34,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -55,13 +56,19 @@ var env struct {
 	Cluster string
 	Context string
 	Image   string
-	Client  client.Client
+	// Topology is "basic" (one control plane, test/fault/kind.yaml) or
+	// "ha" (three, test/fault/kind-ha.yaml). Each test needs one of them.
+	Topology string
+	// ControlPlanes are the control-plane node names, in kind's order.
+	ControlPlanes []string
+	Client        client.Client
 }
 
 func TestMain(m *testing.M) {
 	env.Cluster = getenv("KIND_CLUSTER", "kur8io-fault")
 	env.Context = "kind-" + env.Cluster
 	env.Image = getenv("IMG", "kur8io:fault")
+	env.Topology = getenv("FAULT_TOPOLOGY", "basic")
 	if err := setup(); err != nil {
 		fmt.Fprintln(os.Stderr, "setup:", err)
 		os.Exit(1)
@@ -97,11 +104,30 @@ func setup() error {
 		return err
 	}
 	// kind workers have no local API server: give the agents the control
-	// plane's address on the kind network.
-	cpIP, err := run("docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
-		env.Cluster+"-control-plane")
+	// planes' addresses on the kind network.
+	nodes, err := run("kind", "get", "nodes", "--name", env.Cluster)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %s", err, nodes)
+	}
+	var extra []string
+	for n := range strings.FieldsSeq(nodes) {
+		if !strings.Contains(n, "-control-plane") {
+			continue
+		}
+		ip, err := run("docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", n)
+		if err != nil {
+			return fmt.Errorf("%w: %s", err, ip)
+		}
+		env.ControlPlanes = append(env.ControlPlanes, n)
+		extra = append(extra, strings.TrimSpace(ip)+":6443")
+	}
+	slices.Sort(env.ControlPlanes)
+	slices.Sort(extra)
+	// One controller is enough on one control plane; HA runs the chart's
+	// default of two, so a leader can fail over.
+	replicas := "1"
+	if len(env.ControlPlanes) > 1 {
+		replicas = "2"
 	}
 	repo, tag, _ := strings.Cut(env.Image, ":")
 	if out, err := run("sh", "-c", fmt.Sprintf(
@@ -117,7 +143,7 @@ func setup() error {
 	if out, err := run("helm", "--kube-context", env.Context, "upgrade", "--install", "kur8io",
 		filepath.Join(root, "charts", "kur8io"), "-n", namespace, "--wait", "--timeout", "5m",
 		"--set", "image.repository="+repo, "--set", "image.tag="+tag, "--set", "image.pullPolicy=Never",
-		"--set", "replicaCount=1", "--set", "apiServer.extraEndpoints={"+strings.TrimSpace(cpIP)+":6443}",
+		"--set", "replicaCount="+replicas, "--set", "apiServer.extraEndpoints={"+strings.Join(extra, ",")+"}",
 		"--set", "manager.logLevel=debug"); err != nil {
 		return fmt.Errorf("%w: %s", err, out)
 	}
@@ -157,6 +183,14 @@ func nodeExec(t *testing.T, node string, args ...string) string {
 		t.Fatalf("on %s: %v: %s", node, err, out)
 	}
 	return strings.TrimSpace(out)
+}
+
+// needTopology skips a test that needs another cluster layout.
+func needTopology(t *testing.T, topology string) {
+	t.Helper()
+	if env.Topology != topology {
+		t.Skipf("needs the %s topology; this run is %s", topology, env.Topology)
+	}
 }
 
 // eventually polls cond until it returns true or the timeout passes.

@@ -10,8 +10,12 @@ jobs:
   test-fault:
     permissions:
       contents: read
-    name: Fault injection on kind
+    name: Fault injection on kind (${{ matrix.target }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [test-fault, test-fault-ha]
     timeout-minutes: 40
     steps:
       - name: Clone the code
@@ -34,4 +38,4 @@ jobs:
         run: kind version && helm version && kubectl version --client
 
       - name: Run the fault-injection tests
-        run: make test-fault
+        run: make ${{ matrix.target }}

@@ -110,9 +110,18 @@ test-fault: ## Run the fault-injection tests on a fresh kind cluster, kept after
 	$(KIND) load docker-image $(FAULT_IMG) --name $(FAULT_CLUSTER)
 	KIND_CLUSTER=$(FAULT_CLUSTER) IMG=$(FAULT_IMG) go test -tags=fault ./test/fault/ -v -count=1 -timeout 30m
 
+.PHONY: test-fault-ha
+test-fault-ha: ## Run the fault-injection tests that need three control planes, on a fresh kind cluster.
+	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-ha >/dev/null 2>&1 || true
+	$(KIND) create cluster --name $(FAULT_CLUSTER)-ha --config test/fault/kind-ha.yaml
+	$(CONTAINER_TOOL) build -t $(FAULT_IMG) .
+	$(KIND) load docker-image $(FAULT_IMG) --name $(FAULT_CLUSTER)-ha
+	KIND_CLUSTER=$(FAULT_CLUSTER)-ha FAULT_TOPOLOGY=ha IMG=$(FAULT_IMG) go test -tags=fault ./test/fault/ -v -count=1 -timeout 30m
+
 .PHONY: cleanup-test-fault
-cleanup-test-fault: ## Delete the fault-injection kind cluster.
+cleanup-test-fault: ## Delete the fault-injection kind clusters.
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER)
+	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-ha
 
 .PHONY: cleanup-test-e2e
 cleanup-test-e2e: ## Tear down the Kind cluster used for e2e tests

@@ -1,0 +1,9 @@
+# kind cluster for the HA fault-injection tests (make test-fault-ha): three
+# control planes behind kind's load balancer, and one worker.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+  - role: control-plane
+  - role: control-plane
+  - role: worker

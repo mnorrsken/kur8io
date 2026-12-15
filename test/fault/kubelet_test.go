@@ -35,6 +35,7 @@ const kubeletCheck = "node-kubelet-healthz"
 // see it through the node agent, restart kubelet.service through systemd,
 // verify the fix and resolve the incident.
 func TestKubeletStoppedOnWorker(t *testing.T) {
+	needTopology(t, "basic")
 	ctx := context.Background()
 	worker := env.Cluster + "-worker"
 	defer dump(t)
@@ -49,35 +50,7 @@ func TestKubeletStoppedOnWorker(t *testing.T) {
 	t.Cleanup(func() { _, _ = run("docker", "exec", worker, "systemctl", "start", "kubelet") })
 	stopped := time.Now()
 
-	var remName string
-	eventually(t, "remediation succeeded", 4*time.Minute, func() (bool, string) {
-		inc := incidentFor(ctx, kubeletCheck, worker)
-		if inc == nil {
-			return false, "no incident yet"
-		}
-		if inc.Status.Phase == kur8iov1alpha1.IncidentUndiagnosed {
-			t.Fatalf("incident is Undiagnosed: %s %v", inc.Status.UndiagnosedReason, inc.Status.History)
-		}
-		if inc.Status.RemediationRef == "" {
-			return false, "incident " + string(inc.Status.Phase)
-		}
-		remName = inc.Status.RemediationRef
-		var rem kur8iov1alpha1.Remediation
-		if err := env.Client.Get(ctx, client.ObjectKey{Name: remName}, &rem); err != nil {
-			return false, err.Error()
-		}
-		switch rem.Status.Phase {
-		case kur8iov1alpha1.RemediationFailed, kur8iov1alpha1.RemediationSkipped, kur8iov1alpha1.RemediationRejected:
-			t.Fatalf("remediation %s: %s %+v", remName, rem.Status.Phase, rem.Status.Steps)
-		case kur8iov1alpha1.RemediationSucceeded:
-			return true, fmt.Sprintf("%s after %s: %+v", remName, time.Since(stopped).Round(time.Second), rem.Status.Steps)
-		}
-		return false, "remediation " + string(rem.Status.Phase)
-	})
-
-	if got := nodeExec(t, worker, "systemctl", "is-active", "kubelet"); got != "active" {
-		t.Fatalf("kubelet is %s after the fix", got)
-	}
+	waitKubeletRepaired(ctx, t, worker, stopped, 4*time.Minute)
 	eventually(t, "incident resolved", 2*time.Minute, func() (bool, string) {
 		inc := incidentFor(ctx, kubeletCheck, worker)
 		if inc == nil {
@@ -95,6 +68,7 @@ func TestKubeletStoppedOnWorker(t *testing.T) {
 // quorum to spare, so the safety gate must hold the remediation (Pending,
 // QuorumAtRisk) and Kuratio must leave the kubelet alone.
 func TestKubeletStoppedOnOnlyControlPlane(t *testing.T) {
+	needTopology(t, "basic")
 	ctx := context.Background()
 	cp := env.Cluster + "-control-plane"
 	defer dump(t)
@@ -143,4 +117,37 @@ func readyWord(ok bool) string {
 		return "ready"
 	}
 	return "not ready"
+}
+
+// waitKubeletRepaired waits until the kubelet incident on node has a
+// Remediation that succeeded, fails the test if it ends any other way, and
+// checks that the kubelet runs again.
+func waitKubeletRepaired(ctx context.Context, t *testing.T, node string, stopped time.Time, timeout time.Duration) {
+	t.Helper()
+	eventually(t, "remediation succeeded", timeout, func() (bool, string) {
+		inc := incidentFor(ctx, kubeletCheck, node)
+		if inc == nil {
+			return false, "no incident yet"
+		}
+		if inc.Status.Phase == kur8iov1alpha1.IncidentUndiagnosed {
+			t.Fatalf("incident is Undiagnosed: %s %v", inc.Status.UndiagnosedReason, inc.Status.History)
+		}
+		if inc.Status.RemediationRef == "" {
+			return false, "incident " + string(inc.Status.Phase)
+		}
+		var rem kur8iov1alpha1.Remediation
+		if err := env.Client.Get(ctx, client.ObjectKey{Name: inc.Status.RemediationRef}, &rem); err != nil {
+			return false, err.Error()
+		}
+		switch rem.Status.Phase {
+		case kur8iov1alpha1.RemediationFailed, kur8iov1alpha1.RemediationSkipped, kur8iov1alpha1.RemediationRejected:
+			t.Fatalf("remediation %s: %s %+v %v", rem.Name, rem.Status.Phase, rem.Status.Steps, rem.Status.Conditions)
+		case kur8iov1alpha1.RemediationSucceeded:
+			return true, fmt.Sprintf("%s after %s: %+v", rem.Name, time.Since(stopped).Round(time.Second), rem.Status.Steps)
+		}
+		return false, fmt.Sprintf("remediation %s %v", rem.Status.Phase, rem.Status.Conditions)
+	})
+	if got := nodeExec(t, node, "systemctl", "is-active", "kubelet"); got != "active" {
+		t.Fatalf("kubelet is %s after the fix", got)
+	}
 }

@@ -20,15 +20,12 @@ package fault
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-
-	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 )
 
 // readyMessage is the message of the node's Ready condition.
@@ -52,6 +49,7 @@ const kindCNIConfig = "/etc/cni/net.d/10-kindnet.conflist"
 // Kuratio must not depend on what it repairs: the agent and controller run on
 // the host network and must still detect the fault and restart the kubelet.
 func TestKubeletStoppedWithCNIDown(t *testing.T) {
+	needTopology(t, "basic")
 	ctx := context.Background()
 	worker := env.Cluster + "-worker2"
 	defer dump(t)
@@ -76,32 +74,7 @@ func TestKubeletStoppedWithCNIDown(t *testing.T) {
 	nodeExec(t, worker, "systemctl", "stop", "kubelet")
 	stopped := time.Now()
 
-	eventually(t, "remediation succeeded", 4*time.Minute, func() (bool, string) {
-		inc := incidentFor(ctx, kubeletCheck, worker)
-		if inc == nil {
-			return false, "no incident yet"
-		}
-		if inc.Status.Phase == kur8iov1alpha1.IncidentUndiagnosed {
-			t.Fatalf("incident is Undiagnosed: %s %v", inc.Status.UndiagnosedReason, inc.Status.History)
-		}
-		if inc.Status.RemediationRef == "" {
-			return false, "incident " + string(inc.Status.Phase)
-		}
-		var rem kur8iov1alpha1.Remediation
-		if err := env.Client.Get(ctx, client.ObjectKey{Name: inc.Status.RemediationRef}, &rem); err != nil {
-			return false, err.Error()
-		}
-		switch rem.Status.Phase {
-		case kur8iov1alpha1.RemediationFailed, kur8iov1alpha1.RemediationSkipped, kur8iov1alpha1.RemediationRejected:
-			t.Fatalf("remediation %s: %s %+v %v", rem.Name, rem.Status.Phase, rem.Status.Steps, rem.Status.Conditions)
-		case kur8iov1alpha1.RemediationSucceeded:
-			return true, fmt.Sprintf("%s after %s", rem.Name, time.Since(stopped).Round(time.Second))
-		}
-		return false, fmt.Sprintf("remediation %s %v", rem.Status.Phase, rem.Status.Conditions)
-	})
-	if got := nodeExec(t, worker, "systemctl", "is-active", "kubelet"); got != "active" {
-		t.Fatalf("kubelet is %s after the fix", got)
-	}
+	waitKubeletRepaired(ctx, t, worker, stopped, 4*time.Minute)
 	eventually(t, "CNI still down after the fix", time.Minute, func() (bool, string) {
 		msg := readyMessage(ctx, worker)
 		return strings.Contains(msg, "network not ready"), msg
