@@ -152,7 +152,7 @@ func setup() error {
 // k3sKubeconfig reads the lab server's kubeconfig over SSH, points it at the
 // server's address and makes it the one kubectl, helm and the client use.
 func k3sKubeconfig() error {
-	server := getenv("K3S_LAB_SERVER", "10.10.0.20")
+	server := getenv("K3S_LAB_SERVER", "10.14.20.20")
 	out, err := sshRun(server, "cat", "/etc/rancher/k3s/k3s.yaml")
 	if err != nil {
 		return fmt.Errorf("reading the kubeconfig from %s: %w: %s", server, err, out)
@@ -190,7 +190,7 @@ func extraEndpoints() ([]string, error) {
 		// Agents on k3s agent nodes reach the API through k3s-agent's own
 		// load balancer on 6444, which stops with the unit; the server's
 		// address is the way around it.
-		return []string{getenv("K3S_LAB_SERVER", "10.10.0.20") + ":6443"}, nil
+		return []string{getenv("K3S_LAB_SERVER", "10.14.20.20") + ":6443"}, nil
 	}
 	// kind workers have no local API server: give the agents the control
 	// planes' addresses on the kind network.

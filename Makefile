@@ -118,8 +118,8 @@ test-fault-ha: ## Run the fault-injection tests that need three control planes, 
 	$(KIND) load docker-image $(FAULT_IMG) --name $(FAULT_CLUSTER)-ha
 	KIND_CLUSTER=$(FAULT_CLUSTER)-ha FAULT_TOPOLOGY=ha IMG=$(FAULT_IMG) go test -tags=fault ./test/fault/ -v -count=1 -timeout 30m
 
-K3S_LAB_SERVER ?= 10.10.0.20
-K3S_LAB_HOSTS ?= 10.10.0.20 10.10.0.21
+K3S_LAB_SERVER ?= 10.14.20.20
+K3S_LAB_HOSTS ?= 10.14.20.20 10.14.20.21
 K3S_LAB_USER ?= ubuntu
 
 .PHONY: test-fault-k3s
