@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -133,8 +134,9 @@ var _ = Describe("Built-in rules", func() {
 			}
 			Expect(k8sClient.Status().Update(ctx, inc)).To(Succeed())
 
+			// An hour on, past any rule's for.
 			ir := &IncidentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Engine: newEngine(),
-				Clock: clocktesting.NewFakePassiveClock(testT0)}
+				Clock: clocktesting.NewFakePassiveClock(testT0.Add(time.Hour))}
 			_, err := ir.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(inc)})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(inc), inc)).To(Succeed())
