@@ -247,3 +247,49 @@ func TestResultsWorkInCEL(t *testing.T) {
 }
 
 func metav1Duration(d time.Duration) metav1.Duration { return metav1.Duration{Duration: d} }
+
+func TestMemory(t *testing.T) {
+	proc := t.TempDir()
+	write := func(name, data string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(proc, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(proc, name), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	src := &kur8iov1alpha1.NodeSource{Probe: kur8iov1alpha1.ProbeMemory}
+	env := &Env{ProcRoot: proc}
+
+	r := Run(context.Background(), env, src)
+	if r["ok"] != false {
+		t.Fatalf("without meminfo: %v", r)
+	}
+
+	write("meminfo", "MemTotal:        2000000 kB\nMemFree:          100000 kB\nMemAvailable:     50000 kB\n")
+	r = Run(context.Background(), env, src)
+	if r["ok"] != true || r["memTotalBytes"] != int64(2048000000) || r["memAvailableBytes"] != int64(51200000) ||
+		r["availablePercent"] != 2.5 || r["pressureAvailable"] != false {
+		t.Fatalf("meminfo only: %v", r)
+	}
+
+	write("pressure/memory", "some avg10=61.50 avg60=40.00 avg300=10.00 total=123\n"+
+		"full avg10=35.25 avg60=30.00 avg300=5.00 total=99\n")
+	r = Run(context.Background(), env, src)
+	if r["pressureAvailable"] != true || r["pressureSomeAvg10"] != 61.5 || r["pressureFullAvg10"] != 35.25 ||
+		r["pressureFullAvg60"] != 30.0 {
+		t.Fatalf("with pressure: %v", r)
+	}
+
+	e, err := engine.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok, err := e.EvalBool(context.Background(), engine.KindCheckNode,
+		"result.pressureFullAvg60 >= 25.0 || result.availablePercent < 3.0",
+		map[string]any{"result": map[string]any(r)})
+	if err != nil || !ok {
+		t.Fatalf("CEL on the result = %v, %v", ok, err)
+	}
+}

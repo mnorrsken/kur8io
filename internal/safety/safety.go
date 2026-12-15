@@ -260,6 +260,12 @@ type Input struct {
 
 	Steps   []StepTarget
 	History History
+
+	// LastResort is set only by the node agent while it cannot reach the
+	// API, for a last-resort runbook on its own node after the lower-risk
+	// runbook for the same fault failed. In enforce mode the runbook then
+	// runs without approval even if its risk is high: nobody can approve.
+	LastResort bool
 }
 
 // Check runs every rule and combines the findings. The order of the rules
@@ -315,7 +321,11 @@ func refuse(r Reason, format string, args ...any) []Finding {
 func checkMode(in Input) []Finding {
 	domain := in.Runbook.Spec.Domain
 	mode := ModeFor(in.Policy, domain)
-	switch RouteFor(mode, in.Runbook.Spec.Risk) {
+	route := RouteFor(mode, in.Runbook.Spec.Risk)
+	if route == RouteApproval && in.LastResort && mode == kur8iov1alpha1.ModeEnforce && in.Runbook.Spec.LastResort {
+		route = RouteAutomatic
+	}
+	switch route {
 	case RouteRecord:
 		return refuse(ReasonModeObserve, "domain %s is in %s mode", domain, mode)
 	case RouteApproval:
@@ -514,7 +524,8 @@ func checkRateLimit(in Input) []Finding {
 // unit file stay as they are.
 func changesDesiredState(a kur8iov1alpha1.ActionType) bool {
 	switch a {
-	case kur8iov1alpha1.ActionRestartPod, kur8iov1alpha1.ActionRestartSystemdUnit:
+	case kur8iov1alpha1.ActionRestartPod, kur8iov1alpha1.ActionRestartSystemdUnit,
+		kur8iov1alpha1.ActionFreeMemory, kur8iov1alpha1.ActionRebootNode:
 		return false
 	default:
 		// RolloutRestart, Cordon, Drain and any action added later.
@@ -568,6 +579,10 @@ func needsQuorum(s StepTarget) bool {
 	switch s.Action {
 	case kur8iov1alpha1.ActionRestartPod, kur8iov1alpha1.ActionRolloutRestart:
 		return s.ControlPlanePod
+	case kur8iov1alpha1.ActionFreeMemory:
+		// Never kills static pods or kube-system, so no control-plane
+		// component.
+		return false
 	default:
 		// RestartSystemdUnit, Cordon, Drain and any action added later.
 		return true

@@ -100,13 +100,22 @@ spec:
                   per domain.
                 pattern: ^[a-z][a-z0-9-]{0,62}$
                 type: string
+              lastResort:
+                description: |-
+                  lastResort makes this runbook the next step after another runbook for
+                  the same fault failed: it is never chosen first, and it does not
+                  count as a second match. With the API up it runs like any runbook
+                  (high risk waits for approval). Offline, the agent may run a
+                  high-risk last resort without approval, on its own node only.
+                type: boolean
               offline:
                 description: |-
                   offline lets the node agent run this runbook from its cached copy
                   while it cannot reach any API server: only on its own node, only with
                   the domain in enforce in its cached Policy, and only after 5 minutes
-                  without the API. It must be low risk with RestartSystemdUnit steps
-                  only.
+                  without the API. Its steps must be node-side (RestartSystemdUnit,
+                  FreeMemory, RebootNode), and it must be low risk unless it is a last
+                  resort.
                 type: boolean
               risk:
                 description: risk of the runbook. High-risk runbooks need approval
@@ -140,6 +149,32 @@ spec:
                                   2h
                                 rule: duration(self) > duration('0s') && duration(self)
                                   <= duration('2h')
+                          type: object
+                        freeMemory:
+                          description: |-
+                            freeMemory tunes FreeMemory: the node agent kills the pods using the
+                            most memory on the incident's node, BestEffort before Burstable.
+                            Guaranteed pods, static pods, kube-system and Kuratio's own pods are
+                            never touched. Their controllers or the kubelet start them again.
+                          properties:
+                            excludeNamespaces:
+                              description: |-
+                                excludeNamespaces are left alone besides kube-system and Kuratio's
+                                own namespace.
+                              items:
+                                maxLength: 63
+                                type: string
+                              maxItems: 32
+                              type: array
+                              x-kubernetes-list-type: set
+                            maxPods:
+                              default: 1
+                              description: maxPods is how many pods one step may kill,
+                                largest first.
+                              format: int32
+                              maximum: 5
+                              minimum: 1
+                              type: integer
                           type: object
                         restartPod:
                           description: |-
@@ -259,6 +294,8 @@ spec:
                           - RestartSystemdUnit
                           - Cordon
                           - Drain
+                          - FreeMemory
+                          - RebootNode
                           type: string
                       required:
                       - type
@@ -274,6 +311,8 @@ spec:
                         rule: (self.type == 'RestartSystemdUnit') == has(self.restartSystemdUnit)
                       - message: drain is only allowed for type Drain
                         rule: '!has(self.drain) || self.type == ''Drain'''
+                      - message: freeMemory is only allowed for type FreeMemory
+                        rule: '!has(self.freeMemory) || self.type == ''FreeMemory'''
                     name:
                       description: name of the step, unique in the runbook.
                       pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
@@ -341,10 +380,15 @@ spec:
             - message: a runbook with a Cordon or Drain step must have risk high
               rule: self.risk == 'high' || self.steps.all(s, !(s.action.type in ['Cordon',
                 'Drain']))
-            - message: an offline runbook must have risk low and only RestartSystemdUnit
-                steps
-              rule: '!has(self.offline) || !self.offline || (self.risk == ''low''
-                && self.steps.all(s, s.action.type == ''RestartSystemdUnit''))'
+            - message: a runbook with a RebootNode step must have risk high
+              rule: self.risk == 'high' || self.steps.all(s, s.action.type != 'RebootNode')
+            - message: an offline runbook may only have RestartSystemdUnit, FreeMemory
+                and RebootNode steps
+              rule: '!has(self.offline) || !self.offline || self.steps.all(s, s.action.type
+                in [''RestartSystemdUnit'', ''FreeMemory'', ''RebootNode''])'
+            - message: an offline runbook must have risk low unless it is a last resort
+              rule: '!has(self.offline) || !self.offline || self.risk == ''low'' ||
+                (has(self.lastResort) && self.lastResort)'
           status:
             description: status defines the observed state of Runbook
             properties:

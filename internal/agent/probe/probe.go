@@ -61,7 +61,9 @@ const maxBody = 256
 type Env struct {
 	// HostRoot is where the host's paths are mounted, e.g. /host. Empty
 	// means the paths are used as they are.
-	HostRoot          string
+	HostRoot string
+	// ProcRoot is the node's /proc; empty means /proc.
+	ProcRoot          string
 	Distro            distro.Distribution
 	Units             systemd.Units
 	KubeletHealthzURL string
@@ -108,6 +110,8 @@ func Run(ctx context.Context, env *Env, src *kur8iov1alpha1.NodeSource) Result {
 		criRuntime(ctx, env, r)
 	case kur8iov1alpha1.ProbeCNIConfig:
 		cniConfig(env, r)
+	case kur8iov1alpha1.ProbeMemory:
+		memory(env, r)
 	default:
 		r.fail(fmt.Errorf("unknown probe %q", src.Probe))
 	}

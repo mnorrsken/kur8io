@@ -208,29 +208,9 @@ func (r *IncidentReconciler) diagnose(ctx context.Context, inc *kur8iov1alpha1.I
 	if err := r.List(ctx, &list); err != nil {
 		return fmt.Errorf("listing runbooks: %w", err)
 	}
-	vars, err := diagnosisVars(inc)
+	matches, evalErrs, err := r.match(ctx, inc, list.Items, false)
 	if err != nil {
 		return err
-	}
-	var matches []*kur8iov1alpha1.Runbook
-	var evalErrs []string
-	for i := range list.Items {
-		rb := &list.Items[i]
-		if rb.Spec.Domain != inc.Spec.Domain || !slices.Contains(rb.Spec.Diagnosis.Checks, inc.Spec.CheckRef) ||
-			!isReady(rb.Status.Conditions, rb.Generation) {
-			continue
-		}
-		if rb.Spec.Diagnosis.When != "" {
-			ok, err := r.Engine.EvalBool(ctx, engine.KindDiagnosis, string(rb.Spec.Diagnosis.When), vars)
-			if err != nil {
-				evalErrs = append(evalErrs, fmt.Sprintf("runbook %s: %v", rb.Name, err))
-				continue
-			}
-			if !ok {
-				continue
-			}
-		}
-		matches = append(matches, rb)
 	}
 
 	st := &inc.Status
@@ -257,6 +237,72 @@ func (r *IncidentReconciler) diagnose(ctx context.Context, inc *kur8iov1alpha1.I
 		undiagnosed(st, now, kur8iov1alpha1.UndiagnosedConflict, "more than one runbook matches: "+strings.Join(names, ", "))
 		return nil
 	}
+}
+
+// match returns the Ready runbooks whose diagnosis matches the incident:
+// the first choices, or with lastResort the last resorts only.
+func (r *IncidentReconciler) match(ctx context.Context, inc *kur8iov1alpha1.Incident, all []kur8iov1alpha1.Runbook,
+	lastResort bool) ([]*kur8iov1alpha1.Runbook, []string, error) {
+	vars, err := diagnosisVars(inc)
+	if err != nil {
+		return nil, nil, err
+	}
+	var matches []*kur8iov1alpha1.Runbook
+	var evalErrs []string
+	for i := range all {
+		rb := &all[i]
+		if rb.Spec.LastResort != lastResort || rb.Spec.Domain != inc.Spec.Domain ||
+			!slices.Contains(rb.Spec.Diagnosis.Checks, inc.Spec.CheckRef) || !isReady(rb.Status.Conditions, rb.Generation) {
+			continue
+		}
+		if rb.Spec.Diagnosis.When != "" {
+			ok, err := r.Engine.EvalBool(ctx, engine.KindDiagnosis, string(rb.Spec.Diagnosis.When), vars)
+			if err != nil {
+				evalErrs = append(evalErrs, fmt.Sprintf("runbook %s: %v", rb.Name, err))
+				continue
+			}
+			if !ok {
+				continue
+			}
+		}
+		matches = append(matches, rb)
+	}
+	return matches, evalErrs, nil
+}
+
+// escalate moves an incident whose remediation failed to its last-resort
+// runbook, if exactly one matches and the failed one was not a last resort
+// itself. It reports whether it did.
+func (r *IncidentReconciler) escalate(ctx context.Context, inc *kur8iov1alpha1.Incident, failed *kur8iov1alpha1.Remediation,
+	now time.Time) (bool, error) {
+	st := &inc.Status
+	if !st.FaultPresent {
+		return false, nil
+	}
+	var failedRb kur8iov1alpha1.Runbook
+	if err := r.Get(ctx, client.ObjectKey{Name: failed.Spec.RunbookRef}, &failedRb); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("reading runbook %s: %w", failed.Spec.RunbookRef, err)
+	}
+	if failedRb.Spec.LastResort {
+		return false, nil
+	}
+	var list kur8iov1alpha1.RunbookList
+	if err := r.List(ctx, &list); err != nil {
+		return false, fmt.Errorf("listing runbooks: %w", err)
+	}
+	matches, _, err := r.match(ctx, inc, list.Items, true)
+	if err != nil || len(matches) != 1 {
+		return false, err
+	}
+	rb := matches[0]
+	st.Diagnosis = &kur8iov1alpha1.DiagnosisResult{Name: rb.Spec.Diagnosis.Name, RunbookRef: rb.Name}
+	st.RemediationRef = ""
+	incident.SetPhase(st, now, kur8iov1alpha1.IncidentDiagnosed,
+		fmt.Sprintf("remediation %s failed; escalated to the last-resort runbook %s", failed.Name, rb.Name))
+	return true, r.remediate(ctx, inc, now)
 }
 
 // diagnosisVars are the CEL variables of diagnosis.when.
@@ -294,8 +340,12 @@ func (r *IncidentReconciler) remediate(ctx context.Context, inc *kur8iov1alpha1.
 		return nil
 	}
 
+	name := remediationName(inc, now)
+	if rb.Spec.LastResort {
+		name += "-lr"
+	}
 	rem := &kur8iov1alpha1.Remediation{
-		Name:   remediationName(inc, now),
+		Name:   name,
 		Labels: map[string]string{LabelIncident: inc.Name},
 		Spec: kur8iov1alpha1.RemediationSpec{
 			IncidentRef:       inc.Name,
@@ -354,6 +404,9 @@ func (r *IncidentReconciler) follow(ctx context.Context, inc *kur8iov1alpha1.Inc
 		st.ResolvedTime = &t
 		resolve(st, now, "remediation "+name+" succeeded and verification passed")
 	case kur8iov1alpha1.RemediationFailed:
+		if ok, err := r.escalate(ctx, inc, &rem, now); err != nil || ok {
+			return err
+		}
 		undiagnosed(st, now, kur8iov1alpha1.UndiagnosedVerificationFailed,
 			"remediation "+name+" failed: "+phaseMessage(rem.Status.Conditions))
 	default:

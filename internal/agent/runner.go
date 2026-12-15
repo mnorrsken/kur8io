@@ -35,6 +35,7 @@ import (
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/agent/journal"
+	"github.com/mnorrsken/kur8io/internal/agent/nodeops"
 	"github.com/mnorrsken/kur8io/internal/agent/probe"
 	"github.com/mnorrsken/kur8io/internal/agent/store"
 	"github.com/mnorrsken/kur8io/internal/engine"
@@ -66,8 +67,10 @@ type Runner struct {
 	Store    *store.Store
 	Engine   *engine.Engine
 	Env      *probe.Env
-	Journal  *journal.Journal
-	Clock    clock.PassiveClock
+	// Ops runs node actions offline.
+	Ops     *nodeops.Ops
+	Journal *journal.Journal
+	Clock   clock.PassiveClock
 
 	mu      sync.Mutex
 	client  client.Client

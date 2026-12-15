@@ -35,6 +35,7 @@ import (
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/actions"
 	"github.com/mnorrsken/kur8io/internal/agent/journal"
+	"github.com/mnorrsken/kur8io/internal/agent/store"
 	"github.com/mnorrsken/kur8io/internal/engine"
 	"github.com/mnorrsken/kur8io/internal/incident"
 	"github.com/mnorrsken/kur8io/internal/safety"
@@ -43,14 +44,6 @@ import (
 // OfflineAfter is how long the agent must have been without any API server
 // before it runs a runbook on its own.
 const OfflineAfter = 5 * time.Minute
-
-// controlPlaneLabels mark a control-plane or etcd node, as for the
-// controller's quorum rule.
-var controlPlaneLabels = []string{
-	"node-role.kubernetes.io/control-plane",
-	"node-role.kubernetes.io/master",
-	"node-role.kubernetes.io/etcd",
-}
 
 // offlineState is the runner's memory for acting without the API.
 type offlineState struct {
@@ -62,17 +55,6 @@ type offlineState struct {
 	// noted is the last offline journal message per check, so a hold is
 	// journaled once, not on every run.
 	noted map[string]string
-	// pending are the actions taken offline, reported as Events once the API
-	// is back.
-	pending []offlineAction
-}
-
-type offlineAction struct {
-	at      time.Time
-	check   string
-	runbook string
-	message string
-	failed  bool
 }
 
 // trackAPI notes when the API became unreachable: a write that failed
@@ -108,8 +90,10 @@ func (r *Runner) trackFault(check string, fault bool) {
 	}
 }
 
-// actOffline runs the one offline runbook for a fault while the API is
-// unreachable, if the safety gate, fed from the snapshot, lets it.
+// actOffline runs an offline runbook for a fault while the API is
+// unreachable, if the safety gate, fed from the snapshot, lets it. The first
+// choice goes first; the last resort follows once the first choice has run
+// and the fault outlasted its verification window.
 func (r *Runner) actOffline(ctx context.Context, c *kur8iov1alpha1.Check, o incident.Observation) {
 	now := r.Clock.Now()
 	r.mu.Lock()
@@ -120,28 +104,33 @@ func (r *Runner) actOffline(ctx context.Context, c *kur8iov1alpha1.Check, o inci
 		return
 	}
 	snap := r.Store.Get()
-	rb, msg := r.offlineRunbook(ctx, c, o, snap.Runbooks)
-	if rb == nil {
+	first, last, msg := r.offlineRunbooks(ctx, c, o, snap.Runbooks)
+	if first == nil {
 		r.noteOffline(c.Name, msg)
 		return
+	}
+	rb, lastResort := first, false
+	if tried := snap.OfflineRuns[first.Name]; !tried.IsZero() && now.Sub(tried) < cooldown(first) && last != nil {
+		if wait := tried.Add(escalateAfter(first)); now.Before(wait) {
+			r.noteOffline(c.Name, fmt.Sprintf("runbook %s ran at %s; the last resort %s may follow at %s",
+				first.Name, tried.UTC().Format(time.RFC3339), last.Name, wait.UTC().Format(time.RFC3339)))
+			return
+		}
+		rb, lastResort = last, true
 	}
 	in := safety.Input{
 		Now:     now,
 		Policy:  snap.Policy,
 		Runbook: rb,
 		Target:  o.Target,
-		Node:    snap.Node,
-		History: safety.History{LastRun: snap.OfflineRuns[rb.Name]},
+		// Its own node only, so the quorum is not asked: it cannot be read
+		// without the API, and the node is down for the cluster already.
+		Node:       snap.Node,
+		History:    safety.History{LastRun: snap.OfflineRuns[rb.Name]},
+		LastResort: lastResort,
 	}
 	for _, s := range rb.Spec.Steps {
 		in.Steps = append(in.Steps, safety.StepTarget{Action: s.Action.Type})
-	}
-	if snap.Node != nil && slices.ContainsFunc(controlPlaneLabels, func(l string) bool {
-		_, ok := snap.Node.Labels[l]
-		return ok
-	}) {
-		// Quorum cannot be checked without the API: assume the worst.
-		in.ControlPlane = &safety.Quorum{Members: 1}
 	}
 	if v := safety.Check(in); v.Outcome != safety.Proceed {
 		r.noteOffline(c.Name, fmt.Sprintf("runbook %s held: %s", rb.Name, gateFindings(v)))
@@ -153,37 +142,63 @@ func (r *Runner) actOffline(ctx context.Context, c *kur8iov1alpha1.Check, o inci
 		return
 	}
 	uid := "offline-" + rb.Name + "-" + strconv.FormatInt(now.Unix(), 10)
-	var failed bool
+	head := fmt.Sprintf("ran runbook %s without the API (lost %s ago)", rb.Name, now.Sub(lost).Round(time.Second))
+	if lastResort {
+		head = fmt.Sprintf("ran the last resort %s without the API (lost %s ago; %s did not fix it)", rb.Name,
+			now.Sub(lost).Round(time.Second), first.Name)
+	}
+	report := store.OfflineReport{ID: uid, Time: now, Check: c.Name, Runbook: rb.Name, Message: head + ": started"}
+	// Written before the steps: a reboot may end the agent before it can
+	// write anything else.
+	_ = r.Store.PutOfflineReport(report)
 	var done []string
 	for i := range rb.Spec.Steps {
 		s := &rb.Spec.Steps[i]
-		err := r.offlineStep(ctx, uid, rb.Name, s)
+		out, err := r.offlineStep(ctx, uid, rb.Name, s)
 		if err != nil {
-			failed = true
+			report.Failed = true
 			done = append(done, fmt.Sprintf("step %s failed: %v", s.Name, err))
 			break
 		}
-		done = append(done, fmt.Sprintf("step %s: restarted %s", s.Name, s.Action.RestartSystemdUnit.Unit))
+		done = append(done, fmt.Sprintf("step %s: %s", s.Name, out))
 	}
-	msg = fmt.Sprintf("ran runbook %s without the API (lost %s ago): %s", rb.Name,
-		now.Sub(lost).Round(time.Second), strings.Join(done, "; "))
-	logf.FromContext(ctx).Info("Offline remediation", "check", c.Name, "runbook", rb.Name, "failed", failed)
-	r.noteOffline(c.Name, msg)
-	r.mu.Lock()
-	r.off.pending = append(r.off.pending, offlineAction{at: now, check: c.Name, runbook: rb.Name, message: msg, failed: failed})
-	r.mu.Unlock()
+	report.Message = head + ": " + strings.Join(done, "; ")
+	logf.FromContext(ctx).Info("Offline remediation", "check", c.Name, "runbook", rb.Name,
+		"lastResort", lastResort, "failed", report.Failed)
+	r.noteOffline(c.Name, report.Message)
+	_ = r.Store.PutOfflineReport(report)
 }
 
-// offlineRunbook returns the only offline runbook whose diagnosis matches, or
-// why there is none.
-func (r *Runner) offlineRunbook(ctx context.Context, c *kur8iov1alpha1.Check, o incident.Observation,
-	rbs []kur8iov1alpha1.Runbook) (*kur8iov1alpha1.Runbook, string) {
+// cooldown of a runbook, with the gate's default.
+func cooldown(rb *kur8iov1alpha1.Runbook) time.Duration {
+	if d := rb.Spec.Cooldown.Duration; d > 0 {
+		return d
+	}
+	return safety.DefaultCooldown
+}
+
+// escalateAfter is how long the first choice gets to fix the fault before
+// the last resort: its verification window, at least a minute.
+func escalateAfter(rb *kur8iov1alpha1.Runbook) time.Duration {
+	v := rb.Spec.Verification
+	delay := v.Delay.Duration
+	if delay <= 0 {
+		delay = 30 * time.Second
+	}
+	return max(delay*time.Duration(v.Retries+1), time.Minute)
+}
+
+// offlineRunbooks returns the one matching first-choice offline runbook and
+// the one matching last resort (nil if none), or why there is no first
+// choice.
+func (r *Runner) offlineRunbooks(ctx context.Context, c *kur8iov1alpha1.Check, o incident.Observation,
+	rbs []kur8iov1alpha1.Runbook) (first, last *kur8iov1alpha1.Runbook, why string) {
 	evidence := make(map[string]string, len(o.Evidence))
 	for _, e := range o.Evidence {
 		evidence[string(e.Name)] = e.Value
 	}
 	vars := map[string]any{"evidence": evidence, "incident": map[string]any{}}
-	var matches []*kur8iov1alpha1.Runbook
+	var firsts, lasts []*kur8iov1alpha1.Runbook
 	for i := range rbs {
 		rb := &rbs[i]
 		if !rb.Spec.Offline || rb.Spec.Domain != c.Spec.Domain || !slices.Contains(rb.Spec.Diagnosis.Checks, c.Name) {
@@ -195,45 +210,56 @@ func (r *Runner) offlineRunbook(ctx context.Context, c *kur8iov1alpha1.Check, o 
 				continue
 			}
 		}
-		matches = append(matches, rb)
+		if rb.Spec.LastResort {
+			lasts = append(lasts, rb)
+		} else {
+			firsts = append(firsts, rb)
+		}
 	}
-	switch len(matches) {
-	case 0:
-		return nil, "no offline runbook matches; waiting for the API"
-	case 1:
-		return matches[0], ""
+	switch {
+	case len(firsts) == 0 && len(lasts) > 0:
+		return nil, nil, "only a last-resort runbook matches; it needs a first choice to fail first; waiting for the API"
+	case len(firsts) == 0:
+		return nil, nil, "no offline runbook matches; waiting for the API"
+	case len(firsts) > 1:
+		return nil, nil, "offline runbooks disagree (" + names(firsts) + "); waiting for the API"
 	}
-	names := make([]string, len(matches))
-	for i, rb := range matches {
-		names[i] = rb.Name
+	if len(lasts) == 1 {
+		last = lasts[0]
 	}
-	return nil, "offline runbooks disagree (" + strings.Join(names, ", ") + "); waiting for the API"
+	// Two last resorts disagree: the first choice still runs, nothing after.
+	return firsts[0], last, ""
 }
 
-// offlineStep restarts one unit, journaled before and after like a step
-// from a Remediation.
-func (r *Runner) offlineStep(ctx context.Context, uid, runbook string, s *kur8iov1alpha1.Step) error {
-	a := s.Action.RestartSystemdUnit
-	if s.Action.Type != kur8iov1alpha1.ActionRestartSystemdUnit || a == nil {
-		return fmt.Errorf("type %s cannot run offline", s.Action.Type)
+func names(rbs []*kur8iov1alpha1.Runbook) string {
+	out := make([]string, len(rbs))
+	for i, rb := range rbs {
+		out[i] = rb.Name
 	}
-	if !r.Env.Distro.Allowed(a.Unit) {
-		return fmt.Errorf("unit %s may not be restarted on %s", a.Unit, r.Env.Distro.Name)
+	return strings.Join(out, ", ")
+}
+
+// offlineStep runs one node action, journaled before and after like a step
+// from a Remediation.
+func (r *Runner) offlineStep(ctx context.Context, uid, runbook string, s *kur8iov1alpha1.Step) (string, error) {
+	if !actions.NodeSide(s.Action.Type) {
+		return "", fmt.Errorf("type %s cannot run offline", s.Action.Type)
 	}
 	ctx, cancel := context.WithTimeout(ctx, actions.StepTimeout(s))
 	defer cancel()
-	entry := journal.Entry{Remediation: runbook, RemediationUID: uid, Step: string(s.Name), Unit: a.Unit}
+	entry := journal.Entry{Remediation: runbook, RemediationUID: uid, Step: string(s.Name),
+		Action: string(s.Action.Type), Unit: unitOf(s.Action)}
 	entry.Kind, entry.Time = journal.KindActionStart, r.Clock.Now()
 	if err := r.Journal.Append(entry); err != nil {
-		return fmt.Errorf("not run: the journal cannot be written: %w", err)
+		return "", fmt.Errorf("not run: the journal cannot be written: %w", err)
 	}
-	err := r.Env.Units.Restart(ctx, a.Unit)
-	entry.Kind, entry.Time, entry.Message = journal.KindActionEnd, r.Clock.Now(), "restarted "+a.Unit
+	msg, err := r.Ops.Run(ctx, s.Action, false)
+	entry.Kind, entry.Time, entry.Message = journal.KindActionEnd, r.Clock.Now(), msg
 	if err != nil {
-		entry.Message, entry.Error = "", err.Error()
+		entry.Error = err.Error()
 	}
 	_ = r.Journal.Append(entry)
-	return err
+	return msg, err
 }
 
 func (r *Runner) noteOffline(check, msg string) {
@@ -247,41 +273,42 @@ func (r *Runner) noteOffline(check, msg string) {
 	}, journal.Entry{Kind: journal.KindOffline, Check: check, Message: msg})
 }
 
-// reportOffline posts an Event on the node for each action taken offline,
-// once the API is back.
+// reportOffline posts an Event on the node for each runbook run offline,
+// once the API is back. A run still going is left for later, unless it is
+// old: then the node rebooted during it.
 func (r *Runner) reportOffline(ctx context.Context, cl client.Client) {
 	r.mu.Lock()
-	pending := r.off.pending
-	r.off.pending = nil
 	r.off.noted = nil
 	r.mu.Unlock()
-	for i, a := range pending {
+	now := r.Clock.Now()
+	for _, rep := range r.Store.Get().OfflineReports {
+		if strings.HasSuffix(rep.Message, ": started") && now.Sub(rep.Time) < 10*time.Minute {
+			continue
+		}
 		typ := corev1.EventTypeNormal
-		if a.failed {
+		if rep.Failed {
 			typ = corev1.EventTypeWarning
 		}
 		ev := &eventsv1.Event{
 			Namespace:           metav1.NamespaceDefault,
-			Name:                fmt.Sprintf("%s.kur8io-offline.%d", r.NodeName, a.at.UnixNano()),
-			EventTime:           metav1.NewMicroTime(a.at),
+			Name:                fmt.Sprintf("%s.kur8io-offline.%d", r.NodeName, rep.Time.UnixNano()),
+			EventTime:           metav1.NewMicroTime(rep.Time),
 			ReportingController: "kur8io.nlforge.se/agent",
 			ReportingInstance:   r.NodeName,
 			Action:              "OfflineRemediation",
 			Reason:              "OfflineRemediation",
 			Type:                typ,
 			Regarding:           corev1.ObjectReference{APIVersion: "v1", Kind: "Node", Name: r.NodeName},
-			Note:                fmt.Sprintf("check %s: %s", a.check, a.message),
+			Note:                fmt.Sprintf("check %s: %s", rep.Check, rep.Message),
 		}
 		if len(ev.Note) > 1024 {
 			ev.Note = ev.Note[:1024]
 		}
 		if err := cl.Create(ctx, ev); err != nil && !apierrors.IsAlreadyExists(err) {
-			// Keep the rest for the next time.
-			r.mu.Lock()
-			r.off.pending = append(pending[i:], r.off.pending...)
-			r.mu.Unlock()
+			// The rest waits for the next time.
 			return
 		}
+		_ = r.Store.DropOfflineReport(rep.ID)
 	}
 }
 

@@ -41,6 +41,7 @@ import (
 	"github.com/mnorrsken/kur8io/internal/agent"
 	"github.com/mnorrsken/kur8io/internal/agent/distro"
 	"github.com/mnorrsken/kur8io/internal/agent/journal"
+	"github.com/mnorrsken/kur8io/internal/agent/nodeops"
 	"github.com/mnorrsken/kur8io/internal/agent/probe"
 	"github.com/mnorrsken/kur8io/internal/agent/store"
 	"github.com/mnorrsken/kur8io/internal/agent/systemd"
@@ -135,11 +136,13 @@ func run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, ap
 	units := &systemd.Client{PrivateSocket: filepath.Join(hostRoot, "run/systemd/private")}
 	defer func() { _ = units.Close() }()
 	clk := clock.RealClock{}
+	ops := &nodeops.Ops{HostRoot: hostRoot, Distro: d, Units: units, OwnNamespace: os.Getenv("POD_NAMESPACE")}
 	runner := &agent.Runner{
 		NodeName: nodeName,
 		Store:    st,
 		Engine:   eng,
 		Env:      &probe.Env{HostRoot: hostRoot, Distro: d, Units: units},
+		Ops:      ops,
 		Journal:  j,
 		Clock:    clk,
 	}
@@ -150,7 +153,7 @@ func run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, ap
 		Store:    st,
 		Journal:  j,
 		Runner:   runner,
-		Executor: &agent.Executor{NodeName: nodeName, Distro: d, Units: units, Journal: j, Clock: clk},
+		Executor: &agent.Executor{NodeName: nodeName, Ops: ops, Journal: j, Clock: clk},
 		Dialer:   dialer,
 	}
 

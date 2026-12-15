@@ -100,6 +100,30 @@ func TestCheck(t *testing.T) {
 		{"rejected low risk is refused too", func(in *Input) {
 			in.Approval = kur8iov1alpha1.ApprovalRejected
 		}, Refuse, ReasonRejected, time.Time{}},
+		{"offline last resort, high risk, enforce proceeds", func(in *Input) {
+			in.Runbook.Spec.Risk, in.Runbook.Spec.LastResort, in.LastResort = kur8iov1alpha1.RiskHigh, true, true
+		}, Proceed, "", time.Time{}},
+		{"offline last resort still waits in suggest", func(in *Input) {
+			in.Policy.Spec.Domains[0].Mode = kur8iov1alpha1.ModeSuggest
+			in.Runbook.Spec.Risk, in.Runbook.Spec.LastResort, in.LastResort = kur8iov1alpha1.RiskHigh, true, true
+		}, Wait, ReasonAwaitingApproval, time.Time{}},
+		{"high risk needs approval unless the runbook is a last resort", func(in *Input) {
+			in.Runbook.Spec.Risk, in.LastResort = kur8iov1alpha1.RiskHigh, true
+		}, Wait, ReasonAwaitingApproval, time.Time{}},
+		{"last resort online still needs approval", func(in *Input) {
+			in.Runbook.Spec.Risk, in.Runbook.Spec.LastResort = kur8iov1alpha1.RiskHigh, true
+		}, Wait, ReasonAwaitingApproval, time.Time{}},
+		{"FreeMemory on a control-plane node needs no quorum", func(in *Input) {
+			in.Node.Labels = map[string]string{"node-role.kubernetes.io/control-plane": ""}
+			in.ControlPlane = &Quorum{Members: 1}
+			in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionFreeMemory}}
+		}, Proceed, "", time.Time{}},
+		{"RebootNode on a control-plane node needs quorum", func(in *Input) {
+			in.Runbook.Spec.Risk, in.Approval = kur8iov1alpha1.RiskHigh, kur8iov1alpha1.ApprovalApproved
+			in.Node.Labels = map[string]string{"node-role.kubernetes.io/control-plane": ""}
+			in.ControlPlane = &Quorum{Members: 1}
+			in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionRebootNode}}
+		}, Wait, ReasonQuorum, time.Time{}},
 		{"approval does not unlock observe", func(in *Input) {
 			in.Policy = nil
 			in.Approval = kur8iov1alpha1.ApprovalApproved

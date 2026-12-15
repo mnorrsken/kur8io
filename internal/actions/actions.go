@@ -100,7 +100,11 @@ func StepTimeout(s *kur8iov1alpha1.Step) time.Duration {
 
 // NodeSide reports whether the node agent runs the action.
 func NodeSide(t kur8iov1alpha1.ActionType) bool {
-	return t == kur8iov1alpha1.ActionRestartSystemdUnit
+	switch t {
+	case kur8iov1alpha1.ActionRestartSystemdUnit, kur8iov1alpha1.ActionFreeMemory, kur8iov1alpha1.ActionRebootNode:
+		return true
+	}
+	return false
 }
 
 // Run runs one action, or one round of a RestartPod or Drain.
@@ -121,7 +125,7 @@ func (e *Executor) Run(ctx context.Context, req Request) (Result, error) {
 		return e.cordon(ctx, req)
 	case kur8iov1alpha1.ActionDrain:
 		return e.drain(ctx, req)
-	case kur8iov1alpha1.ActionRestartSystemdUnit:
+	case kur8iov1alpha1.ActionRestartSystemdUnit, kur8iov1alpha1.ActionFreeMemory, kur8iov1alpha1.ActionRebootNode:
 		return Result{}, ErrNodeSide
 	default:
 		return Result{}, fmt.Errorf("unknown action %q", a.Type)

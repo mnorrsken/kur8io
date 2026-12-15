@@ -126,6 +126,20 @@ func (c *Client) Restart(ctx context.Context, unit string) error {
 	}
 }
 
+// Reboot asks systemd to reboot the node: it starts reboot.target and
+// returns once the job is queued. The shutdown that follows stops the agent
+// too.
+func (c *Client) Reboot(ctx context.Context) error {
+	conn, err := c.get(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := conn.StartUnitContext(ctx, "reboot.target", "replace-irreversibly", nil); err != nil {
+		return fmt.Errorf("starting reboot.target: %w", err)
+	}
+	return nil
+}
+
 // Close closes the connection.
 func (c *Client) Close() error {
 	c.mu.Lock()

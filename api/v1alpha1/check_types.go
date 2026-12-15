@@ -33,7 +33,7 @@ const (
 )
 
 // NodeProbe is a typed probe the node agent runs on the host network.
-// +kubebuilder:validation:Enum=KubeletHealthz;ContainerRuntime;CNIConfig;SystemdUnit;HTTP;TCP;DNS
+// +kubebuilder:validation:Enum=KubeletHealthz;ContainerRuntime;CNIConfig;SystemdUnit;HTTP;TCP;DNS;Memory
 type NodeProbe string
 
 const (
@@ -44,6 +44,8 @@ const (
 	ProbeHTTP             NodeProbe = "HTTP"
 	ProbeTCP              NodeProbe = "TCP"
 	ProbeDNS              NodeProbe = "DNS"
+	// ProbeMemory reads the node's available memory and memory pressure.
+	ProbeMemory NodeProbe = "Memory"
 )
 
 // CheckSource says what a check observes.

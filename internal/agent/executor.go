@@ -30,16 +30,16 @@ import (
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/actions"
-	"github.com/mnorrsken/kur8io/internal/agent/distro"
 	"github.com/mnorrsken/kur8io/internal/agent/journal"
-	"github.com/mnorrsken/kur8io/internal/agent/systemd"
+	"github.com/mnorrsken/kur8io/internal/agent/nodeops"
 	"github.com/mnorrsken/kur8io/internal/metrics"
 )
 
 // maxStepMessage matches the step message limit used by the controller.
 const maxStepMessage = 1024
 
-// Executor runs the node-side steps (RestartSystemdUnit) of the Remediations
+// Executor runs the node-side steps (RestartSystemdUnit, FreeMemory,
+// RebootNode) of the Remediations
 // for its node. The controller has already passed the safety gate and set
 // the step to Running; the executor runs it and sets Succeeded or Failed.
 //
@@ -50,8 +50,7 @@ const maxStepMessage = 1024
 type Executor struct {
 	client.Client
 	NodeName string
-	Distro   distro.Distribution
-	Units    systemd.Units
+	Ops      *nodeops.Ops
 	Journal  *journal.Journal
 	Clock    clock.PassiveClock
 	Recorder events.EventRecorder
@@ -121,6 +120,9 @@ func (x *Executor) runStep(ctx context.Context, rem *kur8iov1alpha1.Remediation,
 	}
 	if a, ok := done[key]; ok {
 		switch {
+		case !a.Ended && a.Type == string(kur8iov1alpha1.ActionRebootNode):
+			// The reboot took the agent down before it could write the end.
+			x.end(s, now, spec, rem.Spec.DryRun, nil, "the node went down for the reboot")
 		case !a.Ended:
 			x.end(s, now, spec, rem.Spec.DryRun, errors.New(
 				"the agent stopped during this action; whether it ran is unknown, so it is not repeated"), "")
@@ -140,36 +142,21 @@ func (x *Executor) runStep(ctx context.Context, rem *kur8iov1alpha1.Remediation,
 		// The controller times it out.
 		return nil
 	}
-	if spec.Action.RestartSystemdUnit == nil {
-		x.end(s, now, spec, rem.Spec.DryRun, errors.New("restartSystemdUnit parameters are missing"), "")
-		return nil
-	}
-	unit := spec.Action.RestartSystemdUnit.Unit
-	if !x.Distro.Allowed(unit) {
-		x.end(s, now, spec, rem.Spec.DryRun, fmt.Errorf("unit %s may not be restarted on %s; allowed: %v",
-			unit, x.Distro.Name, x.Distro.Units), "")
-		return nil
-	}
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	st, err := x.Units.State(ctx, unit)
-	if err == nil && st.LoadState != "loaded" {
-		err = fmt.Errorf("unit %s is %s on this node", unit, st.LoadState)
-	}
-	if err != nil {
-		x.end(s, now, spec, rem.Spec.DryRun, err, "")
-		return nil
-	}
 
 	entry := journal.Entry{Remediation: rem.Name, RemediationUID: string(rem.UID), Step: string(s.Name),
-		Unit: unit, DryRun: rem.Spec.DryRun}
+		Action: string(spec.Action.Type), Unit: unitOf(spec.Action), DryRun: rem.Spec.DryRun}
 	if rem.Spec.DryRun {
-		msg := fmt.Sprintf("dry run: would restart %s, now %s (%s)", unit, st.ActiveState, st.SubState)
+		msg, err := x.Ops.Run(ctx, spec.Action, true)
 		entry.Kind, entry.Message, entry.Time = journal.KindActionEnd, msg, now
-		if err := x.Journal.Append(entry); err != nil {
-			return fmt.Errorf("writing the journal: %w", err)
+		if err != nil {
+			entry.Error = err.Error()
 		}
-		x.end(s, now, spec, true, nil, msg)
+		if jerr := x.Journal.Append(entry); jerr != nil {
+			return fmt.Errorf("writing the journal: %w", jerr)
+		}
+		x.end(s, now, spec, true, err, msg)
 		return nil
 	}
 
@@ -179,12 +166,11 @@ func (x *Executor) runStep(ctx context.Context, rem *kur8iov1alpha1.Remediation,
 		x.end(s, now, spec, false, fmt.Errorf("not run: the journal cannot be written: %w", err), "")
 		return nil
 	}
-	runErr := x.Units.Restart(ctx, unit)
+	msg, runErr := x.Ops.Run(ctx, spec.Action, false)
 	end := x.Clock.Now()
-	msg := fmt.Sprintf("restarted %s", unit)
 	entry.Kind, entry.Time, entry.Message = journal.KindActionEnd, end, msg
 	if runErr != nil {
-		entry.Message, entry.Error = "", runErr.Error()
+		entry.Error = runErr.Error()
 	}
 	if err := x.Journal.Append(entry); err != nil {
 		// The status still gets the result; only a crash right now would
@@ -193,13 +179,22 @@ func (x *Executor) runStep(ctx context.Context, rem *kur8iov1alpha1.Remediation,
 	}
 	x.end(s, end, spec, false, runErr, msg)
 	if x.Recorder != nil {
-		typ, reason, note := corev1.EventTypeNormal, "UnitRestarted", msg
+		typ, note := corev1.EventTypeNormal, msg
+		reason := string(spec.Action.Type) + "Done"
 		if runErr != nil {
-			typ, reason, note = corev1.EventTypeWarning, "UnitRestartFailed", runErr.Error()
+			typ, reason, note = corev1.EventTypeWarning, string(spec.Action.Type)+"Failed", runErr.Error()
 		}
-		x.Recorder.Eventf(rem, nil, typ, reason, "RestartSystemdUnit", "node %s: %s", x.NodeName, note)
+		x.Recorder.Eventf(rem, nil, typ, reason, string(spec.Action.Type), "node %s: %s", x.NodeName, note)
 	}
 	return nil
+}
+
+// unitOf is the unit a RestartSystemdUnit action names, for the journal.
+func unitOf(a kur8iov1alpha1.Action) string {
+	if a.RestartSystemdUnit != nil {
+		return a.RestartSystemdUnit.Unit
+	}
+	return ""
 }
 
 // end sets a step's final phase.

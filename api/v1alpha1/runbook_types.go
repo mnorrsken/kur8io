@@ -23,7 +23,7 @@ import (
 
 // ActionType is one of the typed action primitives. There is no primitive
 // that runs a free-form command.
-// +kubebuilder:validation:Enum=RestartPod;RolloutRestart;RestartSystemdUnit;Cordon;Drain
+// +kubebuilder:validation:Enum=RestartPod;RolloutRestart;RestartSystemdUnit;Cordon;Drain;FreeMemory;RebootNode
 type ActionType string
 
 const (
@@ -32,6 +32,11 @@ const (
 	ActionRestartSystemdUnit ActionType = "RestartSystemdUnit"
 	ActionCordon             ActionType = "Cordon"
 	ActionDrain              ActionType = "Drain"
+	// ActionFreeMemory kills the pods that use the most memory on the
+	// incident's node, through the node agent.
+	ActionFreeMemory ActionType = "FreeMemory"
+	// ActionRebootNode reboots the incident's node, through the node agent.
+	ActionRebootNode ActionType = "RebootNode"
 )
 
 // Action is one typed action and its parameters. Only the parameters of the
@@ -40,6 +45,7 @@ const (
 // +kubebuilder:validation:XValidation:rule="(self.type == 'RolloutRestart') == has(self.rolloutRestart)",message="rolloutRestart is required for type RolloutRestart and not allowed otherwise"
 // +kubebuilder:validation:XValidation:rule="(self.type == 'RestartSystemdUnit') == has(self.restartSystemdUnit)",message="restartSystemdUnit is required for type RestartSystemdUnit and not allowed otherwise"
 // +kubebuilder:validation:XValidation:rule="!has(self.drain) || self.type == 'Drain'",message="drain is only allowed for type Drain"
+// +kubebuilder:validation:XValidation:rule="!has(self.freeMemory) || self.type == 'FreeMemory'",message="freeMemory is only allowed for type FreeMemory"
 type Action struct {
 	// type of the action.
 	// +required
@@ -62,6 +68,31 @@ type Action struct {
 	// drain evicts the pods on the incident's node. Drain cordons first.
 	// +optional
 	Drain *DrainAction `json:"drain,omitempty"`
+
+	// freeMemory tunes FreeMemory: the node agent kills the pods using the
+	// most memory on the incident's node, BestEffort before Burstable.
+	// Guaranteed pods, static pods, kube-system and Kuratio's own pods are
+	// never touched. Their controllers or the kubelet start them again.
+	// +optional
+	FreeMemory *FreeMemoryAction `json:"freeMemory,omitempty"`
+}
+
+// FreeMemoryAction tunes a FreeMemory step.
+type FreeMemoryAction struct {
+	// maxPods is how many pods one step may kill, largest first.
+	// +optional
+	// +kubebuilder:default=1
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=5
+	MaxPods int32 `json:"maxPods,omitempty"`
+
+	// excludeNamespaces are left alone besides kube-system and Kuratio's
+	// own namespace.
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:items:MaxLength=63
+	ExcludeNamespaces []string `json:"excludeNamespaces,omitempty"`
 }
 
 // RestartPodAction selects the pods to restart.
@@ -198,7 +229,9 @@ type Verification struct {
 
 // RunbookSpec maps a diagnosis to ordered actions.
 // +kubebuilder:validation:XValidation:rule="self.risk == 'high' || self.steps.all(s, !(s.action.type in ['Cordon', 'Drain']))",message="a runbook with a Cordon or Drain step must have risk high"
-// +kubebuilder:validation:XValidation:rule="!has(self.offline) || !self.offline || (self.risk == 'low' && self.steps.all(s, s.action.type == 'RestartSystemdUnit'))",message="an offline runbook must have risk low and only RestartSystemdUnit steps"
+// +kubebuilder:validation:XValidation:rule="self.risk == 'high' || self.steps.all(s, s.action.type != 'RebootNode')",message="a runbook with a RebootNode step must have risk high"
+// +kubebuilder:validation:XValidation:rule="!has(self.offline) || !self.offline || self.steps.all(s, s.action.type in ['RestartSystemdUnit', 'FreeMemory', 'RebootNode'])",message="an offline runbook may only have RestartSystemdUnit, FreeMemory and RebootNode steps"
+// +kubebuilder:validation:XValidation:rule="!has(self.offline) || !self.offline || self.risk == 'low' || (has(self.lastResort) && self.lastResort)",message="an offline runbook must have risk low unless it is a last resort"
 type RunbookSpec struct {
 	// domain this runbook belongs to. The Policy sets the mode per domain.
 	// +required
@@ -235,10 +268,19 @@ type RunbookSpec struct {
 	// offline lets the node agent run this runbook from its cached copy
 	// while it cannot reach any API server: only on its own node, only with
 	// the domain in enforce in its cached Policy, and only after 5 minutes
-	// without the API. It must be low risk with RestartSystemdUnit steps
-	// only.
+	// without the API. Its steps must be node-side (RestartSystemdUnit,
+	// FreeMemory, RebootNode), and it must be low risk unless it is a last
+	// resort.
 	// +optional
 	Offline bool `json:"offline,omitempty"`
+
+	// lastResort makes this runbook the next step after another runbook for
+	// the same fault failed: it is never chosen first, and it does not
+	// count as a second match. With the API up it runs like any runbook
+	// (high risk waits for approval). Offline, the agent may run a
+	// high-risk last resort without approval, on its own node only.
+	// +optional
+	LastResort bool `json:"lastResort,omitempty"`
 }
 
 // Breaker is the circuit-breaker state of this runbook for one target.

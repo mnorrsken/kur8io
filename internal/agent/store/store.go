@@ -56,6 +56,19 @@ type Snapshot struct {
 	Policy *kur8iov1alpha1.Policy `json:"policy,omitempty"`
 	// OfflineRuns is when the agent last ran each runbook on its own.
 	OfflineRuns map[string]time.Time `json:"offlineRuns,omitempty"`
+	// OfflineReports are the offline runs not yet reported as Events. They
+	// are kept here, not in memory, because a run may reboot the node.
+	OfflineReports []OfflineReport `json:"offlineReports,omitempty"`
+}
+
+// OfflineReport is one runbook the agent ran without the API.
+type OfflineReport struct {
+	ID      string    `json:"id"`
+	Time    time.Time `json:"time"`
+	Check   string    `json:"check"`
+	Runbook string    `json:"runbook"`
+	Message string    `json:"message"`
+	Failed  bool      `json:"failed,omitempty"`
 }
 
 // Store is a Snapshot in memory and on disk.
@@ -101,6 +114,7 @@ func (s *Store) Get() Snapshot {
 		out.Policy = s.snap.Policy.DeepCopy()
 	}
 	out.OfflineRuns = maps.Clone(s.snap.OfflineRuns)
+	out.OfflineReports = slices.Clone(s.snap.OfflineReports)
 	return out
 }
 
@@ -242,4 +256,24 @@ func (s *Store) save() error {
 		return fmt.Errorf("replacing snapshot: %w", err)
 	}
 	return nil
+}
+
+// PutOfflineReport adds a report, or replaces the one with the same ID.
+func (s *Store) PutOfflineReport(r OfflineReport) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if i := slices.IndexFunc(s.snap.OfflineReports, func(o OfflineReport) bool { return o.ID == r.ID }); i >= 0 {
+		s.snap.OfflineReports[i] = r
+	} else {
+		s.snap.OfflineReports = append(s.snap.OfflineReports, r)
+	}
+	return s.save()
+}
+
+// DropOfflineReport removes a reported report.
+func (s *Store) DropOfflineReport(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.snap.OfflineReports = slices.DeleteFunc(s.snap.OfflineReports, func(o OfflineReport) bool { return o.ID == id })
+	return s.save()
 }

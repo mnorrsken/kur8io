@@ -152,6 +152,44 @@ var _ = Describe("Incident Controller", func() {
 		Expect(inc.Status.UndiagnosedReason).To(Equal(kur8iov1alpha1.UndiagnosedVerificationFailed))
 	})
 
+	It("escalates a failed remediation to the one last-resort runbook, and only once", func() {
+		withPolicy(ctx, kur8iov1alpha1.ModeSuggest)
+		readyRunbook(ctx, "rb-first", "esc-check", nil)
+		readyRunbook(ctx, "rb-last", "esc-check", func(rb *kur8iov1alpha1.Runbook) {
+			rb.Spec.LastResort, rb.Spec.Risk = true, kur8iov1alpha1.RiskHigh
+		})
+
+		By("the last resort is not a second match: the first choice is diagnosed")
+		inc := reconcileIncident(faultyIncident(ctx, "inc-esc", "esc-check", testT0))
+		Expect(inc.Status.Diagnosis.RunbookRef).To(Equal("rb-first"))
+		first := remediationOf(inc)
+
+		By("the first choice fails: a remediation of the last resort is made")
+		setRemediationPhase(first, kur8iov1alpha1.RemediationFailed)
+		inc = reconcileIncident(inc)
+		Expect(inc.Status.Phase).To(Equal(kur8iov1alpha1.IncidentDiagnosed), "history: %v", inc.Status.History)
+		Expect(inc.Status.Diagnosis.RunbookRef).To(Equal("rb-last"))
+		last := remediationOf(inc)
+		Expect(last.Name).To(Equal(first.Name + "-lr"))
+		Expect(last.Spec.RunbookRef).To(Equal("rb-last"))
+		Expect(last.Spec.Risk).To(Equal(kur8iov1alpha1.RiskHigh))
+
+		By("the last resort fails too: Undiagnosed")
+		setRemediationPhase(last, kur8iov1alpha1.RemediationFailed)
+		inc = reconcileIncident(inc)
+		Expect(inc.Status.Phase).To(Equal(kur8iov1alpha1.IncidentUndiagnosed))
+		Expect(inc.Status.UndiagnosedReason).To(Equal(kur8iov1alpha1.UndiagnosedVerificationFailed))
+	})
+
+	It("does not choose a last-resort runbook first", func() {
+		withPolicy(ctx, kur8iov1alpha1.ModeSuggest)
+		readyRunbook(ctx, "rb-only-last", "only-last-check", func(rb *kur8iov1alpha1.Runbook) {
+			rb.Spec.LastResort, rb.Spec.Risk = true, kur8iov1alpha1.RiskHigh
+		})
+		inc := reconcileIncident(faultyIncident(ctx, "inc-only-last", "only-last-check", testT0))
+		Expect(inc.Status.UndiagnosedReason).To(Equal(kur8iov1alpha1.UndiagnosedNoMatch))
+	})
+
 	It("reopens a fault that comes back, and is Undiagnosed after too many reopens", func() {
 		withPolicy(ctx, kur8iov1alpha1.ModeSuggest)
 		readyRunbook(ctx, "rb-reopen", "reopen-check", nil)

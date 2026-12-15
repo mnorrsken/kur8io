@@ -58,6 +58,7 @@ type Entry struct {
 	Remediation    string    `json:"remediation,omitempty"`
 	RemediationUID string    `json:"remediationUID,omitempty"`
 	Step           string    `json:"step,omitempty"`
+	Action         string    `json:"action,omitempty"`
 	Unit           string    `json:"unit,omitempty"`
 	DryRun         bool      `json:"dryRun,omitempty"`
 	Message        string    `json:"message,omitempty"`
@@ -153,6 +154,8 @@ func (j *Journal) Close() error {
 
 // Action is what the journal knows about one node-side step.
 type Action struct {
+	// Type is the action type of the start entry.
+	Type    string
 	Started bool
 	Ended   bool
 	// Error of the end entry; empty when the action succeeded.
@@ -198,10 +201,10 @@ func readActions(path string, out map[string]Action) error {
 		switch e.Kind {
 		case KindActionStart:
 			a := out[key]
-			a.Started = true
+			a.Started, a.Type = true, e.Action
 			out[key] = a
 		case KindActionEnd:
-			out[key] = Action{Started: true, Ended: true, Error: e.Error, Message: e.Message}
+			out[key] = Action{Type: e.Action, Started: true, Ended: true, Error: e.Error, Message: e.Message}
 		}
 	}
 	if err := sc.Err(); err != nil {

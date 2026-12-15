@@ -267,6 +267,7 @@ spec:
                         - HTTP
                         - TCP
                         - DNS
+                        - Memory
                         type: string
                       timeout:
                         default: 5s

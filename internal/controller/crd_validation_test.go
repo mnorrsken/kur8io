@@ -83,11 +83,27 @@ var _ = Describe("CRD validation", func() {
 			})
 			return r
 		}(), "a runbook with a Cordon or Drain step must have risk high"),
-		Entry("runbook: offline with risk high", func() client.Object {
+		Entry("runbook: offline with risk high, not a last resort", func() client.Object {
 			r := validRunbook("bad-offline-risk")
 			r.Spec.Offline, r.Spec.Risk = true, kur8iov1alpha1.RiskHigh
 			return r
-		}(), "an offline runbook must have risk low and only RestartSystemdUnit steps"),
+		}(), "an offline runbook must have risk low unless it is a last resort"),
+		Entry("runbook: RebootNode with risk low", func() client.Object {
+			r := validRunbook("bad-reboot-risk")
+			r.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRebootNode}
+			return r
+		}(), "a runbook with a RebootNode step must have risk high"),
+		Entry("runbook: freeMemory on another type", func() client.Object {
+			r := validRunbook("bad-free-memory")
+			r.Spec.Steps[0].Action.FreeMemory = &kur8iov1alpha1.FreeMemoryAction{MaxPods: 1}
+			return r
+		}(), "freeMemory is only allowed for type FreeMemory"),
+		Entry("runbook: FreeMemory maxPods over 5", func() client.Object {
+			r := validRunbook("bad-free-memory-max")
+			r.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionFreeMemory,
+				FreeMemory: &kur8iov1alpha1.FreeMemoryAction{MaxPods: 6}}
+			return r
+		}(), "should be less than or equal to 5"),
 		Entry("runbook: offline with a pod step", func() client.Object {
 			r := validRunbook("bad-offline-pod")
 			r.Spec.Offline = true
@@ -95,7 +111,7 @@ var _ = Describe("CRD validation", func() {
 				RestartPod: &kur8iov1alpha1.RestartPodAction{Namespace: "kube-system",
 					LabelSelector: metav1.LabelSelector{MatchLabels: map[string]string{"a": "b"}}}}
 			return r
-		}(), "an offline runbook must have risk low and only RestartSystemdUnit steps"),
+		}(), "an offline runbook may only have RestartSystemdUnit, FreeMemory and RebootNode steps"),
 		Entry("runbook: Cordon with risk low", func() client.Object {
 			r := validRunbook("bad-cordon-risk")
 			r.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionCordon}

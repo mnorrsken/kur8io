@@ -44,6 +44,7 @@ import (
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/agent/distro"
 	"github.com/mnorrsken/kur8io/internal/agent/journal"
+	"github.com/mnorrsken/kur8io/internal/agent/nodeops"
 	"github.com/mnorrsken/kur8io/internal/agent/probe"
 	"github.com/mnorrsken/kur8io/internal/agent/store"
 	"github.com/mnorrsken/kur8io/internal/agent/systemd"
@@ -279,6 +280,7 @@ type fakeUnits struct {
 	state    systemd.State
 	err      error
 	restarts []string
+	reboots  int
 }
 
 func (f *fakeUnits) State(context.Context, string) (systemd.State, error) { return f.state, f.err }
@@ -286,10 +288,14 @@ func (f *fakeUnits) Restart(_ context.Context, unit string) error {
 	f.restarts = append(f.restarts, unit)
 	return f.err
 }
+func (f *fakeUnits) Reboot(context.Context) error {
+	f.reboots++
+	return f.err
+}
 
 func TestExecutor(t *testing.T) {
 	k3s, _ := distro.Get(distro.K3s)
-	loaded := systemd.State{LoadState: "loaded", ActiveState: "active", SubState: "running"}
+	loaded := loadedUnit
 	tests := []struct {
 		name     string
 		unit     string
@@ -313,6 +319,10 @@ func TestExecutor(t *testing.T) {
 		{name: "never repeats an action started before a crash", unit: unitName, units: &fakeUnits{state: loaded},
 			journal: []journal.Entry{{Kind: journal.KindActionStart, RemediationUID: remUID, Step: stepName}},
 			phase:   kur8iov1alpha1.StepFailed, message: "the agent stopped during this action"},
+		{name: "a reboot that never wrote its end took the node down", unit: unitName, units: &fakeUnits{state: loaded},
+			journal: []journal.Entry{{Kind: journal.KindActionStart, RemediationUID: remUID, Step: stepName,
+				Action: string(kur8iov1alpha1.ActionRebootNode)}},
+			phase: kur8iov1alpha1.StepSucceeded, message: "the node went down for the reboot"},
 		{name: "reports a finished action whose status was lost", unit: unitName, units: &fakeUnits{state: loaded},
 			journal: []journal.Entry{{Kind: journal.KindActionStart, RemediationUID: remUID, Step: stepName},
 				{Kind: journal.KindActionEnd, RemediationUID: remUID, Step: stepName, Message: restarted}},
@@ -348,7 +358,7 @@ func TestExecutor(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			x := &Executor{Client: c, NodeName: nodeName, Distro: k3s, Units: tt.units, Journal: j,
+			x := &Executor{Client: c, NodeName: nodeName, Ops: &nodeops.Ops{Distro: k3s, Units: tt.units}, Journal: j,
 				Clock: clocktesting.NewFakePassiveClock(t0.Add(time.Second))}
 			req := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(rem)}
 			if _, err := x.Reconcile(ctx, req); err != nil {
@@ -384,15 +394,16 @@ func TestExecutor(t *testing.T) {
 
 func TestExecutorRestartError(t *testing.T) {
 	k3s, _ := distro.Get(distro.K3s)
-	units := &fakeUnits{state: systemd.State{LoadState: "loaded"}}
+	units := &fakeUnits{state: loadedUnit}
 	j, _ := openJournal(t)
-	x := &Executor{NodeName: nodeName, Distro: k3s, Units: units, Journal: j, Clock: clocktesting.NewFakePassiveClock(t0)}
+	x := &Executor{NodeName: nodeName, Ops: &nodeops.Ops{Distro: k3s, Units: units}, Journal: j,
+		Clock: clocktesting.NewFakePassiveClock(t0)}
 	start := metav1.NewTime(t0)
 	rem := &kur8iov1alpha1.Remediation{UID: "u"}
 	s := &kur8iov1alpha1.StepStatus{Name: stepName, Phase: kur8iov1alpha1.StepRunning, StartTime: &start}
 	spec := &kur8iov1alpha1.Step{Action: kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRestartSystemdUnit,
 		RestartSystemdUnit: &kur8iov1alpha1.RestartSystemdUnitAction{Unit: unitName}}}
-	x.Units = &failingUnits{fakeUnits: units}
+	x.Ops.Units = &failingUnits{fakeUnits: units}
 	if err := x.runStep(context.Background(), rem, s, spec); err != nil {
 		t.Fatal(err)
 	}
@@ -474,9 +485,13 @@ func TestOffline(t *testing.T) {
 		{name: "domain still soaking", change: func(_ *kur8iov1alpha1.Runbook, p *kur8iov1alpha1.Policy, _ *corev1.Node) {
 			p.Spec.SoakPeriod = nil
 		}, noted: "held: AwaitingApproval"},
-		{name: "control-plane node: quorum unknown", change: func(_ *kur8iov1alpha1.Runbook, _ *kur8iov1alpha1.Policy, n *corev1.Node) {
+		{name: "control-plane node: acts on its own node", change: func(_ *kur8iov1alpha1.Runbook, _ *kur8iov1alpha1.Policy,
+			n *corev1.Node) {
 			n.Labels = map[string]string{"node-role.kubernetes.io/control-plane": ""}
-		}, noted: "QuorumAtRisk"},
+		}, restarts: 1, noted: "ran runbook restart-kubelet without the API"},
+		{name: "only a last resort matches", change: func(rb *kur8iov1alpha1.Runbook, _ *kur8iov1alpha1.Policy, _ *corev1.Node) {
+			rb.Spec.LastResort = true
+		}, noted: "only a last-resort runbook matches"},
 		{name: "paused node", change: func(_ *kur8iov1alpha1.Runbook, _ *kur8iov1alpha1.Policy, n *corev1.Node) {
 			n.Annotations = map[string]string{"kur8io.nlforge.se/pause": "true"}
 		}, noted: "held: Paused"},
@@ -495,10 +510,11 @@ func TestOffline(t *testing.T) {
 			if err := errors.Join(st.SetRunbooks([]kur8iov1alpha1.Runbook{rb}), st.SetPolicy(pol), st.SetNode(node)); err != nil {
 				t.Fatal(err)
 			}
-			units := &fakeUnits{}
+			units := &fakeUnits{state: loadedUnit}
 			clk := clocktesting.NewFakePassiveClock(t0)
 			r := &Runner{NodeName: nodeName, Store: st, Engine: eng, Journal: j, Clock: clk,
-				Env: &probe.Env{KubeletHealthzURL: srv.URL, Distro: kubeadm, Units: units}}
+				Env: &probe.Env{KubeletHealthzURL: srv.URL, Distro: kubeadm, Units: units},
+				Ops: &nodeops.Ops{Distro: kubeadm, Units: units}}
 			chk := healthCheck(nil)
 			r.SetClient(nil)
 
@@ -511,7 +527,7 @@ func TestOffline(t *testing.T) {
 			if len(units.restarts) != tt.restarts {
 				t.Fatalf("restarts = %v, want %d", units.restarts, tt.restarts)
 			}
-			if got := journalMessages(t, dir, journal.KindOffline); !strings.Contains(got, tt.noted) {
+			if got := journalMessages(t, dir); !strings.Contains(got, tt.noted) {
 				t.Fatalf("offline journal = %q, want %q", got, tt.noted)
 			}
 			if tt.restarts == 0 {
@@ -524,7 +540,7 @@ func TestOffline(t *testing.T) {
 			if len(units.restarts) != 1 {
 				t.Fatalf("restarts = %v after the first run", units.restarts)
 			}
-			if got := journalMessages(t, dir, journal.KindOffline); !strings.Contains(got, "Cooldown") {
+			if got := journalMessages(t, dir); !strings.Contains(got, "Cooldown") {
 				t.Fatalf("offline journal = %q", got)
 			}
 
@@ -544,8 +560,8 @@ func TestOffline(t *testing.T) {
 	}
 }
 
-// journalMessages joins the messages of one kind of entry.
-func journalMessages(t *testing.T, dir, kind string) string {
+// journalMessages joins the messages of the offline journal entries.
+func journalMessages(t *testing.T, dir string) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(dir, journal.FileName))
 	if err != nil {
@@ -554,7 +570,7 @@ func journalMessages(t *testing.T, dir, kind string) string {
 	var out []string
 	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
 		var e journal.Entry
-		if err := json.Unmarshal([]byte(line), &e); err == nil && e.Kind == kind {
+		if err := json.Unmarshal([]byte(line), &e); err == nil && e.Kind == journal.KindOffline {
 			out = append(out, e.Message)
 		}
 	}
@@ -594,10 +610,11 @@ func TestOfflineAPIUnanswered(t *testing.T) {
 			return unanswered
 		},
 	})
-	units := &fakeUnits{}
+	units := &fakeUnits{state: loadedUnit}
 	clk := clocktesting.NewFakePassiveClock(t0)
 	r := &Runner{NodeName: nodeName, Store: st, Engine: eng, Journal: j, Clock: clk,
-		Env: &probe.Env{KubeletHealthzURL: srv.URL, Distro: kubeadm, Units: units}}
+		Env: &probe.Env{KubeletHealthzURL: srv.URL, Distro: kubeadm, Units: units},
+		Ops: &nodeops.Ops{Distro: kubeadm, Units: units}}
 	r.SetClient(cl)
 	faulty, healthy := healthCheck(nil), healthCheck(nil)
 	healthy.Name, healthy.Spec.FaultWhen = "always-healthy", "false"
@@ -626,9 +643,116 @@ func offlineRunbook() kur8iov1alpha1.Runbook {
 	}}
 }
 
+var loadedUnit = systemd.State{LoadState: "loaded", ActiveState: "active", SubState: "running"}
+
+// rebootRunbook is a last resort after offlineRunbook.
+func rebootRunbook() kur8iov1alpha1.Runbook {
+	rb := offlineRunbook()
+	rb.Name, rb.Spec.Risk, rb.Spec.LastResort = "reboot", kur8iov1alpha1.RiskHigh, true
+	rb.Spec.Steps = []kur8iov1alpha1.Step{{Name: "reboot", Action: kur8iov1alpha1.Action{
+		Type: kur8iov1alpha1.ActionRebootNode}}}
+	rb.Spec.Cooldown = metav1.Duration{Duration: time.Hour}
+	return rb
+}
+
 // enforcePolicy puts the node domain in enforce, with no soak.
 func enforcePolicy() *kur8iov1alpha1.Policy {
 	return &kur8iov1alpha1.Policy{Name: kur8iov1alpha1.PolicyName, Spec: kur8iov1alpha1.PolicySpec{
 		Domains:    []kur8iov1alpha1.DomainPolicy{{Name: nodeDomain, Mode: kur8iov1alpha1.ModeEnforce}},
 		SoakPeriod: &metav1.Duration{}}}
+}
+
+func TestOfflineLastResort(t *testing.T) {
+	ctx := context.Background()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "down", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	eng, err := engine.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kubeadm, _ := distro.Get(distro.Kubeadm)
+	for _, mode := range []kur8iov1alpha1.Mode{kur8iov1alpha1.ModeEnforce, kur8iov1alpha1.ModeSuggest} {
+		t.Run(string(mode), func(t *testing.T) {
+			j, dir := openJournal(t)
+			stateDir := t.TempDir()
+			st, err := store.Open(stateDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The first choice runs in enforce; suggest is set before the
+			// last resort is due.
+			pol := enforcePolicy()
+			if err := errors.Join(st.SetRunbooks([]kur8iov1alpha1.Runbook{rebootRunbook(), offlineRunbook()}), st.SetPolicy(pol),
+				st.SetNode(&corev1.Node{Name: nodeName})); err != nil {
+				t.Fatal(err)
+			}
+			units := &fakeUnits{state: loadedUnit}
+			clk := clocktesting.NewFakePassiveClock(t0)
+			r := &Runner{NodeName: nodeName, Store: st, Engine: eng, Journal: j, Clock: clk,
+				Env: &probe.Env{KubeletHealthzURL: srv.URL, Distro: kubeadm, Units: units},
+				Ops: &nodeops.Ops{HostRoot: t.TempDir(), Distro: kubeadm, Units: units}}
+			chk := healthCheck(nil)
+			r.SetClient(nil)
+			r.RunCheck(ctx, &chk, nil)
+
+			at := func(d time.Duration) {
+				clk.SetTime(t0.Add(d))
+				r.RunCheck(ctx, &chk, nil)
+			}
+			at(OfflineAfter)
+			if len(units.restarts) != 1 || units.reboots != 0 {
+				t.Fatalf("first choice: restarts %v, reboots %d", units.restarts, units.reboots)
+			}
+			at(OfflineAfter + 30*time.Second)
+			if units.reboots != 0 {
+				t.Fatal("the last resort ran within the first choice's verification window")
+			}
+			if got := journalMessages(t, dir); !strings.Contains(got, "the last resort reboot may follow") {
+				t.Fatalf("offline journal = %q", got)
+			}
+			if mode == kur8iov1alpha1.ModeSuggest {
+				pol.Spec.Domains[0].Mode = kur8iov1alpha1.ModeSuggest
+				if err := st.SetPolicy(pol); err != nil {
+					t.Fatal(err)
+				}
+			}
+			at(OfflineAfter + 2*time.Minute)
+			if mode == kur8iov1alpha1.ModeSuggest {
+				if units.reboots != 0 {
+					t.Fatal("a last resort ran in suggest without approval")
+				}
+				return
+			}
+			if units.reboots != 1 || len(units.restarts) != 1 {
+				t.Fatalf("last resort: restarts %v, reboots %d", units.restarts, units.reboots)
+			}
+			if got := journalMessages(t, dir); !strings.Contains(got,
+				"ran the last resort reboot without the API") {
+				t.Fatalf("offline journal = %q", got)
+			}
+
+			// The node comes back: the reboot's report survives in the
+			// snapshot and is posted, as is the first choice's.
+			st2, err := store.Open(stateDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n := len(st2.Get().OfflineReports); n != 2 {
+				t.Fatalf("%d offline reports kept, want 2", n)
+			}
+			r.Store = st2
+			c := newClient(t)
+			r.SetClient(c)
+			at(OfflineAfter + 3*time.Minute)
+			var evs eventsv1.EventList
+			if err := c.List(ctx, &evs); err != nil || len(evs.Items) != 2 {
+				t.Fatalf("events = %+v, %v", evs.Items, err)
+			}
+			if n := len(st2.Get().OfflineReports); n != 0 {
+				t.Fatalf("%d offline reports left after reporting", n)
+			}
+		})
+	}
 }
