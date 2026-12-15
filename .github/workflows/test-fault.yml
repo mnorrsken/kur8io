@@ -34,6 +34,13 @@ jobs:
           chmod +x ./kind
           sudo mv ./kind /usr/local/bin/kind
 
+      # The runner's default inotify limits are too low for a 4-node kind
+      # cluster: the last node's kubelet does not start and the join fails.
+      - name: Raise inotify limits
+        run: |
+          sudo sysctl -w fs.inotify.max_user_watches=524288
+          sudo sysctl -w fs.inotify.max_user_instances=512
+
       - name: Tool versions
         run: kind version && helm version && kubectl version --client
 
