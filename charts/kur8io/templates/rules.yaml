@@ -1,0 +1,10 @@
+{{- /*
+Built-in rules: every file under rules/. They only record incidents until a
+domain is moved out of observe in the cluster Policy.
+*/ -}}
+{{- if .Values.rules.enabled }}
+{{- range $path, $_ := .Files.Glob "rules/**.yaml" }}
+---
+{{ $.Files.Get $path }}
+{{- end }}
+{{- end }}

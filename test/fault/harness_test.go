@@ -1,0 +1,222 @@
+//go:build fault
+
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+// Package fault holds the fault-injection tests: each built-in rule has one
+// that installs Kuratio on a real cluster, breaks the thing the rule is
+// about, and checks that Kuratio detects it and repairs it (or, where the
+// safety rules say so, does not touch it).
+//
+// Run them with `make test-fault`, which creates a fresh kind cluster, builds
+// and loads the image, and runs this package. The tests expect that fresh
+// cluster: cooldowns and old incidents from an earlier run would change the
+// outcome. Only kind is wired up so far.
+package fault
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/tools/clientcmd"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+)
+
+const namespace = "kur8io-system"
+
+// env describes the cluster under test.
+var env struct {
+	// Cluster is the kind cluster name; nodes are its containers.
+	Cluster string
+	Context string
+	Image   string
+	Client  client.Client
+}
+
+func TestMain(m *testing.M) {
+	env.Cluster = getenv("KIND_CLUSTER", "kur8io-fault")
+	env.Context = "kind-" + env.Cluster
+	env.Image = getenv("IMG", "kur8io:fault")
+	if err := setup(); err != nil {
+		fmt.Fprintln(os.Stderr, "setup:", err)
+		os.Exit(1)
+	}
+	os.Exit(m.Run())
+}
+
+func getenv(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
+
+// setup installs the chart from the working tree with the test image, and a
+// Policy that lets the node domain act.
+func setup() error {
+	cfg, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(clientcmd.NewDefaultClientConfigLoadingRules(),
+		&clientcmd.ConfigOverrides{CurrentContext: env.Context}).ClientConfig()
+	if err != nil {
+		return err
+	}
+	s := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(s)
+	_ = kur8iov1alpha1.AddToScheme(s)
+	env.Client, err = client.New(cfg, client.Options{Scheme: s})
+	if err != nil {
+		return err
+	}
+
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		return err
+	}
+	// kind workers have no local API server: give the agents the control
+	// plane's address on the kind network.
+	cpIP, err := run("docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
+		env.Cluster+"-control-plane")
+	if err != nil {
+		return err
+	}
+	repo, tag, _ := strings.Cut(env.Image, ":")
+	if out, err := run("sh", "-c", fmt.Sprintf(
+		"kubectl --context %s create namespace %s --dry-run=client -o yaml | kubectl --context %s apply -f - && "+
+			"kubectl --context %s label namespace %s pod-security.kubernetes.io/enforce=privileged --overwrite",
+		env.Context, namespace, env.Context, env.Context, namespace)); err != nil {
+		return fmt.Errorf("%w: %s", err, out)
+	}
+	if out, err := run("kubectl", "--context", env.Context, "apply", "--server-side", "--force-conflicts",
+		"-f", filepath.Join(root, "charts", "kur8io", "crds")); err != nil {
+		return fmt.Errorf("%w: %s", err, out)
+	}
+	if out, err := run("helm", "--kube-context", env.Context, "upgrade", "--install", "kur8io",
+		filepath.Join(root, "charts", "kur8io"), "-n", namespace, "--wait", "--timeout", "5m",
+		"--set", "image.repository="+repo, "--set", "image.tag="+tag, "--set", "image.pullPolicy=Never",
+		"--set", "replicaCount=1", "--set", "apiServer.extraEndpoints={"+strings.TrimSpace(cpIP)+":6443}",
+		"--set", "manager.logLevel=debug"); err != nil {
+		return fmt.Errorf("%w: %s", err, out)
+	}
+
+	ctx := context.Background()
+	pol := &kur8iov1alpha1.Policy{Name: kur8iov1alpha1.PolicyName}
+	_, err = controllerutilCreateOrUpdate(ctx, pol, func() {
+		pol.Spec.DefaultMode = kur8iov1alpha1.ModeObserve
+		pol.Spec.Domains = []kur8iov1alpha1.DomainPolicy{{Name: "node", Mode: kur8iov1alpha1.ModeEnforce}}
+	})
+	return err
+}
+
+func controllerutilCreateOrUpdate(ctx context.Context, obj client.Object, mut func()) (bool, error) {
+	err := env.Client.Get(ctx, client.ObjectKeyFromObject(obj), obj)
+	mut()
+	if err == nil {
+		return false, env.Client.Update(ctx, obj)
+	}
+	return true, env.Client.Create(ctx, obj)
+}
+
+// run runs a command and returns its combined output.
+func run(name string, args ...string) (string, error) {
+	var out bytes.Buffer
+	cmd := exec.Command(name, args...)
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Run()
+	return out.String(), err
+}
+
+// nodeExec runs a command on a kind node.
+func nodeExec(t *testing.T, node string, args ...string) string {
+	t.Helper()
+	out, err := run("docker", append([]string{"exec", node}, args...)...)
+	if err != nil {
+		t.Fatalf("on %s: %v: %s", node, err, out)
+	}
+	return strings.TrimSpace(out)
+}
+
+// eventually polls cond until it returns true or the timeout passes.
+func eventually(t *testing.T, what string, timeout time.Duration, cond func() (bool, string)) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	last := ""
+	for time.Now().Before(deadline) {
+		ok, msg := cond()
+		if ok {
+			t.Logf("%s: %s", what, msg)
+			return
+		}
+		last = msg
+		time.Sleep(3 * time.Second)
+	}
+	t.Fatalf("%s: not within %s; last: %s", what, timeout, last)
+}
+
+// incidentFor returns the incident of a check on a node, if there is one.
+//
+//nolint:unparam // every rule's test will pass its own check
+func incidentFor(ctx context.Context, check, node string) *kur8iov1alpha1.Incident {
+	var list kur8iov1alpha1.IncidentList
+	if err := env.Client.List(ctx, &list); err != nil {
+		return nil
+	}
+	for i := range list.Items {
+		if list.Items[i].Spec.CheckRef == check && list.Items[i].Spec.NodeName == node {
+			return &list.Items[i]
+		}
+	}
+	return nil
+}
+
+// nodeReady reports the node's Ready condition.
+func nodeReady(ctx context.Context, name string) bool {
+	var n corev1.Node
+	if err := env.Client.Get(ctx, client.ObjectKey{Name: name}, &n); err != nil {
+		return false
+	}
+	for _, c := range n.Status.Conditions {
+		if c.Type == corev1.NodeReady {
+			return c.Status == corev1.ConditionTrue
+		}
+	}
+	return false
+}
+
+// dump logs the Kuratio pods' logs when a test failed.
+func dump(t *testing.T) {
+	t.Helper()
+	if !t.Failed() {
+		return
+	}
+	for _, sel := range []string{"app.kubernetes.io/component=agent", "app.kubernetes.io/name=kur8io"} {
+		out, _ := run("kubectl", "--context", env.Context, "-n", namespace, "logs", "-l", sel, "--tail=60", "--prefix")
+		t.Logf("logs %s:\n%s", sel, out)
+	}
+	out, _ := run("kubectl", "--context", env.Context, "get",
+		"incidents.kur8io.nlforge.se,remediations.kur8io.nlforge.se", "-o", "yaml")
+	t.Logf("objects:\n%s", out)
+}

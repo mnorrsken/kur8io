@@ -21,9 +21,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"strconv"
 	"sync"
 
 	sdbus "github.com/coreos/go-systemd/v22/dbus"
+	godbus "github.com/godbus/dbus/v5"
 )
 
 // State of a unit.
@@ -39,10 +42,17 @@ type Units interface {
 	Restart(ctx context.Context, unit string) error
 }
 
-// Client is Units over the system bus. The bus address comes from
-// DBUS_SYSTEM_BUS_ADDRESS, which the DaemonSet points at the host's socket.
-// It connects on first use and again after an error.
+// Client is Units over D-Bus. It talks to systemd directly on its private
+// socket when PrivateSocket exists: that needs no dbus-daemon (kind nodes
+// and minimal hosts have none) and no bus policy. Otherwise it uses the
+// system bus, whose address comes from DBUS_SYSTEM_BUS_ADDRESS, which the
+// DaemonSet points at the host's socket. It connects on first use and again
+// after an error.
 type Client struct {
+	// PrivateSocket is the path of systemd's private socket, as mounted,
+	// e.g. /host/run/systemd/private. Empty means the system bus only.
+	PrivateSocket string
+
 	mu   sync.Mutex
 	conn *sdbus.Conn
 }
@@ -53,11 +63,31 @@ func (c *Client) get(ctx context.Context) (*sdbus.Conn, error) {
 	if c.conn != nil && c.conn.Connected() {
 		return c.conn, nil
 	}
-	conn, err := sdbus.NewSystemConnectionContext(ctx)
+	var conn *sdbus.Conn
+	var err error
+	if _, serr := os.Stat(c.PrivateSocket); c.PrivateSocket != "" && serr == nil {
+		conn, err = sdbus.NewConnection(func() (*godbus.Conn, error) { return dialPrivate(ctx, c.PrivateSocket) })
+	} else {
+		conn, err = sdbus.NewSystemConnectionContext(ctx)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("connecting to systemd: %w", err)
 	}
 	c.conn = conn
+	return conn, nil
+}
+
+// dialPrivate connects to systemd's private socket. As in go-systemd, it
+// authenticates by uid and skips Hello: there is no bus daemon to greet.
+func dialPrivate(ctx context.Context, path string) (*godbus.Conn, error) {
+	conn, err := godbus.Dial("unix:path="+path, godbus.WithContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	if err := conn.Auth([]godbus.Auth{godbus.AuthExternal(strconv.Itoa(os.Getuid()))}); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
 	return conn, nil
 }
 

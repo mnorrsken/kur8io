@@ -99,6 +99,21 @@ test-e2e: setup-test-e2e manifests generate fmt vet ## Run the e2e tests. Expect
 	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) go test -tags=e2e ./test/e2e/ -v -ginkgo.v
 	$(MAKE) cleanup-test-e2e
 
+FAULT_CLUSTER ?= kur8io-fault
+FAULT_IMG ?= kur8io:fault
+
+.PHONY: test-fault
+test-fault: ## Run the fault-injection tests on a fresh kind cluster, kept afterwards for debugging.
+	@$(KIND) delete cluster --name $(FAULT_CLUSTER) >/dev/null 2>&1 || true
+	$(KIND) create cluster --name $(FAULT_CLUSTER) --config test/fault/kind.yaml
+	$(CONTAINER_TOOL) build -t $(FAULT_IMG) .
+	$(KIND) load docker-image $(FAULT_IMG) --name $(FAULT_CLUSTER)
+	KIND_CLUSTER=$(FAULT_CLUSTER) IMG=$(FAULT_IMG) go test -tags=fault ./test/fault/ -v -count=1 -timeout 30m
+
+.PHONY: cleanup-test-fault
+cleanup-test-fault: ## Delete the fault-injection kind cluster.
+	@$(KIND) delete cluster --name $(FAULT_CLUSTER)
+
 .PHONY: cleanup-test-e2e
 cleanup-test-e2e: ## Tear down the Kind cluster used for e2e tests
 	@$(KIND) delete cluster --name $(KIND_CLUSTER)

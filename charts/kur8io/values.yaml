@@ -124,3 +124,9 @@ agent:
   tolerations:
     - operator: Exists
   nodeSelector: {}
+
+# Built-in rules (Checks and Runbooks from the chart's rules/ folder). They
+# are installed in every case but act only in domains the Policy moves out of
+# observe.
+rules:
+  enabled: true

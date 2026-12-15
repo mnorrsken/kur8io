@@ -23,6 +23,7 @@ import (
 	"flag"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
@@ -122,7 +123,7 @@ func run(nodeName, stateDir, hostRoot, distribution, healthAddr, apiEndpoints st
 	if err != nil {
 		return err
 	}
-	units := &systemd.Client{}
+	units := &systemd.Client{PrivateSocket: filepath.Join(hostRoot, "run/systemd/private")}
 	defer func() { _ = units.Close() }()
 	clk := clock.RealClock{}
 	runner := &agent.Runner{
