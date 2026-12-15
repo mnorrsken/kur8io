@@ -8,6 +8,8 @@ VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  := $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 LDFLAGS := -s -w -X $(PKG)/internal/version.Version=$(VERSION) -X $(PKG)/internal/version.Commit=$(COMMIT)
 GOVULNCHECK_VERSION ?= v1.11.0
+# Trivy, the same version as the CI and release workflows.
+TRIVY ?= aquasec/trivy:0.76.2
 # YEAR defines the year value used for substituting the YEAR placeholder in the boilerplate header.
 YEAR ?= $(shell date +%Y)
 
@@ -143,6 +145,14 @@ cleanup-test-e2e: ## Tear down the Kind cluster used for e2e tests
 .PHONY: vuln
 vuln: ## Check dependencies and stdlib for known vulnerabilities.
 	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+
+.PHONY: scan
+scan: ## Trivy on the source tree and the image, as CI does (Docker).
+	$(CONTAINER_TOOL) build -q -t kur8io:scan . >/dev/null
+	$(CONTAINER_TOOL) run --rm -v $(HOME)/.cache/trivy:/root/.cache/trivy -v $(CURDIR):/src:ro $(TRIVY) fs --quiet \
+		--scanners vuln,secret --ignore-unfixed --exit-code 1 --skip-dirs /src/bin /src
+	$(CONTAINER_TOOL) run --rm -v $(HOME)/.cache/trivy:/root/.cache/trivy -v /var/run/docker.sock:/var/run/docker.sock $(TRIVY) \
+		image --quiet --scanners vuln --ignore-unfixed --exit-code 1 kur8io:scan
 
 .PHONY: verify
 verify: test lint vuln helm-lint build ## The full local gate: tests, lint, vulnerabilities, chart, build.

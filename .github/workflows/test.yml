@@ -27,3 +27,52 @@ jobs:
         run: |
           go mod tidy
           make test
+
+  trivy:
+    permissions:
+      contents: read
+    name: Trivy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      # Dependencies and secrets in the source tree. Fails on any
+      # vulnerability that has a fix; unfixed ones show in the log.
+      - name: Scan source
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret
+          skip-dirs: bin
+          ignore-unfixed: true
+          exit-code: '1'
+          version: v0.76.2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: kur8io:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # The base image and the Go binaries in it.
+      - name: Scan image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: kur8io:ci
+          scanners: vuln
+          ignore-unfixed: true
+          exit-code: '1'
+          version: v0.76.2
+          skip-setup-trivy: true
