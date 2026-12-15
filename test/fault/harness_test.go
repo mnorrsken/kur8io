@@ -48,7 +48,11 @@ import (
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 )
 
-const namespace = "kur8io-system"
+const (
+	namespace = "kur8io-system"
+	// topologyK3s is the lab VMs, reached over SSH.
+	topologyK3s = "k3s"
+)
 
 // env describes the cluster under test.
 var env struct {
@@ -57,8 +61,12 @@ var env struct {
 	Context string
 	Image   string
 	// Topology is "basic" (one control plane, test/fault/kind.yaml) or
-	// "ha" (three, test/fault/kind-ha.yaml). Each test needs one of them.
+	// "ha" (three, test/fault/kind-ha.yaml) on kind, or "k3s": the lab VMs
+	// of the ansible workspace's cluster/playbooks/k3s-lab.yml, reached over
+	// SSH. Each test needs one of them.
 	Topology string
+	// NodeIPs maps node names to addresses, for SSH on k3s.
+	NodeIPs map[string]string
 	// ControlPlanes are the control-plane node names, in kind's order.
 	ControlPlanes []string
 	Client        client.Client
@@ -69,6 +77,9 @@ func TestMain(m *testing.M) {
 	env.Context = "kind-" + env.Cluster
 	env.Image = getenv("IMG", "kur8io:fault")
 	env.Topology = getenv("FAULT_TOPOLOGY", "basic")
+	if env.Topology == topologyK3s {
+		env.Context = "default"
+	}
 	if err := setup(); err != nil {
 		fmt.Fprintln(os.Stderr, "setup:", err)
 		os.Exit(1)
@@ -86,6 +97,11 @@ func getenv(k, def string) string {
 // setup installs the chart from the working tree with the test image, and a
 // Policy that lets the node domain act.
 func setup() error {
+	if env.Topology == topologyK3s {
+		if err := k3sKubeconfig(); err != nil {
+			return err
+		}
+	}
 	cfg, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(clientcmd.NewDefaultClientConfigLoadingRules(),
 		&clientcmd.ConfigOverrides{CurrentContext: env.Context}).ClientConfig()
 	if err != nil {
@@ -103,11 +119,77 @@ func setup() error {
 	if err != nil {
 		return err
 	}
+	extra, err := extraEndpoints()
+	if err != nil {
+		return err
+	}
+	// One controller is enough on one control plane; HA runs the chart's
+	// default of two, so a leader can fail over.
+	replicas := "1"
+	if len(env.ControlPlanes) > 1 {
+		replicas = "2"
+	}
+	if err := install(root, extra, replicas); err != nil {
+		return err
+	}
+
+	ctx := context.Background()
+	pol := &kur8iov1alpha1.Policy{Name: kur8iov1alpha1.PolicyName}
+	_, err = controllerutilCreateOrUpdate(ctx, pol, func() {
+		pol.Spec.DefaultMode = kur8iov1alpha1.ModeObserve
+		pol.Spec.Domains = []kur8iov1alpha1.DomainPolicy{{Name: "node", Mode: kur8iov1alpha1.ModeEnforce}}
+	})
+	return err
+}
+
+// k3sKubeconfig reads the lab server's kubeconfig over SSH, points it at the
+// server's address and makes it the one kubectl, helm and the client use.
+func k3sKubeconfig() error {
+	server := getenv("K3S_LAB_SERVER", "10.10.0.20")
+	out, err := sshRun(server, "cat", "/etc/rancher/k3s/k3s.yaml")
+	if err != nil {
+		return fmt.Errorf("reading the kubeconfig from %s: %w: %s", server, err, out)
+	}
+	f, err := os.CreateTemp("", "kur8io-fault-k3s-*.yaml")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := f.WriteString(strings.ReplaceAll(out, "https://127.0.0.1:6443", "https://"+server+":6443")); err != nil {
+		return err
+	}
+	return os.Setenv("KUBECONFIG", f.Name())
+}
+
+// extraEndpoints lists the API servers the agents may use besides the local
+// one, and records the control planes (and on k3s the node addresses).
+func extraEndpoints() ([]string, error) {
+	if env.Topology == topologyK3s {
+		var nodes corev1.NodeList
+		if err := env.Client.List(context.Background(), &nodes); err != nil {
+			return nil, err
+		}
+		env.NodeIPs = map[string]string{}
+		for _, n := range nodes.Items {
+			for _, a := range n.Status.Addresses {
+				if a.Type == corev1.NodeInternalIP {
+					env.NodeIPs[n.Name] = a.Address
+				}
+			}
+			if _, ok := n.Labels["node-role.kubernetes.io/control-plane"]; ok {
+				env.ControlPlanes = append(env.ControlPlanes, n.Name)
+			}
+		}
+		// Agents on k3s agent nodes reach the API through k3s-agent's own
+		// load balancer on 6444, which stops with the unit; the server's
+		// address is the way around it.
+		return []string{getenv("K3S_LAB_SERVER", "10.10.0.20") + ":6443"}, nil
+	}
 	// kind workers have no local API server: give the agents the control
 	// planes' addresses on the kind network.
 	nodes, err := run("kind", "get", "nodes", "--name", env.Cluster)
 	if err != nil {
-		return fmt.Errorf("%w: %s", err, nodes)
+		return nil, fmt.Errorf("%w: %s", err, nodes)
 	}
 	var extra []string
 	for n := range strings.FieldsSeq(nodes) {
@@ -116,19 +198,19 @@ func setup() error {
 		}
 		ip, err := run("docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", n)
 		if err != nil {
-			return fmt.Errorf("%w: %s", err, ip)
+			return nil, fmt.Errorf("%w: %s", err, ip)
 		}
 		env.ControlPlanes = append(env.ControlPlanes, n)
 		extra = append(extra, strings.TrimSpace(ip)+":6443")
 	}
 	slices.Sort(env.ControlPlanes)
 	slices.Sort(extra)
-	// One controller is enough on one control plane; HA runs the chart's
-	// default of two, so a leader can fail over.
-	replicas := "1"
-	if len(env.ControlPlanes) > 1 {
-		replicas = "2"
-	}
+	return extra, nil
+}
+
+// install applies the CRDs and installs the chart from the working tree with
+// the test image.
+func install(root string, extra []string, replicas string) error {
 	repo, tag, _ := strings.Cut(env.Image, ":")
 	if out, err := run("sh", "-c", fmt.Sprintf(
 		"kubectl --context %s create namespace %s --dry-run=client -o yaml | kubectl --context %s apply -f - && "+
@@ -140,21 +222,22 @@ func setup() error {
 		"-f", filepath.Join(root, "charts", "kur8io", "crds")); err != nil {
 		return fmt.Errorf("%w: %s", err, out)
 	}
-	if out, err := run("helm", "--kube-context", env.Context, "upgrade", "--install", "kur8io",
-		filepath.Join(root, "charts", "kur8io"), "-n", namespace, "--wait", "--timeout", "5m",
-		"--set", "image.repository="+repo, "--set", "image.tag="+tag, "--set", "image.pullPolicy=Never",
-		"--set", "replicaCount="+replicas, "--set", "apiServer.extraEndpoints={"+strings.Join(extra, ",")+"}",
-		"--set", "manager.logLevel=debug"); err != nil {
+	args := []string{"--kube-context", env.Context, "upgrade", "--install", "kur8io",
+		filepath.Join(root, "charts", "kur8io"), "-n", namespace, "--wait", "--timeout", "5m"}
+	values := []string{"image.repository=" + repo, "image.tag=" + tag, "image.pullPolicy=Never",
+		"replicaCount=" + replicas, "apiServer.extraEndpoints={" + strings.Join(extra, ",") + "}",
+		"manager.logLevel=debug"}
+	if env.Topology == topologyK3s {
+		// Mounts k3s's own CNI folder too.
+		values = append(values, "agent.distribution=k3s")
+	}
+	for _, v := range values {
+		args = append(args, "--set", v)
+	}
+	if out, err := run("helm", args...); err != nil {
 		return fmt.Errorf("%w: %s", err, out)
 	}
-
-	ctx := context.Background()
-	pol := &kur8iov1alpha1.Policy{Name: kur8iov1alpha1.PolicyName}
-	_, err = controllerutilCreateOrUpdate(ctx, pol, func() {
-		pol.Spec.DefaultMode = kur8iov1alpha1.ModeObserve
-		pol.Spec.Domains = []kur8iov1alpha1.DomainPolicy{{Name: "node", Mode: kur8iov1alpha1.ModeEnforce}}
-	})
-	return err
+	return nil
 }
 
 func controllerutilCreateOrUpdate(ctx context.Context, obj client.Object, mut func()) (bool, error) {
@@ -175,10 +258,32 @@ func run(name string, args ...string) (string, error) {
 	return out.String(), err
 }
 
-// nodeExec runs a command on a kind node.
+// onNode runs a command as root on a node: docker exec on kind, SSH on k3s.
+func onNode(node string, args ...string) (string, error) {
+	if env.Topology == topologyK3s {
+		ip, ok := env.NodeIPs[node]
+		if !ok {
+			return "", fmt.Errorf("no address for node %s", node)
+		}
+		return sshRun(ip, args...)
+	}
+	return run("docker", append([]string{"exec", node}, args...)...)
+}
+
+// sshRun runs a command with sudo on a lab VM.
+func sshRun(host string, args ...string) (string, error) {
+	quoted := make([]string, len(args))
+	for i, a := range args {
+		quoted[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+	}
+	return run("ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new",
+		getenv("K3S_LAB_USER", "ubuntu")+"@"+host, "sudo "+strings.Join(quoted, " "))
+}
+
+// nodeExec runs a command on a node and fails the test if it fails.
 func nodeExec(t *testing.T, node string, args ...string) string {
 	t.Helper()
-	out, err := run("docker", append([]string{"exec", node}, args...)...)
+	out, err := onNode(node, args...)
 	if err != nil {
 		t.Fatalf("on %s: %v: %s", node, err, out)
 	}

@@ -60,8 +60,8 @@ func TestKubeletStoppedWithCNIDown(t *testing.T) {
 	nodeExec(t, worker, "sh", "-c", "cp "+kindCNIConfig+" /root/cni.conflist && rm "+kindCNIConfig)
 	t.Cleanup(func() {
 		// A new file, not a rename: containerd only reloads on a write.
-		_, _ = run("docker", "exec", worker, "sh", "-c", "cp /root/cni.conflist "+kindCNIConfig)
-		_, _ = run("docker", "exec", worker, "systemctl", "start", "kubelet")
+		_, _ = onNode(worker, "sh", "-c", "cp /root/cni.conflist "+kindCNIConfig)
+		_, _ = onNode(worker, "systemctl", "start", "kubelet")
 		eventually(t, "worker ready again", 3*time.Minute, func() (bool, string) {
 			return nodeReady(ctx, worker), readyWord(nodeReady(ctx, worker))
 		})
@@ -74,7 +74,7 @@ func TestKubeletStoppedWithCNIDown(t *testing.T) {
 	nodeExec(t, worker, "systemctl", "stop", "kubelet")
 	stopped := time.Now()
 
-	waitKubeletRepaired(ctx, t, worker, stopped, 4*time.Minute)
+	waitKubeletRepaired(ctx, t, worker, "kubelet", stopped, 4*time.Minute)
 	eventually(t, "CNI still down after the fix", time.Minute, func() (bool, string) {
 		msg := readyMessage(ctx, worker)
 		return strings.Contains(msg, "network not ready"), msg

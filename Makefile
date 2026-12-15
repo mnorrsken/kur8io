@@ -118,6 +118,19 @@ test-fault-ha: ## Run the fault-injection tests that need three control planes, 
 	$(KIND) load docker-image $(FAULT_IMG) --name $(FAULT_CLUSTER)-ha
 	KIND_CLUSTER=$(FAULT_CLUSTER)-ha FAULT_TOPOLOGY=ha IMG=$(FAULT_IMG) go test -tags=fault ./test/fault/ -v -count=1 -timeout 30m
 
+K3S_LAB_SERVER ?= 10.10.0.20
+K3S_LAB_HOSTS ?= 10.10.0.20 10.10.0.21
+K3S_LAB_USER ?= ubuntu
+
+.PHONY: test-fault-k3s
+test-fault-k3s: ## Run the k3s fault tests on the lab VMs. Reset them first: bin/ansible-run cluster k3s-lab --tags reset (ansible workspace).
+	$(CONTAINER_TOOL) build --platform linux/amd64 -t $(FAULT_IMG) .
+	for h in $(K3S_LAB_HOSTS); do \
+		$(CONTAINER_TOOL) save $(FAULT_IMG) | ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new $(K3S_LAB_USER)@$$h sudo k3s ctr images import - || exit 1; \
+	done
+	FAULT_TOPOLOGY=k3s K3S_LAB_SERVER=$(K3S_LAB_SERVER) K3S_LAB_USER=$(K3S_LAB_USER) IMG=$(FAULT_IMG) \
+		go test -tags=fault ./test/fault/ -v -count=1 -timeout 30m
+
 .PHONY: cleanup-test-fault
 cleanup-test-fault: ## Delete the fault-injection kind clusters.
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER)

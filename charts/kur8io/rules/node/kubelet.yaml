@@ -5,7 +5,10 @@
 # and, on k3s, by node role; the evidence says which applies. Restarting the
 # kubelet leaves running pods alone.
 #
-# Fault test: test/fault/kubelet_test.go (kind). k3s is not yet covered.
+# Fault tests: test/fault/kubelet_test.go, cni_test.go, apiserver_test.go
+# (kind: kubelet.service) and k3s_test.go (k3s lab VMs: k3s-agent.service).
+# The k3s server runbook has none: with one server, stopping k3s stops the
+# API, and acting without the API is an open question.
 apiVersion: kur8io.nlforge.se/v1alpha1
 kind: Check
 metadata:

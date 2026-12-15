@@ -66,24 +66,24 @@ func TestKubeletStoppedWithOneAPIServerDown(t *testing.T) {
 	})
 	nodeExec(t, cp, "sh", "-c", "cp "+apiServerManifest+" /root/kube-apiserver.yaml && rm "+apiServerManifest)
 	t.Cleanup(func() {
-		_, _ = run("docker", "exec", cp, "cp", "/root/kube-apiserver.yaml", apiServerManifest)
-		_, _ = run("docker", "exec", worker, "systemctl", "start", "kubelet")
+		_, _ = onNode(cp, "cp", "/root/kube-apiserver.yaml", apiServerManifest)
+		_, _ = onNode(worker, "systemctl", "start", "kubelet")
 		eventually(t, "API server back on "+cp, 3*time.Minute, func() (bool, string) {
-			out, err := run("docker", "exec", cp, "curl", "-sk", "https://127.0.0.1:6443/livez")
+			out, err := onNode(cp, "curl", "-sk", "https://127.0.0.1:6443/livez")
 			return err == nil && strings.TrimSpace(out) == "ok", out
 		})
 	})
 	eventually(t, "API server down on "+cp, 2*time.Minute, func() (bool, string) {
-		out, err := run("docker", "exec", cp, "curl", "-sk", "--max-time", "2", "https://127.0.0.1:6443/livez")
+		out, err := onNode(cp, "curl", "-sk", "--max-time", "2", "https://127.0.0.1:6443/livez")
 		return err != nil, out
 	})
 
 	nodeExec(t, worker, "systemctl", "stop", "kubelet")
 	stopped := time.Now()
 
-	waitKubeletRepaired(ctx, t, worker, stopped, 5*time.Minute)
+	waitKubeletRepaired(ctx, t, worker, "kubelet", stopped, 5*time.Minute)
 	// The API server must still be down: otherwise this proved nothing.
-	if out, err := run("docker", "exec", cp, "curl", "-sk", "--max-time", "2", "https://127.0.0.1:6443/livez"); err == nil {
+	if out, err := onNode(cp, "curl", "-sk", "--max-time", "2", "https://127.0.0.1:6443/livez"); err == nil {
 		t.Fatalf("API server on %s is back (%s); the fault was not in place", cp, out)
 	}
 	leader, id := leaderNode(ctx)
