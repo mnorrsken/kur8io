@@ -623,6 +623,10 @@ func (in *Notification) DeepCopy() *Notification {
 func (in *NotificationStatus) DeepCopyInto(out *NotificationStatus) {
 	*out = *in
 	in.Since.DeepCopyInto(&out.Since)
+	if in.EndTime != nil {
+		in, out := &in.EndTime, &out.EndTime
+		*out = (*in).DeepCopy()
+	}
 	if in.WebhookSentTime != nil {
 		in, out := &in.WebhookSentTime, &out.WebhookSentTime
 		*out = (*in).DeepCopy()

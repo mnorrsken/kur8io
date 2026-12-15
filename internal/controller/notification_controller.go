@@ -24,6 +24,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
@@ -52,6 +53,9 @@ const (
 	// ResolveGiveUp is how long Kuratio keeps trying to deliver the notice
 	// that an incident is over.
 	ResolveGiveUp = time.Hour
+	// HeldNotifyAfter is how long the safety gate may hold a remediation
+	// before Kuratio tells a human.
+	HeldNotifyAfter = 30 * time.Minute
 )
 
 // Event reasons of the notifier.
@@ -95,6 +99,7 @@ type NotificationReconciler struct {
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=incidents,verbs=get;list;watch
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=incidents/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=policies;runbooks;checks,verbs=get;list;watch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=remediations,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=events;services,verbs=get;list;watch
 // +kubebuilder:rbac:groups=discovery.k8s.io,resources=endpointslices,verbs=get;list;watch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
@@ -106,8 +111,13 @@ func (r *NotificationReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	st := &inc.Status
-	if st.Phase != kur8iov1alpha1.IncidentUndiagnosed && st.Notification == nil {
-		return ctrl.Result{}, nil
+	now := r.Clock.Now()
+	held, wait, err := r.held(ctx, &inc, now)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if st.Phase != kur8iov1alpha1.IncidentUndiagnosed && st.Notification == nil && held == nil {
+		return ctrl.Result{RequeueAfter: wait}, nil
 	}
 	pol, err := getPolicy(ctx, r.Client)
 	if err != nil {
@@ -118,10 +128,12 @@ func (r *NotificationReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		cfg = pol.Spec.Notification
 	}
 
-	now := r.Clock.Now()
 	base := inc.DeepCopy()
 	var after time.Duration
-	if st.Phase == kur8iov1alpha1.IncidentUndiagnosed {
+	// A notice about something else is resolved first; the status write
+	// brings the incident back for the new one.
+	switch {
+	case st.Phase == kur8iov1alpha1.IncidentUndiagnosed && (st.Notification == nil || st.Notification.Remediation == ""):
 		since := episodeStart(st, now)
 		if st.Bundle == nil || st.Bundle.CollectedTime.Time.Before(since) {
 			st.Bundle = r.Collector.Collect(ctx, &inc, now)
@@ -129,9 +141,19 @@ func (r *NotificationReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		if st.Notification == nil || !st.Notification.Since.Time.Equal(since) {
 			st.Notification = &kur8iov1alpha1.NotificationStatus{Since: metav1.NewTime(since)}
 		}
-		after = r.fire(ctx, &inc, cfg, now)
-	} else {
+		n := notify.Notice{Status: notify.StatusUndiagnosed, Incident: &inc, Since: since}
+		after = r.fire(ctx, &inc, cfg, now, n)
+	case st.Phase != kur8iov1alpha1.IncidentUndiagnosed && held != nil &&
+		(st.Notification == nil || st.Notification.Remediation == held.Name):
+		if st.Notification == nil {
+			st.Notification = &kur8iov1alpha1.NotificationStatus{Since: held.CreationTimestamp, Remediation: held.Name}
+		}
+		after = r.fire(ctx, &inc, cfg, now, heldNotice(&inc, held))
+	default:
 		after = r.resolved(ctx, &inc, cfg, now)
+	}
+	if wait > 0 && (after == 0 || wait < after) {
+		after = wait
 	}
 
 	if !equality.Semantic.DeepEqual(base.Status, inc.Status) {
@@ -143,12 +165,45 @@ func (r *NotificationReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	return ctrl.Result{RequeueAfter: after}, nil
 }
 
-// fire sends the Undiagnosed notices that are due and returns when to come
-// back.
+// held returns the incident's current remediation if the safety gate has
+// held it for HeldNotifyAfter. If it is held but not for that long yet, it
+// returns how long until it is.
+func (r *NotificationReconciler) held(ctx context.Context, inc *kur8iov1alpha1.Incident,
+	now time.Time) (*kur8iov1alpha1.Remediation, time.Duration, error) {
+	name := inc.Status.RemediationRef
+	if name == "" {
+		return nil, 0, nil
+	}
+	var rem kur8iov1alpha1.Remediation
+	if err := r.Get(ctx, client.ObjectKey{Name: name}, &rem); err != nil {
+		return nil, 0, client.IgnoreNotFound(err)
+	}
+	switch rem.Status.Phase {
+	case "", kur8iov1alpha1.RemediationPending, kur8iov1alpha1.RemediationAwaitingApproval:
+	default:
+		return nil, 0, nil
+	}
+	due := rem.CreationTimestamp.Add(HeldNotifyAfter)
+	if now.Before(due) {
+		return nil, due.Sub(now), nil
+	}
+	return &rem, 0, nil
+}
+
+// heldNotice is the notice about a held remediation: the gate's reason and
+// findings are on its Progressing condition.
+func heldNotice(inc *kur8iov1alpha1.Incident, rem *kur8iov1alpha1.Remediation) notify.Notice {
+	n := notify.Notice{Status: notify.StatusHeld, Incident: inc, Since: rem.CreationTimestamp.Time, Remediation: rem.Name}
+	if c := meta.FindStatusCondition(rem.Status.Conditions, kur8iov1alpha1.ConditionProgressing); c != nil {
+		n.Reason, n.Message = c.Reason, c.Message
+	}
+	return n
+}
+
+// fire sends the notices that are due and returns when to come back.
 func (r *NotificationReconciler) fire(ctx context.Context, inc *kur8iov1alpha1.Incident,
-	cfg kur8iov1alpha1.Notification, now time.Time) time.Duration {
+	cfg kur8iov1alpha1.Notification, now time.Time, n notify.Notice) time.Duration {
 	ns := inc.Status.Notification
-	n := notify.Notice{Status: notify.StatusUndiagnosed, Incident: inc, Since: ns.Since.Time}
 	var errs []error
 	var sent []string
 	var after time.Duration
@@ -186,19 +241,29 @@ func (r *NotificationReconciler) fire(ctx context.Context, inc *kur8iov1alpha1.I
 	return r.settle(inc, errs, sent, after)
 }
 
-// resolved sends the notices that the incident is no longer Undiagnosed to
-// the channels that got the first one, then clears the notification.
+// resolved sends the notices that the incident is no longer Undiagnosed, or
+// the remediation no longer held, to the channels that got the first one,
+// then clears the notification.
 func (r *NotificationReconciler) resolved(ctx context.Context, inc *kur8iov1alpha1.Incident,
 	cfg kur8iov1alpha1.Notification, now time.Time) time.Duration {
 	ns := inc.Status.Notification
-	if left := lastChange(&inc.Status); !left.IsZero() && now.Sub(left) > ResolveGiveUp {
+	left := lastChange(&inc.Status)
+	if ns.Remediation != "" {
+		// The incident's phase need not change when a hold ends.
+		if ns.EndTime == nil {
+			t := metav1.NewTime(now)
+			ns.EndTime = &t
+		}
+		left = ns.EndTime.Time
+	}
+	if !left.IsZero() && now.Sub(left) > ResolveGiveUp {
 		r.event(inc, corev1.EventTypeWarning, EventNotificationFailed,
 			"gave up sending the resolved notice after "+ResolveGiveUp.String()+": "+ns.LastError)
 		inc.Status.Notification = nil
 		r.forget(inc.UID)
 		return 0
 	}
-	n := notify.Notice{Status: notify.StatusResolved, Incident: inc, Since: ns.Since.Time}
+	n := notify.Notice{Status: notify.StatusResolved, Incident: inc, Since: ns.Since.Time, Remediation: ns.Remediation}
 	var errs []error
 	if ns.WebhookSentTime != nil && cfg.WebhookURL != nil {
 		if err := r.webhook(ctx, cfg.WebhookURL, n); err != nil {
@@ -310,10 +375,13 @@ func lastChange(st *kur8iov1alpha1.IncidentStatus) time.Time {
 	return time.Time{}
 }
 
-// SetupWithManager watches incidents, and the Policy for changed channels.
+// SetupWithManager watches incidents, their remediations, and the Policy for
+// changed channels.
 func (r *NotificationReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&kur8iov1alpha1.Incident{}).
+		Watches(&kur8iov1alpha1.Remediation{}, handler.EnqueueRequestForOwner(mgr.GetScheme(), mgr.GetRESTMapper(),
+			&kur8iov1alpha1.Incident{}, handler.OnlyControllerOwner())).
 		Watches(&kur8iov1alpha1.Policy{}, handler.EnqueueRequestsFromMapFunc(r.notifiable)).
 		Named("notification").
 		Complete(r)

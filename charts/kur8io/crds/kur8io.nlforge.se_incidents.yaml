@@ -360,13 +360,28 @@ spec:
                       posted again every minute while the incident is Undiagnosed.
                     format: date-time
                     type: string
+                  endTime:
+                    description: |-
+                      endTime is when Kuratio first saw that the reason for the notice was
+                      over. Kuratio stops trying to send the resolved notice an hour later.
+                    format: date-time
+                    type: string
                   lastError:
                     description: lastError is the last delivery error, empty after
                       a success.
                     maxLength: 1024
                     type: string
+                  remediation:
+                    description: |-
+                      remediation is set when the notice is about this remediation, held by
+                      the safety gate for too long, instead of the incident being
+                      Undiagnosed.
+                    maxLength: 253
+                    type: string
                   since:
-                    description: since is when the Undiagnosed episode began.
+                    description: |-
+                      since is when the Undiagnosed episode began, or when the held
+                      remediation was created.
                     format: date-time
                     type: string
                   webhookSentTime:

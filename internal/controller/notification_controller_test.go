@@ -27,6 +27,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clocktesting "k8s.io/utils/clock/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -35,6 +36,7 @@ import (
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/bundle"
 	"github.com/mnorrsken/kur8io/internal/notify"
+	"github.com/mnorrsken/kur8io/internal/safety"
 )
 
 // sink records what a webhook or Alertmanager received.
@@ -229,6 +231,57 @@ var _ = Describe("Notification Controller", func() {
 		Expect(hook.got()[1]).To(ContainSubstring(`"status":"resolved"`))
 		Expect(am.got()).To(HaveLen(3))
 		Expect(am.got()[2]).To(ContainSubstring(`"endsAt":"` + end.Format(time.RFC3339)))
+	})
+
+	It("notifies when the gate has held a remediation for 30 minutes, then when the hold ends", func() {
+		withChannels()
+		inc := faultyIncident(ctx, "notify-held", "kubelet-healthz", testT0)
+		rem := &kur8iov1alpha1.Remediation{
+			Name: "notify-held-rem",
+			Spec: kur8iov1alpha1.RemediationSpec{IncidentRef: inc.Name, RunbookRef: "rb", RunbookGeneration: 1,
+				Risk: kur8iov1alpha1.RiskLow, Target: inc.Spec.Target, NodeName: inc.Spec.NodeName},
+		}
+		create(ctx, rem)
+		rem.Status.Phase = kur8iov1alpha1.RemediationPending
+		meta.SetStatusCondition(&rem.Status.Conditions, metav1.Condition{Type: kur8iov1alpha1.ConditionProgressing,
+			Status: metav1.ConditionFalse, Reason: string(safety.ReasonQuorum), Message: "without it 0 of 1 members are healthy"})
+		Expect(k8sClient.Status().Update(ctx, rem)).To(Succeed())
+		inc.Status.RemediationRef = rem.Name
+		Expect(k8sClient.Status().Update(ctx, inc)).To(Succeed())
+		created := rem.CreationTimestamp.Time
+
+		By("waiting until the remediation has been held for 30 minutes")
+		clk.SetTime(created.Add(10 * time.Minute))
+		Expect(reconcileOnce(inc)).To(Equal(20 * time.Minute))
+		Expect(inc.Status.Notification).To(BeNil())
+		Expect(hook.got()).To(BeEmpty())
+
+		By("notifying both channels")
+		clk.SetTime(created.Add(31 * time.Minute))
+		Expect(reconcileOnce(inc)).To(Equal(AlertResend))
+		Expect(inc.Status.Notification.Remediation).To(Equal(rem.Name))
+		Expect(hook.got()).To(HaveLen(1))
+		var p notify.Payload
+		Expect(json.Unmarshal([]byte(strings.TrimPrefix(hook.got()[0], "/hook ")), &p)).To(Succeed())
+		Expect(p.Status).To(Equal(notify.StatusHeld))
+		Expect(p.Remediation).To(Equal(rem.Name))
+		Expect(p.Reason).To(Equal(string(safety.ReasonQuorum)))
+		Expect(p.Message).To(ContainSubstring("0 of 1 members"))
+		Expect(am.got()).To(HaveLen(1))
+		Expect(am.got()[0]).To(ContainSubstring(notify.AlertNameHeld))
+
+		By("announcing the end when the remediation runs")
+		rem.Status.Phase = kur8iov1alpha1.RemediationRunning
+		Expect(k8sClient.Status().Update(ctx, rem)).To(Succeed())
+		end := created.Add(40 * time.Minute)
+		clk.SetTime(end)
+		Expect(reconcileOnce(inc)).To(BeZero())
+		Expect(inc.Status.Notification).To(BeNil())
+		Expect(hook.got()).To(HaveLen(2))
+		Expect(hook.got()[1]).To(ContainSubstring(`"status":"resolved"`))
+		Expect(am.got()).To(HaveLen(2))
+		Expect(am.got()[1]).To(ContainSubstring(notify.AlertNameHeld))
+		Expect(am.got()[1]).To(ContainSubstring(`"endsAt":"` + end.UTC().Format(time.RFC3339)))
 	})
 
 	It("retries a failed delivery and records the error", func() {

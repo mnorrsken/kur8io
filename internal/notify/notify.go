@@ -36,11 +36,16 @@ const Version = "kur8io.nlforge.se/v1alpha1"
 // Statuses of a notice.
 const (
 	StatusUndiagnosed = "undiagnosed"
+	StatusHeld        = "held"
 	StatusResolved    = "resolved"
 )
 
-// AlertName is the alertname label of Kuratio's alerts.
-const AlertName = "KuratioUndiagnosed"
+// Alert names: an Undiagnosed incident, and a remediation the safety gate
+// has held for too long.
+const (
+	AlertName     = "KuratioUndiagnosed"
+	AlertNameHeld = "KuratioRemediationHeld"
+)
 
 // DefaultTimeout bounds one delivery.
 const DefaultTimeout = 10 * time.Second
@@ -49,8 +54,14 @@ const DefaultTimeout = 10 * time.Second
 type Notice struct {
 	Status   string
 	Incident *kur8iov1alpha1.Incident
-	// Since is when the Undiagnosed episode began.
+	// Since is when the Undiagnosed episode began, or when the held
+	// remediation was created.
 	Since time.Time
+	// Remediation is set for a notice about a held remediation, and so are
+	// Reason and Message: the gate's reason and findings.
+	Remediation string
+	Reason      string
+	Message     string
 }
 
 // Sender delivers notices over HTTP.
@@ -105,6 +116,10 @@ func NewPayload(n Notice) Payload {
 	if n.Status == StatusUndiagnosed {
 		p.Bundle = st.Bundle
 	}
+	if n.Remediation != "" {
+		p.Remediation, p.Reason, p.Message = n.Remediation, n.Reason, n.Message
+		p.Command = "kubectl get remediation.kur8io.nlforge.se " + n.Remediation + " -o yaml"
+	}
 	return p
 }
 
@@ -144,19 +159,28 @@ func (s *Sender) Alert(ctx context.Context, baseURL string, n Notice, endsAt tim
 	if inc.Spec.NodeName != "" {
 		labels["node"] = inc.Spec.NodeName
 	}
-	if r := inc.Status.UndiagnosedReason; r != "" {
+	if r := inc.Status.UndiagnosedReason; r != "" && n.Remediation == "" {
 		labels["reason"] = string(r)
 	}
+	annotations := map[string]string{
+		"summary": fmt.Sprintf("Kuratio cannot handle %s %s (check %s)",
+			strings.ToLower(inc.Spec.Target.Kind), inc.Spec.Target.Name, inc.Spec.CheckRef),
+		"description": lastMessage(inc),
+		"command":     "kubectl get incident.kur8io.nlforge.se " + inc.Name + " -o yaml",
+	}
+	if n.Remediation != "" {
+		// No reason label: the resolved notice must carry the same labels.
+		labels["alertname"], labels["remediation"] = AlertNameHeld, n.Remediation
+		annotations["summary"] = fmt.Sprintf("Kuratio's repair of %s %s is held by the safety gate (%s)",
+			strings.ToLower(inc.Spec.Target.Kind), inc.Spec.Target.Name, n.Reason)
+		annotations["description"] = n.Message
+		annotations["command"] = "kubectl get remediation.kur8io.nlforge.se " + n.Remediation + " -o yaml"
+	}
 	a := alert{
-		Labels: labels,
-		Annotations: map[string]string{
-			"summary": fmt.Sprintf("Kuratio cannot handle %s %s (check %s)",
-				strings.ToLower(inc.Spec.Target.Kind), inc.Spec.Target.Name, inc.Spec.CheckRef),
-			"description": lastMessage(inc),
-			"command":     "kubectl get incident.kur8io.nlforge.se " + inc.Name + " -o yaml",
-		},
-		StartsAt: n.Since.UTC(),
-		EndsAt:   endsAt.UTC(),
+		Labels:      labels,
+		Annotations: annotations,
+		StartsAt:    n.Since.UTC(),
+		EndsAt:      endsAt.UTC(),
 	}
 	body, err := json.Marshal([]alert{a})
 	if err != nil {

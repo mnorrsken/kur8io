@@ -162,9 +162,22 @@ type BundleEvent struct {
 
 // NotificationStatus records the notices sent for one Undiagnosed episode.
 type NotificationStatus struct {
-	// since is when the Undiagnosed episode began.
+	// since is when the Undiagnosed episode began, or when the held
+	// remediation was created.
 	// +required
 	Since metav1.Time `json:"since"`
+
+	// remediation is set when the notice is about this remediation, held by
+	// the safety gate for too long, instead of the incident being
+	// Undiagnosed.
+	// +optional
+	// +kubebuilder:validation:MaxLength=253
+	Remediation string `json:"remediation,omitempty"`
+
+	// endTime is when Kuratio first saw that the reason for the notice was
+	// over. Kuratio stops trying to send the resolved notice an hour later.
+	// +optional
+	EndTime *metav1.Time `json:"endTime,omitempty"`
 
 	// webhookSentTime is when the webhook accepted the notice.
 	// +optional
