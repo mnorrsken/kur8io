@@ -76,6 +76,7 @@ type IncidentReconciler struct {
 }
 
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=incidents,verbs=get;list;watch;create
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=checks,verbs=get;list;watch
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=incidents/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=remediations,verbs=get;list;watch;create
 // Setting an incident as the remediation's controller owner needs update on
@@ -117,6 +118,9 @@ func (r *IncidentReconciler) step(ctx context.Context, inc *kur8iov1alpha1.Incid
 		if !st.FaultPresent {
 			return nil
 		}
+		if wait, err := r.pending(ctx, inc, now); err != nil || wait {
+			return err
+		}
 		if !r.reopen(inc, now) {
 			return nil
 		}
@@ -126,6 +130,9 @@ func (r *IncidentReconciler) step(ctx context.Context, inc *kur8iov1alpha1.Incid
 		if !st.FaultPresent {
 			resolve(st, now, "the fault cleared before diagnosis")
 			return nil
+		}
+		if wait, err := r.pending(ctx, inc, now); err != nil || wait {
+			return err
 		}
 		return r.diagnose(ctx, inc, now)
 
@@ -146,6 +153,24 @@ func (r *IncidentReconciler) step(ctx context.Context, inc *kur8iov1alpha1.Incid
 		}
 	}
 	return nil
+}
+
+// pending reports whether the fault has not yet lasted the check's `for`.
+// The next observation reconciles the incident again. A check that is gone
+// has no `for`.
+func (r *IncidentReconciler) pending(ctx context.Context, inc *kur8iov1alpha1.Incident, now time.Time) (bool, error) {
+	since := inc.Status.FaultSince
+	if since == nil {
+		return false, nil
+	}
+	var chk kur8iov1alpha1.Check
+	if err := r.Get(ctx, client.ObjectKey{Name: inc.Spec.CheckRef}, &chk); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("reading check %s: %w", inc.Spec.CheckRef, err)
+	}
+	return now.Before(since.Add(chk.Spec.For.Duration)), nil
 }
 
 // reopen starts a new episode of a fault that came back. It reports whether

@@ -68,6 +68,7 @@ func faultyIncident(ctx context.Context, name, check string, at time.Time) *kur8
 		Phase:           kur8iov1alpha1.IncidentDetected,
 		FaultPresent:    true,
 		FirstSeenTime:   &t,
+		FaultSince:      &t,
 		LastSeenTime:    &t,
 		LastCheckedTime: &t,
 		Evidence:        []kur8iov1alpha1.EvidenceEntry{{Name: "error", Value: "connection refused"}},
@@ -86,6 +87,11 @@ func observe(ctx context.Context, inc *kur8iov1alpha1.Incident, fault bool, at t
 	inc.Status.LastCheckedTime = &t
 	if fault {
 		inc.Status.LastSeenTime = &t
+		if inc.Status.FaultSince == nil {
+			inc.Status.FaultSince = &t
+		}
+	} else {
+		inc.Status.FaultSince = nil
 	}
 	Expect(k8sClient.Status().Update(ctx, inc)).To(Succeed())
 }

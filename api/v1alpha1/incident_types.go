@@ -252,6 +252,12 @@ type IncidentStatus struct {
 	// +optional
 	FirstSeenTime *metav1.Time `json:"firstSeenTime,omitempty"`
 
+	// faultSince is when the current run of observations that see the fault
+	// began. It is cleared when a run does not see it. The check's `for`
+	// counts from here.
+	// +optional
+	FaultSince *metav1.Time `json:"faultSince,omitempty"`
+
 	// lastSeenTime is when the check last saw the fault.
 	// +optional
 	LastSeenTime *metav1.Time `json:"lastSeenTime,omitempty"`

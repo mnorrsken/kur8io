@@ -164,8 +164,9 @@ func TestApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	inc = get(t, c, worker1)
-	if !inc.Status.FirstSeenTime.Time.Equal(t0) || !inc.Status.LastSeenTime.Time.Equal(t1) {
-		t.Fatalf("times: first %s last %s", inc.Status.FirstSeenTime, inc.Status.LastSeenTime)
+	if !inc.Status.FirstSeenTime.Time.Equal(t0) || !inc.Status.LastSeenTime.Time.Equal(t1) ||
+		!inc.Status.FaultSince.Time.Equal(t0) {
+		t.Fatalf("times: first %s last %s since %s", inc.Status.FirstSeenTime, inc.Status.LastSeenTime, inc.Status.FaultSince)
 	}
 
 	// An evaluation error leaves the incident alone, even in a complete run.
@@ -183,8 +184,19 @@ func TestApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	inc = get(t, c, worker1)
-	if inc.Status.FaultPresent || !inc.Status.LastCheckedTime.Time.Equal(t3) || inc.Status.Phase != kur8iov1alpha1.IncidentDetected {
+	if inc.Status.FaultPresent || !inc.Status.LastCheckedTime.Time.Equal(t3) || inc.Status.Phase != kur8iov1alpha1.IncidentDetected ||
+		inc.Status.FaultSince != nil {
 		t.Fatalf("status after the fault cleared = %+v", inc.Status)
+	}
+
+	// The fault comes back: a new run starts, first seen stays.
+	t4 := t0.Add(4 * time.Minute)
+	if err := Apply(ctx, c, t4, chk, []Observation{{Target: target(worker1), Fault: true}}, true); err != nil {
+		t.Fatal(err)
+	}
+	inc = get(t, c, worker1)
+	if !inc.Status.FaultSince.Time.Equal(t4) || !inc.Status.FirstSeenTime.Time.Equal(t0) {
+		t.Fatalf("after the fault came back: since %s first %s", inc.Status.FaultSince, inc.Status.FirstSeenTime)
 	}
 }
 

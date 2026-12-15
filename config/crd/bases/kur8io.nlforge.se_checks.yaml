@@ -97,6 +97,16 @@ spec:
                 maxLength: 2048
                 minLength: 1
                 type: string
+              for:
+                description: |-
+                  for is how long the fault must last before the incident is diagnosed
+                  and acted on, like a Prometheus alert's `for`. A fault that clears
+                  sooner only records the incident. Kuratio acts on the first run after
+                  this time has passed. Zero acts on the first run that sees the fault.
+                type: string
+                x-kubernetes-validations:
+                - message: for must be between 0s and 1h
+                  rule: duration(self) >= duration('0s') && duration(self) <= duration('1h')
               interval:
                 default: 30s
                 description: interval between runs.

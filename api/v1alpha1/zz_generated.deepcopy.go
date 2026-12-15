@@ -184,6 +184,7 @@ func (in *CheckSpec) DeepCopyInto(out *CheckSpec) {
 	*out = *in
 	in.Source.DeepCopyInto(&out.Source)
 	out.Interval = in.Interval
+	out.For = in.For
 	if in.Evidence != nil {
 		in, out := &in.Evidence, &out.Evidence
 		*out = make([]EvidenceRule, len(*in))
@@ -491,6 +492,10 @@ func (in *IncidentStatus) DeepCopyInto(out *IncidentStatus) {
 	}
 	if in.FirstSeenTime != nil {
 		in, out := &in.FirstSeenTime, &out.FirstSeenTime
+		*out = (*in).DeepCopy()
+	}
+	if in.FaultSince != nil {
+		in, out := &in.FaultSince, &out.FaultSince
 		*out = (*in).DeepCopy()
 	}
 	if in.LastSeenTime != nil {

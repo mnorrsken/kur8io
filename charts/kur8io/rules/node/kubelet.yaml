@@ -16,6 +16,9 @@ metadata:
 spec:
   domain: node
   interval: 15s
+  # One missed probe is not a fault: the kubelet is briefly slow during
+  # image pulls and its own restarts.
+  for: 30s
   source:
     type: Node
     node:

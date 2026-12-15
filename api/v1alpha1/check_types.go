@@ -172,6 +172,14 @@ type CheckSpec struct {
 	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('5s') && duration(self) <= duration('24h')",message="interval must be between 5s and 24h"
 	Interval metav1.Duration `json:"interval,omitzero"`
 
+	// for is how long the fault must last before the incident is diagnosed
+	// and acted on, like a Prometheus alert's `for`. A fault that clears
+	// sooner only records the incident. Kuratio acts on the first run after
+	// this time has passed. Zero acts on the first run that sees the fault.
+	// +optional
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('0s') && duration(self) <= duration('1h')",message="for must be between 0s and 1h"
+	For metav1.Duration `json:"for,omitzero"`
+
 	// faultWhen is true when the fault is present. For a Kubernetes source it
 	// sees `object`, the API object. For a Node source it sees `result`, the
 	// probe result, and `node`, the Node object.

@@ -194,10 +194,16 @@ func observe(ctx context.Context, c client.Client, now time.Time, inc *kur8iov1a
 	t := metav1.NewTime(now)
 	st.FaultPresent = fault
 	st.LastCheckedTime = &t
+	if !fault {
+		st.FaultSince = nil
+	}
 	if fault {
 		st.LastSeenTime = &t
 		if st.FirstSeenTime == nil {
 			st.FirstSeenTime = &t
+		}
+		if st.FaultSince == nil {
+			st.FaultSince = &t
 		}
 		st.Evidence = evidence
 		if st.Phase == "" {

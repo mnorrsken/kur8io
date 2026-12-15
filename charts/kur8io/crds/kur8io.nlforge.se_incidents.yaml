@@ -297,6 +297,13 @@ spec:
                   faultPresent is the latest observation: true when the check last saw
                   the fault on the target.
                 type: boolean
+              faultSince:
+                description: |-
+                  faultSince is when the current run of observations that see the fault
+                  began. It is cleared when a run does not see it. The check's `for`
+                  counts from here.
+                format: date-time
+                type: string
               firstSeenTime:
                 description: firstSeenTime is when the fault was first detected.
                 format: date-time

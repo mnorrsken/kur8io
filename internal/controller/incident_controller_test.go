@@ -198,6 +198,41 @@ var _ = Describe("Incident Controller", func() {
 		remediationOf(inc)
 	})
 
+	It("waits for the check's for before diagnosing, also when the fault comes back", func() {
+		withPolicy(ctx, kur8iov1alpha1.ModeSuggest)
+		chk := validCheck("for-check")
+		chk.Spec.For = metav1.Duration{Duration: 2 * time.Minute}
+		create(ctx, chk)
+		readyRunbook(ctx, "rb-for", "for-check", nil)
+
+		inc := reconcileIncident(faultyIncident(ctx, "inc-for", "for-check", testT0))
+		Expect(inc.Status.Phase).To(Equal(kur8iov1alpha1.IncidentDetected))
+		clk.SetTime(testT0.Add(time.Minute))
+		observe(ctx, inc, true, clk.Now())
+		Expect(reconcileIncident(inc).Status.Diagnosis).To(BeNil())
+
+		clk.SetTime(testT0.Add(2 * time.Minute))
+		observe(ctx, inc, true, clk.Now())
+		inc = reconcileIncident(inc)
+		Expect(inc.Status.Phase).To(Equal(kur8iov1alpha1.IncidentDiagnosed))
+		setRemediationPhase(remediationOf(inc), kur8iov1alpha1.RemediationSucceeded)
+		observe(ctx, inc, false, clk.Now())
+		Expect(reconcileIncident(inc).Status.Phase).To(Equal(kur8iov1alpha1.IncidentResolved))
+
+		By("the fault comes back: the wait starts again")
+		clk.SetTime(testT0.Add(10 * time.Minute))
+		observe(ctx, inc, true, clk.Now())
+		inc = reconcileIncident(inc)
+		Expect(inc.Status.Phase).To(Equal(kur8iov1alpha1.IncidentResolved))
+		Expect(inc.Status.ReopenCount).To(BeZero())
+		clk.SetTime(testT0.Add(12 * time.Minute))
+		observe(ctx, inc, true, clk.Now())
+		inc = reconcileIncident(inc)
+		Expect(inc.Status.Phase).To(Equal(kur8iov1alpha1.IncidentDiagnosed))
+		Expect(inc.Status.ReopenCount).To(Equal(int32(1)))
+		remediationOf(inc)
+	})
+
 	It("resolves an incident whose fault cleared before diagnosis", func() {
 		inc := faultyIncident(ctx, "inc-cleared", "cleared-check", testT0)
 		observe(ctx, inc, false, testT0)
