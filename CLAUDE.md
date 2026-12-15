@@ -18,8 +18,8 @@ the page for the area you touch first. Cross-repo conventions are wiki skills
   `/metrics`, not the hand-rolled exposition of the wiki skill (user, 2026-12-14).
 - `charts/kur8io/crds/` and `files/manager-role.yaml` are copies made by
   `make helm-sync`; change the Go markers, never the copies.
-- Release: a `v*` tag runs `release.yml` (image and chart to ghcr). CHANGELOG
-  heading is `## [X.Y.Z] - YYYY-MM-DD`; the release fails without it.
+- Release: a `v*` tag runs `release.yml` (image, chart to ghcr); it fails
+  without a CHANGELOG heading `## [X.Y.Z] - YYYY-MM-DD`. `make scan`: Trivy.
 
 ## Facts
 
@@ -28,9 +28,7 @@ the page for the area you touch first. Cross-repo conventions are wiki skills
 | Name / handle | Kuratio / `kur8io` |
 | Repository / license | `github.com/mnorrsken/kur8io`, Apache-2.0 |
 | API group | `kur8io.nlforge.se`, starting at `v1alpha1` |
-| Stack | Go, controller-runtime (kubebuilder v4 layout), CEL |
-| Distributions, milestone 1 | kubeadm and k3s |
-| CNI plugins, milestone 1 | Flannel and Cilium |
+| Milestone 1 distributions / CNI | kubeadm, k3s / Flannel, Cilium |
 
 ## Architecture in one screen
 
@@ -55,10 +53,11 @@ the page for the area you touch first. Cross-repo conventions are wiki skills
 - **A new install changes nothing.** Every domain starts in `observe`. Modes:
   `observe` records, `suggest` creates remediations awaiting approval,
   `enforce` runs low-risk runbooks only.
-- **High-risk runbooks need approval in every mode.**
+- **High-risk runbooks need approval in every mode.** Only exception: API
+  down, the agent's own node, as a last resort after low-risk ones failed.
 - **Blast radius:** one node at a time. No node-side action on a
   control-plane node or etcd member, and no action on a control-plane
-  component's pod, unless quorum holds without it.
+  component's pod, unless quorum holds without it (API down: own node only).
 - **Rate limits:** cooldown per runbook and target, global actions-per-hour
   cap, exponential backoff. Circuit breaker disables a runbook for a target
   after repeated failed verifications and escalates.
@@ -79,20 +78,21 @@ the page for the area you touch first. Cross-repo conventions are wiki skills
 retries, or the incident keeps reopening. It gets a bounded, redacted evidence
 bundle and a notification (webhook or Alertmanager), then waits for a human.
 
-## Decisions (2026-12-14 and 15; the full list is on wiki `Kuratio`)
+## Decisions (2026-12-14 to 16; the full list is on wiki `Kuratio`)
 
 - All five kinds are cluster-scoped. No `RunJob`: a Job runs any command.
 - No admission webhooks: CRD CEL validation, CEL compiled by the controller
   with errors in status. A ValidatingAdmissionPolicy is not a webhook.
 - Controller and agent talk only through API objects, never directly.
-- API down: the agent runs only cached low-risk runbooks marked offline, on
-  its own node, domain in `enforce`, after 5 min without its API server.
+- API down (5 min): the agent runs cached offline runbooks on its own node,
+  domain in `enforce`, control plane too; high risk (reboot) only as last
+  resort. Tools for a node hung on memory: free memory, reboot, watchdog.
 - `enforce` only after 7 days in `suggest` with no rejected or failed fix.
 - Fencing for node loss: decided when node loss is in scope (likely Medik8s).
 
 ## Open questions (do not decide these in code)
 
-- Dates and capacity; k3s fault tests in CI; CI security checks.
+- Dates and capacity. (Decided: k3s fault tests local, Trivy in CI.)
 
 If work needs one settled, ask. Record decisions on wiki `Kuratio`, then here.
 Record each implementation choice, with its reason, on wiki `Kuratio
