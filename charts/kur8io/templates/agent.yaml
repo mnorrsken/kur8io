@@ -89,6 +89,15 @@ spec:
             - --api-endpoints={{ include "kur8io.apiEndpoints" . }}
             - --zap-log-level={{ .Values.agent.logLevel }}
             - --zap-devel=false
+            {{- if .Values.agent.metricsPort }}
+            - --metrics-bind-address=:{{ .Values.agent.metricsPort }}
+            {{- end }}
+          {{- if .Values.agent.metricsPort }}
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.agent.metricsPort }}
+              protocol: TCP
+          {{- end }}
           env:
             - name: NODE_NAME
               valueFrom:

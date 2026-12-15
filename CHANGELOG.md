@@ -15,6 +15,7 @@
 - **RestartPod `targetOnly`** — restart only the incident's own pod.
 - **Soak period** — a domain set to `enforce` acts as `suggest` until it has run 7 days (`spec.soakPeriod`) without a failed or rejected remediation. `status.domains` shows each domain's soak.
 - **Agent limited to its own node** — a ValidatingAdmissionPolicy (CEL in the API server, no webhook) lets each node agent write only the Incidents and Remediations of its own node, from the node name in its service account token. Chart value `agent.ownNodeOnly` (default `true`).
+- **Agent metrics** — the node agent serves `/metrics` on the node's network (chart value `agent.metricsPort`, default 8083; plain HTTP): `kur8io_agent_check_runs_total` and `kur8io_agent_api_syncs_total`. With `metrics.serviceMonitor.enabled` a PodMonitor scrapes it.
 - **Held remediations notify** — a remediation the safety gate has held for 30 minutes is announced like an Undiagnosed incident (alert `KuratioRemediationHeld`).
 - **Metrics** — `kur8io_*` and controller-runtime metrics on the controller's `/metrics`. Chart values `metrics.enabled` and `metrics.serviceMonitor.enabled`.
 - **Direct API endpoints** — `--api-endpoints` on both binaries, chart values `apiServer.endpoints` (default `[local]`) and `apiServer.extraEndpoints`.

@@ -39,6 +39,7 @@ import (
 	"github.com/mnorrsken/kur8io/internal/agent/store"
 	"github.com/mnorrsken/kur8io/internal/engine"
 	"github.com/mnorrsken/kur8io/internal/incident"
+	"github.com/mnorrsken/kur8io/internal/metrics"
 )
 
 // syncState is whether the last write to the API worked.
@@ -181,8 +182,14 @@ func (r *Runner) RunCheck(ctx context.Context, c *kur8iov1alpha1.Check, node *co
 		r.note(func() bool { was := r.failed[c.Name]; r.failed[c.Name] = true; return !was },
 			journal.Entry{Kind: journal.KindProbeError, Check: c.Name, Error: o.Err.Error()})
 		log.Error(o.Err, "Check could not be evaluated")
+		metrics.AgentCheckRuns.WithLabelValues(c.Name, string(kur8iov1alpha1.CheckError)).Inc()
 		return
 	}
+	result := kur8iov1alpha1.CheckPass
+	if o.Fault {
+		result = kur8iov1alpha1.CheckFault
+	}
+	metrics.AgentCheckRuns.WithLabelValues(c.Name, string(result)).Inc()
 	r.mu.Lock()
 	delete(r.failed, c.Name)
 	r.mu.Unlock()
@@ -215,10 +222,12 @@ func (r *Runner) RunCheck(ctx context.Context, c *kur8iov1alpha1.Check, node *co
 		err = incident.Apply(ctx, cl, r.Clock.Now(), c, []incident.Observation{o}, false)
 	}
 	if err != nil {
+		metrics.AgentSyncs.WithLabelValues("failed").Inc()
 		r.note(func() bool { was := r.sync; r.sync = syncFailed; return was != syncFailed },
 			journal.Entry{Kind: journal.KindSyncFailed, Check: c.Name, Error: err.Error()})
 		return
 	}
+	metrics.AgentSyncs.WithLabelValues("ok").Inc()
 	r.note(func() bool { was := r.sync; r.sync = syncOK; return was != syncOK },
 		journal.Entry{Kind: journal.KindSynced, Check: c.Name})
 }

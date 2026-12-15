@@ -103,6 +103,10 @@ agent:
   distribution: auto
   # Port of /healthz on the node's network.
   healthPort: 8082
+  # Port of /metrics on the node's network: plain HTTP, node-check runs and
+  # API syncs. 0 turns it off. With metrics.serviceMonitor.enabled a
+  # PodMonitor scrapes it.
+  metricsPort: 8083
   # Journal and snapshot on the host.
   stateDir: /var/lib/kur8io
   logLevel: info

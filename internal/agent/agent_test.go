@@ -27,6 +27,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -44,6 +46,7 @@ import (
 	"github.com/mnorrsken/kur8io/internal/agent/systemd"
 	"github.com/mnorrsken/kur8io/internal/engine"
 	"github.com/mnorrsken/kur8io/internal/incident"
+	"github.com/mnorrsken/kur8io/internal/metrics"
 )
 
 const (
@@ -193,6 +196,22 @@ func TestRunCheck(t *testing.T) {
 	r.RunCheck(ctx, &bad, nil)
 	if got := readKinds(t, dir); strings.Join(got, ",") != "fault,sync-failed,synced,clear,probe-error" {
 		t.Fatalf("journal = %v", got)
+	}
+
+	// the runs and syncs are counted
+	for _, m := range []struct {
+		c    prometheus.Collector
+		want float64
+	}{
+		{metrics.AgentCheckRuns.WithLabelValues(chk.Name, "Fault"), 3},
+		{metrics.AgentCheckRuns.WithLabelValues(chk.Name, "Pass"), 1},
+		{metrics.AgentCheckRuns.WithLabelValues(bad.Name, "Error"), 2},
+		{metrics.AgentSyncs.WithLabelValues("failed"), 2},
+		{metrics.AgentSyncs.WithLabelValues("ok"), 2},
+	} {
+		if got := testutil.ToFloat64(m.c); got != m.want {
+			t.Errorf("%v = %v, want %v", m.c, got, m.want)
+		}
 	}
 }
 

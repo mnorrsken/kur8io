@@ -43,6 +43,7 @@ const namespace = "kur8io"
 // Label names used by more than one metric.
 const (
 	labelResult  = "result"
+	labelCheck   = "check"
 	labelPhase   = "phase"
 	labelRunbook = "runbook"
 	labelDryRun  = "dry_run"
@@ -55,13 +56,13 @@ var (
 	CheckRuns = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Namespace: namespace, Name: "check_runs_total",
 		Help: "Runs of Kubernetes-source checks by check and result.",
-	}, []string{"check", labelResult})
+	}, []string{labelCheck, labelResult})
 
 	// CheckEvaluationErrors counts objects on which faultWhen failed.
 	CheckEvaluationErrors = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Namespace: namespace, Name: "check_evaluation_errors_total",
 		Help: "Objects on which a check's faultWhen could not be evaluated.",
-	}, []string{"check"})
+	}, []string{labelCheck})
 
 	// CELEvaluations times every CEL evaluation by where the expression is
 	// used and the result (ok, error, timeout).
@@ -122,9 +123,27 @@ var (
 	}, []string{"channel", "status", labelResult})
 )
 
+// Node agent metrics, served on the agent's own port.
+var (
+	// AgentCheckRuns counts the agent's node-check runs by result (Pass,
+	// Fault, Error).
+	AgentCheckRuns = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: namespace, Subsystem: "agent", Name: "check_runs_total",
+		Help: "Node-check runs of the agent by check and result.",
+	}, []string{labelCheck, labelResult})
+
+	// AgentSyncs counts writes of check results to the API by result (ok,
+	// failed). Failures mean the agent works from its snapshot and journal.
+	AgentSyncs = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: namespace, Subsystem: "agent", Name: "api_syncs_total",
+		Help: "Writes of node-check results to the API server by result.",
+	}, []string{labelResult})
+)
+
 func init() {
 	crmetrics.Registry.MustRegister(CheckRuns, CheckEvaluationErrors, CELEvaluations, IncidentTransitions,
-		GateVerdicts, GateFindings, Steps, Verifications, Remediations, BreakersOpened, Notifications)
+		GateVerdicts, GateFindings, Steps, Verifications, Remediations, BreakersOpened, Notifications,
+		AgentCheckRuns, AgentSyncs)
 }
 
 // Bool is a label value for a bool.

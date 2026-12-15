@@ -28,12 +28,14 @@ import (
 
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	crmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/agent"
@@ -54,6 +56,7 @@ func main() {
 		hostRoot     string
 		distribution string
 		healthAddr   string
+		metricsAddr  string
 		apiEndpoints string
 	)
 	flag.StringVar(&nodeName, "node-name", os.Getenv("NODE_NAME"), "The node this agent runs on.")
@@ -62,6 +65,8 @@ func main() {
 	flag.StringVar(&distribution, "distribution", distro.Auto,
 		"Kubernetes distribution: kubeadm, k3s or auto (from the Node object).")
 	flag.StringVar(&healthAddr, "health-probe-bind-address", ":8082", "Address of /healthz and /readyz.")
+	flag.StringVar(&metricsAddr, "metrics-bind-address", "0",
+		"Address of /metrics, plain HTTP on the host network. \"0\" turns it off.")
 	flag.StringVar(&apiEndpoints, "api-endpoints", "",
 		"API server endpoints (host:port, comma-separated) tried in order instead of the kubernetes Service. "+
 			"\"local\" stands for the distribution's endpoints on this node. Empty uses the in-cluster config.")
@@ -71,13 +76,13 @@ func main() {
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 	log := ctrl.Log.WithName("agent")
 
-	if err := run(nodeName, stateDir, hostRoot, distribution, healthAddr, apiEndpoints); err != nil {
+	if err := run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, apiEndpoints); err != nil {
 		log.Error(err, "Agent failed")
 		os.Exit(1)
 	}
 }
 
-func run(nodeName, stateDir, hostRoot, distribution, healthAddr, apiEndpoints string) error {
+func run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, apiEndpoints string) error {
 	log := ctrl.Log.WithName("agent")
 	if nodeName == "" {
 		return errors.New("--node-name or NODE_NAME is required")
@@ -144,21 +149,30 @@ func run(nodeName, stateDir, hostRoot, distribution, healthAddr, apiEndpoints st
 		Executor: &agent.Executor{NodeName: nodeName, Distro: d, Units: units, Journal: j, Clock: clk},
 	}
 
-	health := &http.Server{Addr: healthAddr, Handler: a.HealthHandler(), ReadHeaderTimeout: 5 * time.Second}
+	serve(ctx, "Health", &http.Server{Addr: healthAddr, Handler: a.HealthHandler(), ReadHeaderTimeout: 5 * time.Second})
+	if metricsAddr != "0" {
+		mux := http.NewServeMux()
+		mux.Handle("/metrics", promhttp.HandlerFor(crmetrics.Registry, promhttp.HandlerOpts{}))
+		serve(ctx, "Metrics", &http.Server{Addr: metricsAddr, Handler: mux, ReadHeaderTimeout: 5 * time.Second})
+	}
+
+	go func() { _ = runner.Run(ctx) }()
+	return a.RunAPI(ctx)
+}
+
+// serve runs srv until ctx ends.
+func serve(ctx context.Context, name string, srv *http.Server) {
 	go func() {
-		if err := health.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Error(err, "Health server stopped")
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			ctrl.Log.WithName("agent").Error(err, name+" server stopped")
 		}
 	}()
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = health.Shutdown(sctx)
+		_ = srv.Shutdown(sctx)
 	}()
-
-	go func() { _ = runner.Run(ctx) }()
-	return a.RunAPI(ctx)
 }
 
 // resolveDistribution uses the flag, else the node in the snapshot, else the
