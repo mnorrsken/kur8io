@@ -6,8 +6,9 @@ and DNS. It works from built-in rules and needs nothing outside the cluster.
 Application workloads are out of scope.
 
 > **Status: pre-alpha.** The API (`kur8io.nlforge.se/v1alpha1`) and the
-> controller are in place, but the controllers do not detect or repair anything
-> yet. Installing it changes nothing in the cluster.
+> controller and node agent are in place, with one built-in rule (kubelet not
+> answering). Every domain starts in `observe`, so a new install changes
+> nothing in the cluster.
 
 ## Principles
 
@@ -40,7 +41,9 @@ helm install kur8io oci://ghcr.io/mnorrsken/charts/kur8io --version <version> \
   --namespace kur8io-system --create-namespace
 ```
 
-No Secret and no required values. The image is
+No Secret and no required values. The controller and the node agent run on the
+host network and the agent mounts host paths, so the namespace needs the label
+`pod-security.kubernetes.io/enforce=privileged`. The image is
 `ghcr.io/mnorrsken/kur8io` (linux/amd64, linux/arm64). CRDs are installed from
 the chart's `crds/` folder on first install only; Helm does not upgrade them, so
 apply `charts/kur8io/crds/` by hand after an upgrade that changes them.
