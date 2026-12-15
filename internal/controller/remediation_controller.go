@@ -93,7 +93,7 @@ type RemediationReconciler struct {
 	Recorder  events.EventRecorder
 }
 
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=remediations,verbs=get;list;watch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=remediations,verbs=get;list;watch;delete
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=remediations/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=runbooks/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=checks,verbs=get;list;watch
@@ -109,7 +109,7 @@ func (r *RemediationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if terminal(rem.Status.Phase) {
-		return ctrl.Result{}, r.recordBreaker(ctx, &rem)
+		return ctrl.Result{}, r.finished(ctx, &rem)
 	}
 	base := rem.DeepCopy()
 	res, err := r.step(ctx, &rem, r.Clock.Now())
@@ -127,9 +127,61 @@ func (r *RemediationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		r.recordPhase(base, &rem)
 	}
 	if terminal(rem.Status.Phase) {
-		return ctrl.Result{}, r.recordBreaker(ctx, &rem)
+		return ctrl.Result{}, r.finished(ctx, &rem)
 	}
 	return res, nil
+}
+
+// finished records a finished remediation for the circuit breaker and prunes
+// the incident's old ones. Both are safe to repeat.
+func (r *RemediationReconciler) finished(ctx context.Context, rem *kur8iov1alpha1.Remediation) error {
+	if err := r.recordBreaker(ctx, rem); err != nil {
+		return err
+	}
+	return r.prune(ctx, rem)
+}
+
+const (
+	// keepRemediations is how many finished Remediations each incident keeps.
+	keepRemediations = 10
+	// pruneAge is how long a finished Remediation is kept at least: the gate
+	// counts the last hour's starts for its rate limit.
+	pruneAge = time.Hour
+)
+
+// prune deletes the incident's finished Remediations beyond the newest
+// keepRemediations, if they finished more than pruneAge ago.
+func (r *RemediationReconciler) prune(ctx context.Context, rem *kur8iov1alpha1.Remediation) error {
+	inc := rem.Labels[LabelIncident]
+	if inc == "" {
+		return nil
+	}
+	var list kur8iov1alpha1.RemediationList
+	if err := r.List(ctx, &list, client.MatchingLabels{LabelIncident: inc}); err != nil {
+		return fmt.Errorf("listing remediations of incident %s: %w", inc, err)
+	}
+	var done []*kur8iov1alpha1.Remediation
+	for i := range list.Items {
+		if o := &list.Items[i]; terminal(o.Status.Phase) && o.Status.CompletionTime != nil {
+			done = append(done, o)
+		}
+	}
+	if len(done) <= keepRemediations {
+		return nil
+	}
+	slices.SortFunc(done, func(a, b *kur8iov1alpha1.Remediation) int {
+		return b.Status.CompletionTime.Compare(a.Status.CompletionTime.Time)
+	})
+	cutoff := r.Clock.Now().Add(-pruneAge)
+	for _, o := range done[keepRemediations:] {
+		if !o.Status.CompletionTime.Time.Before(cutoff) {
+			continue
+		}
+		if err := r.Delete(ctx, o, client.Preconditions{UID: &o.UID}); client.IgnoreNotFound(err) != nil {
+			return fmt.Errorf("deleting old remediation %s: %w", o.Name, err)
+		}
+	}
+	return nil
 }
 
 func terminal(p kur8iov1alpha1.RemediationPhase) bool {

@@ -16,12 +16,14 @@ limitations under the License.
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clocktesting "k8s.io/utils/clock/testing"
@@ -283,6 +285,49 @@ var _ = Describe("Remediation Controller", func() {
 		reconcileRem(rem)
 		Expect(rem.Status.Phase).To(Equal(kur8iov1alpha1.RemediationFailed))
 		Expect(rem.Status.Steps[0].Message).To(HavePrefix("timed out after 5m0s"))
+	})
+
+	It("keeps the newest finished remediations of an incident", func() {
+		now := testT0.Add(24 * time.Hour)
+		clk.SetTime(now)
+		const incName = "rem-prune-inc"
+		rems := make([]*kur8iov1alpha1.Remediation, 0, 13)
+		for i := range 13 {
+			rem := &kur8iov1alpha1.Remediation{
+				Name:   fmt.Sprintf("rem-prune-%02d", i),
+				Labels: map[string]string{LabelIncident: incName},
+				Spec: kur8iov1alpha1.RemediationSpec{IncidentRef: incName, RunbookRef: "rem-prune", RunbookGeneration: 1, DryRun: true,
+					Risk: kur8iov1alpha1.RiskLow, Target: kur8iov1alpha1.Target{Kind: "Node", Name: testNode}},
+			}
+			create(ctx, rem)
+			// Finished hours apart, oldest first; the last one a minute ago.
+			done := metav1.NewTime(now.Add(-time.Duration(13-i) * time.Hour))
+			if i == 12 {
+				done = metav1.NewTime(now.Add(-time.Minute))
+			}
+			rem.Status.Phase, rem.Status.CompletionTime = kur8iov1alpha1.RemediationSucceeded, &done
+			Expect(k8sClient.Status().Update(ctx, rem)).To(Succeed())
+			rems = append(rems, rem)
+		}
+		other := &kur8iov1alpha1.Remediation{Name: "rem-prune-other", Labels: map[string]string{LabelIncident: "rem-prune-other"},
+			Spec: rems[0].Spec}
+		create(ctx, other)
+
+		Eventually(func() int {
+			reconcileRem(rems[12])
+			var list kur8iov1alpha1.RemediationList
+			Expect(k8sClient.List(ctx, &list, client.MatchingLabels{LabelIncident: incName})).To(Succeed())
+			return len(list.Items)
+		}).Should(Equal(keepRemediations))
+		for i, rem := range rems {
+			err := k8sClient.Get(ctx, client.ObjectKeyFromObject(rem), &kur8iov1alpha1.Remediation{})
+			if i < 3 {
+				Expect(apierrors.IsNotFound(err)).To(BeTrue(), "%s should be gone", rem.Name)
+			} else {
+				Expect(err).NotTo(HaveOccurred(), "%s should be kept", rem.Name)
+			}
+		}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(other), other)).To(Succeed())
 	})
 
 	It("waits while a control-plane node's peers could not keep quorum", func() {
