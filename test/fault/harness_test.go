@@ -142,6 +142,8 @@ func setup() error {
 			{Name: "node", Mode: kur8iov1alpha1.ModeEnforce},
 			{Name: "dns", Mode: kur8iov1alpha1.ModeEnforce},
 		}
+		// The suite tests the rules, not the soak.
+		pol.Spec.SoakPeriod = &metav1.Duration{}
 	})
 	return err
 }

@@ -67,7 +67,25 @@ func (r Route) String() string {
 
 // ModeFor returns the mode of a domain. Without a Policy every domain is in
 // observe mode.
+//
+// A domain set to enforce is in suggest until the Policy's status says its
+// soak is over (see SoakKey and SoakPeriod).
 func ModeFor(policy *kur8iov1alpha1.Policy, domain kur8iov1alpha1.Domain) kur8iov1alpha1.Mode {
+	m := SpecMode(policy, domain)
+	if m != kur8iov1alpha1.ModeEnforce || SoakPeriod(policy) == 0 {
+		return m
+	}
+	key := SoakKey(policy, domain)
+	for _, d := range policy.Status.Domains {
+		if d.Name == key && d.EnforceTime != nil {
+			return kur8iov1alpha1.ModeEnforce
+		}
+	}
+	return kur8iov1alpha1.ModeSuggest
+}
+
+// SpecMode is the mode the Policy's spec sets for a domain.
+func SpecMode(policy *kur8iov1alpha1.Policy, domain kur8iov1alpha1.Domain) kur8iov1alpha1.Mode {
 	if policy == nil {
 		return DefaultMode
 	}
@@ -80,6 +98,31 @@ func ModeFor(policy *kur8iov1alpha1.Policy, domain kur8iov1alpha1.Domain) kur8io
 		return policy.Spec.DefaultMode
 	}
 	return DefaultMode
+}
+
+// DefaultSoak is the soak period when the Policy does not set one.
+const DefaultSoak = 7 * 24 * time.Hour
+
+// SoakAll is the soak key of the domains that defaultMode covers.
+const SoakAll = "*"
+
+// SoakKey is the name under which a domain's soak is tracked: its own name
+// if the Policy lists it, else SoakAll.
+func SoakKey(policy *kur8iov1alpha1.Policy, domain kur8iov1alpha1.Domain) string {
+	for _, d := range policy.Spec.Domains {
+		if d.Name == domain {
+			return string(domain)
+		}
+	}
+	return SoakAll
+}
+
+// SoakPeriod is the Policy's soak period.
+func SoakPeriod(policy *kur8iov1alpha1.Policy) time.Duration {
+	if policy == nil || policy.Spec.SoakPeriod == nil {
+		return DefaultSoak
+	}
+	return policy.Spec.SoakPeriod.Duration
 }
 
 // RouteFor maps a mode and a runbook's risk to a route. Only a low-risk

@@ -13,6 +13,8 @@
   - A CoreDNS pod running but not ready (3 min) is deleted, that pod only, so its Deployment makes a new one. The Deployment is never changed.
 - **Check `for`** — how long a fault must last before Kuratio acts. Incidents record `status.faultSince`.
 - **RestartPod `targetOnly`** — restart only the incident's own pod.
+- **Soak period** — a domain set to `enforce` acts as `suggest` until it has run 7 days (`spec.soakPeriod`) without a failed or rejected remediation. `status.domains` shows each domain's soak.
+- **Held remediations notify** — a remediation the safety gate has held for 30 minutes is announced like an Undiagnosed incident (alert `KuratioRemediationHeld`).
 - **Metrics** — `kur8io_*` and controller-runtime metrics on the controller's `/metrics`. Chart values `metrics.enabled` and `metrics.serviceMonitor.enabled`.
 - **Direct API endpoints** — `--api-endpoints` on both binaries, chart values `apiServer.endpoints` (default `[local]`) and `apiServer.extraEndpoints`.
 - **Fault-injection tests** — `make test-fault` and `make test-fault-ha` on kind (also in CI), and `make test-fault-k3s` on a k3s lab of two VMs.
@@ -21,7 +23,9 @@
 - **Controller placement** — the controller now runs on control-plane nodes with host networking, `replicaCount` 2, one per node.
 - **Namespace** — needs the label `pod-security.kubernetes.io/enforce=privileged`.
 - **Agent AppArmor** — chart value `agent.appArmorProfile` (default `Unconfined`), because the default profile blocks D-Bus. The agent talks to systemd over its private socket and falls back to the system bus.
-- **CRDs** — `Incident` status gained fields. Helm does not upgrade `crds/`, so apply `charts/kur8io/crds/` by hand when upgrading.
+- **Safety gate** — the quorum rule now applies only to node-side actions and to pods of control-plane components; restarting CoreDNS or a CNI agent on a control-plane node waits only for "one node at a time".
+- **Remediations** — each incident keeps its 10 newest finished Remediations; older ones are deleted an hour after they finish.
+- **CRDs** — `Incident` and `Policy` status gained fields, and `Policy` gained `spec.soakPeriod`. Helm does not upgrade `crds/`, so apply `charts/kur8io/crds/` by hand when upgrading.
 
 ## [0.1.1] - 2026-12-14
 

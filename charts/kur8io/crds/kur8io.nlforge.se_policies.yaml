@@ -255,6 +255,13 @@ spec:
                     minimum: 1
                     type: integer
                 type: object
+              soakPeriod:
+                default: 168h
+                description: |-
+                  soakPeriod is how long a domain must run in suggest, with no
+                  remediation failed or rejected, before enforce takes effect. Until
+                  then a domain set to enforce acts as suggest. 0s turns the soak off.
+                type: string
             type: object
           status:
             description: status defines the observed state of Policy
@@ -320,6 +327,54 @@ spec:
                 type: array
                 x-kubernetes-list-map-keys:
                 - type
+                x-kubernetes-list-type: map
+              domains:
+                description: domains shows the soak of every domain set to suggest
+                  or enforce.
+                items:
+                  description: DomainStatus is the soak of one domain.
+                  properties:
+                    enforceTime:
+                      description: enforceTime is when enforce took effect.
+                      format: date-time
+                      type: string
+                    lastProblem:
+                      description: lastProblem names that remediation.
+                      maxLength: 253
+                      type: string
+                    lastProblemTime:
+                      description: |-
+                        lastProblemTime is when the last remediation in the domain failed or
+                        was rejected during the soak. The soak counts from it.
+                      format: date-time
+                      type: string
+                    mode:
+                      description: |-
+                        mode in effect. A domain set to enforce is in suggest until its soak
+                        is over.
+                      enum:
+                      - observe
+                      - suggest
+                      - enforce
+                      type: string
+                    name:
+                      description: name of the domain, or "*" for the domains that
+                        defaultMode covers.
+                      maxLength: 63
+                      type: string
+                    sinceTime:
+                      description: sinceTime is when the domain left observe.
+                      format: date-time
+                      type: string
+                  required:
+                  - mode
+                  - name
+                  - sinceTime
+                  type: object
+                maxItems: 65
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
                 x-kubernetes-list-type: map
               observedGeneration:
                 description: observedGeneration is the generation the status was computed

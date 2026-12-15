@@ -26,6 +26,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+	"github.com/mnorrsken/kur8io/internal/safety"
 )
 
 var _ = Describe("Policy Controller", func() {
@@ -39,6 +40,78 @@ var _ = Describe("Policy Controller", func() {
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(p), p)).To(Succeed())
 		return ready(p.Status.Conditions)
 	}
+
+	It("keeps a domain set to enforce in suggest until it has soaked without problems", func() {
+		t0 := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+		clk := clocktesting.NewFakePassiveClock(t0)
+		r := &PolicyReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Clock: clk}
+		run := func(p *kur8iov1alpha1.Policy) (kur8iov1alpha1.DomainStatus, time.Duration) {
+			GinkgoHelper()
+			res, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(p)})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(p), p)).To(Succeed())
+			Expect(p.Status.Domains).To(HaveLen(1))
+			return p.Status.Domains[0], res.RequeueAfter
+		}
+		p := validPolicy()
+		p.Spec.SoakPeriod = nil // the default, 7 days
+		p.Spec.Domains = []kur8iov1alpha1.DomainPolicy{{Name: testDomain, Mode: kur8iov1alpha1.ModeEnforce}}
+		Expect(k8sClient.Create(ctx, p)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, p)
+		Expect(p.Spec.SoakPeriod.Duration).To(Equal(safety.DefaultSoak))
+
+		d, after := run(p)
+		Expect(d.Name).To(Equal(testDomain))
+		Expect(d.Mode).To(Equal(kur8iov1alpha1.ModeSuggest))
+		Expect(d.SinceTime.Time).To(BeTemporally("==", t0))
+		Expect(after).To(Equal(time.Hour))
+		Expect(safety.ModeFor(p, testDomain)).To(Equal(kur8iov1alpha1.ModeSuggest))
+
+		By("a failed remediation on day 2 restarts the soak")
+		inc := validIncident("soak-inc")
+		create(ctx, inc)
+		DeferCleanup(k8sClient.Delete, ctx, inc)
+		rem := &kur8iov1alpha1.Remediation{Name: "soak-rem", Spec: kur8iov1alpha1.RemediationSpec{
+			IncidentRef: inc.Name, RunbookRef: "rb", RunbookGeneration: 1, Risk: kur8iov1alpha1.RiskLow, Target: inc.Spec.Target}}
+		create(ctx, rem)
+		DeferCleanup(k8sClient.Delete, ctx, rem)
+		failed := metav1.NewTime(t0.Add(48 * time.Hour))
+		rem.Status.Phase, rem.Status.CompletionTime = kur8iov1alpha1.RemediationFailed, &failed
+		Expect(k8sClient.Status().Update(ctx, rem)).To(Succeed())
+
+		clk.SetTime(t0.Add(8 * 24 * time.Hour))
+		d, after = run(p)
+		Expect(d.Mode).To(Equal(kur8iov1alpha1.ModeSuggest))
+		Expect(d.LastProblem).To(Equal(rem.Name))
+		Expect(after).To(Equal(time.Hour))
+
+		By("seven days after the problem, enforce takes effect")
+		end := failed.Add(safety.DefaultSoak)
+		clk.SetTime(end.Add(-30 * time.Minute))
+		_, after = run(p)
+		Expect(after).To(Equal(30 * time.Minute))
+		clk.SetTime(end)
+		d, after = run(p)
+		Expect(d.Mode).To(Equal(kur8iov1alpha1.ModeEnforce))
+		Expect(d.EnforceTime.Time).To(BeTemporally("==", end))
+		Expect(after).To(BeZero())
+		Expect(safety.ModeFor(p, testDomain)).To(Equal(kur8iov1alpha1.ModeEnforce))
+
+		By("moving back to suggest ends enforce")
+		p.Spec.Domains[0].Mode = kur8iov1alpha1.ModeSuggest
+		Expect(k8sClient.Update(ctx, p)).To(Succeed())
+		d, _ = run(p)
+		Expect(d.Mode).To(Equal(kur8iov1alpha1.ModeSuggest))
+		Expect(d.EnforceTime).To(BeNil())
+
+		By("observe drops the domain")
+		p.Spec.Domains[0].Mode = kur8iov1alpha1.ModeObserve
+		Expect(k8sClient.Update(ctx, p)).To(Succeed())
+		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(p)})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(p), p)).To(Succeed())
+		Expect(p.Status.Domains).To(BeEmpty())
+	})
 
 	It("marks a valid policy Ready", func() {
 		p := validPolicy()

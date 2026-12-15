@@ -18,7 +18,10 @@ Application workloads are out of scope.
   preconditions and verification. Nothing runs free-form commands.
 - **Changes nothing by default.** Every domain starts in `observe` mode and is
   promoted by hand to `suggest` (remediations wait for approval) or `enforce`
-  (low-risk runbooks run automatically).
+  (low-risk runbooks run automatically). `enforce` takes effect only after the
+  domain has run 7 days in `suggest` with no failed or rejected remediation
+  (`spec.soakPeriod`); `kubectl get policy cluster -o yaml` shows how far each
+  domain has come under `status.domains`.
 
 ## API
 

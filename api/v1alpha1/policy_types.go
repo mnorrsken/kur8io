@@ -143,6 +143,13 @@ type PolicySpec struct {
 	// +kubebuilder:validation:MaxItems=64
 	Domains []DomainPolicy `json:"domains,omitempty"`
 
+	// soakPeriod is how long a domain must run in suggest, with no
+	// remediation failed or rejected, before enforce takes effect. Until
+	// then a domain set to enforce acts as suggest. 0s turns the soak off.
+	// +optional
+	// +kubebuilder:default="168h"
+	SoakPeriod *metav1.Duration `json:"soakPeriod,omitempty"`
+
 	// paused stops all actions in the cluster. Incidents are still recorded.
 	// +optional
 	Paused bool `json:"paused,omitempty"`
@@ -180,6 +187,44 @@ type PolicyStatus struct {
 	// +listMapKey=type
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// domains shows the soak of every domain set to suggest or enforce.
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=65
+	// +optional
+	Domains []DomainStatus `json:"domains,omitempty"`
+}
+
+// DomainStatus is the soak of one domain.
+type DomainStatus struct {
+	// name of the domain, or "*" for the domains that defaultMode covers.
+	// +required
+	// +kubebuilder:validation:MaxLength=63
+	Name string `json:"name"`
+
+	// mode in effect. A domain set to enforce is in suggest until its soak
+	// is over.
+	// +required
+	Mode Mode `json:"mode"`
+
+	// sinceTime is when the domain left observe.
+	// +required
+	SinceTime metav1.Time `json:"sinceTime"`
+
+	// lastProblemTime is when the last remediation in the domain failed or
+	// was rejected during the soak. The soak counts from it.
+	// +optional
+	LastProblemTime *metav1.Time `json:"lastProblemTime,omitempty"`
+
+	// lastProblem names that remediation.
+	// +optional
+	// +kubebuilder:validation:MaxLength=253
+	LastProblem string `json:"lastProblem,omitempty"`
+
+	// enforceTime is when enforce took effect.
+	// +optional
+	EnforceTime *metav1.Time `json:"enforceTime,omitempty"`
 }
 
 // +kubebuilder:object:root=true

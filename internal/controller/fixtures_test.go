@@ -95,8 +95,10 @@ func validRemediation(name string) *kur8iov1alpha1.Remediation {
 }
 
 func validPolicy() *kur8iov1alpha1.Policy {
+	// No soak: specs that set enforce mean it. The soak has its own specs.
 	return &kur8iov1alpha1.Policy{
 		Name: kur8iov1alpha1.PolicyName,
+		Spec: kur8iov1alpha1.PolicySpec{SoakPeriod: &metav1.Duration{}},
 	}
 }
 

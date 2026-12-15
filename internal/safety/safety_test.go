@@ -45,6 +45,7 @@ func enforcePolicy() *kur8iov1alpha1.Policy {
 		Spec: kur8iov1alpha1.PolicySpec{
 			DefaultMode: kur8iov1alpha1.ModeObserve,
 			Domains:     []kur8iov1alpha1.DomainPolicy{{Name: domain, Mode: kur8iov1alpha1.ModeEnforce}},
+			SoakPeriod:  &metav1.Duration{},
 		},
 	}
 }
@@ -357,6 +358,7 @@ func TestRouteFor(t *testing.T) {
 }
 
 func TestModeFor(t *testing.T) {
+	const other kur8iov1alpha1.Domain = "dns"
 	p := enforcePolicy()
 	if got := ModeFor(nil, domain); got != kur8iov1alpha1.ModeObserve {
 		t.Errorf("no policy: %s", got)
@@ -365,12 +367,33 @@ func TestModeFor(t *testing.T) {
 		t.Errorf("listed domain: %s", got)
 	}
 	p.Spec.DefaultMode = kur8iov1alpha1.ModeSuggest
-	if got := ModeFor(p, "dns"); got != kur8iov1alpha1.ModeSuggest {
+	if got := ModeFor(p, other); got != kur8iov1alpha1.ModeSuggest {
 		t.Errorf("default mode: %s", got)
 	}
 	p.Spec.DefaultMode = ""
-	if got := ModeFor(p, "dns"); got != kur8iov1alpha1.ModeObserve {
+	if got := ModeFor(p, other); got != kur8iov1alpha1.ModeObserve {
 		t.Errorf("unset default mode: %s", got)
+	}
+
+	// With a soak period, enforce waits for the status.
+	p.Spec.SoakPeriod = nil
+	p.Spec.DefaultMode = kur8iov1alpha1.ModeEnforce
+	for _, d := range []kur8iov1alpha1.Domain{domain, other} {
+		if got := ModeFor(p, d); got != kur8iov1alpha1.ModeSuggest {
+			t.Errorf("%s before its soak: %s", d, got)
+		}
+	}
+	now := metav1.Now()
+	p.Status.Domains = []kur8iov1alpha1.DomainStatus{{Name: string(domain), EnforceTime: &now}}
+	if got := ModeFor(p, domain); got != kur8iov1alpha1.ModeEnforce {
+		t.Errorf("listed domain after its soak: %s", got)
+	}
+	if got := ModeFor(p, other); got != kur8iov1alpha1.ModeSuggest {
+		t.Errorf("unlisted domain while * soaks: %s", got)
+	}
+	p.Status.Domains = append(p.Status.Domains, kur8iov1alpha1.DomainStatus{Name: SoakAll, EnforceTime: &now})
+	if got := ModeFor(p, other); got != kur8iov1alpha1.ModeEnforce {
+		t.Errorf("unlisted domain after * soaked: %s", got)
 	}
 }
 
