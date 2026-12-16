@@ -1,0 +1,66 @@
+# Built-in rule: an API server instance stays not ready.
+#
+# The agent on each control-plane node asks its own API server for
+# /readyz?verbose, trusting the cluster CA and sending its token. The kubelet
+# restarts the API server when /livez fails, but not when it is alive and not
+# ready (etcd connection stuck, informers not synced), and not when its
+# liveness probe was changed. Then Kuratio restarts that one instance: the
+# agent stops its container through the container runtime and the kubelet
+# starts it again. The safety gate allows it only while the other
+# control-plane nodes keep quorum; without the API for 5 minutes the agent
+# restarts its own node's API server.
+#
+# kubeadm only: on k3s the API server runs inside k3s.service (the
+# node-restart-k3s-server runbook, high risk), so k3s has no runbook here.
+#
+# Fault tests: test/fault/control_plane_test.go (kind, three control planes).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: control-plane-apiserver-not-ready
+spec:
+  domain: control-plane
+  interval: 15s
+  # An API server is not ready for a while after it starts.
+  for: 1m
+  source:
+    type: Node
+    node:
+      probe: APIServerReadyz
+      timeout: 10s
+      nodeSelector:
+        matchExpressions:
+          - key: node-role.kubernetes.io/control-plane
+            operator: Exists
+  faultWhen: "!result.ok"
+  evidence:
+    - name: error
+      expression: result.error
+    - name: failed-checks
+      expression: "result.failedChecks.join(', ')"
+    - name: kubelet-version
+      expression: "has(node.status) ? node.status.nodeInfo.kubeletVersion : ''"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: control-plane-restart-apiserver
+spec:
+  domain: control-plane
+  diagnosis:
+    name: apiserver-not-ready
+    checks: [control-plane-apiserver-not-ready]
+    when: "!('kubelet-version' in evidence && evidence['kubelet-version'].contains('+k3s'))"
+  risk: low
+  steps:
+    - name: restart-apiserver
+      action:
+        type: RestartStaticPod
+        restartStaticPod:
+          component: kube-apiserver
+      timeout: 2m
+  verification:
+    delay: 30s
+    retries: 4
+  cooldown: 30m
+  offline: true

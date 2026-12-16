@@ -40,8 +40,9 @@ import (
 type Kind int
 
 const (
-	// KindCheckKubernetes is faultWhen or an evidence rule of a Check with a
-	// Kubernetes source. Variables: object.
+	// KindCheckKubernetes is faultWhen, an evidence rule or nodeName of a
+	// Check with a Kubernetes source. Variables: object, now (timestamp of
+	// the run).
 	KindCheckKubernetes Kind = iota
 	// KindCheckNode is faultWhen or an evidence rule of a Check with a Node
 	// source. Variables: result, node.
@@ -69,7 +70,7 @@ func (k Kind) String() string {
 }
 
 var kindVariables = map[Kind][]cel.EnvOption{
-	KindCheckKubernetes: {cel.Variable("object", cel.DynType)},
+	KindCheckKubernetes: {cel.Variable("object", cel.DynType), cel.Variable("now", cel.TimestampType)},
 	KindCheckNode:       {cel.Variable("result", cel.DynType), cel.Variable("node", cel.DynType)},
 	KindDiagnosis: {
 		cel.Variable("incident", cel.DynType),

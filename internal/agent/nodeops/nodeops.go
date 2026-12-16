@@ -69,6 +69,9 @@ type Ops struct {
 	OwnNamespace string
 	// Sandboxes lists the node's pods. Nil asks the container runtime.
 	Sandboxes func(ctx context.Context) ([]Sandbox, error)
+	// Runtime connects to the container runtime. Nil dials the
+	// distribution's CRI socket.
+	Runtime func(ctx context.Context) (runtimeapi.RuntimeServiceClient, func(), error)
 	// BeforeReboot runs just before a reboot is requested (the watchdog
 	// stops being fed, so a reboot that hangs still happens).
 	BeforeReboot func()
@@ -95,6 +98,11 @@ func (o *Ops) Run(ctx context.Context, a kur8iov1alpha1.Action, dryRun bool) (st
 		return o.FreeMemory(ctx, p, dryRun)
 	case kur8iov1alpha1.ActionRebootNode:
 		return o.Reboot(ctx, dryRun)
+	case kur8iov1alpha1.ActionRestartStaticPod:
+		if a.RestartStaticPod == nil {
+			return "", errors.New("restartStaticPod parameters are missing")
+		}
+		return o.RestartStaticPod(ctx, string(a.RestartStaticPod.Component), dryRun)
 	}
 	return "", fmt.Errorf("%s is not a node action", a.Type)
 }
@@ -305,8 +313,11 @@ func (o *Ops) FreeMemory(ctx context.Context, p kur8iov1alpha1.FreeMemoryAction,
 	return msg, nil
 }
 
-// criSandboxes lists the ready pods through the container runtime.
-func (o *Ops) criSandboxes(ctx context.Context) ([]Sandbox, error) {
+// runtime connects to the container runtime.
+func (o *Ops) runtime(ctx context.Context) (runtimeapi.RuntimeServiceClient, func(), error) {
+	if o.Runtime != nil {
+		return o.Runtime(ctx)
+	}
 	sock := ""
 	for _, s := range o.Distro.CRISockets {
 		if _, err := os.Stat(filepath.Join(o.HostRoot, s)); err == nil {
@@ -315,15 +326,24 @@ func (o *Ops) criSandboxes(ctx context.Context) ([]Sandbox, error) {
 		}
 	}
 	if sock == "" {
-		return nil, fmt.Errorf("no CRI socket at %s", strings.Join(o.Distro.CRISockets, ", "))
+		return nil, nil, fmt.Errorf("no CRI socket at %s", strings.Join(o.Distro.CRISockets, ", "))
 	}
 	conn, err := grpc.NewClient("unix://"+filepath.Join(o.HostRoot, sock),
 		grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
+		return nil, nil, err
+	}
+	return runtimeapi.NewRuntimeServiceClient(conn), func() { _ = conn.Close() }, nil
+}
+
+// criSandboxes lists the ready pods through the container runtime.
+func (o *Ops) criSandboxes(ctx context.Context) ([]Sandbox, error) {
+	rs, done, err := o.runtime(ctx)
+	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = conn.Close() }()
-	resp, err := runtimeapi.NewRuntimeServiceClient(conn).ListPodSandbox(ctx, &runtimeapi.ListPodSandboxRequest{
+	defer done()
+	resp, err := rs.ListPodSandbox(ctx, &runtimeapi.ListPodSandboxRequest{
 		Filter: &runtimeapi.PodSandboxFilter{State: &runtimeapi.PodSandboxStateValue{
 			State: runtimeapi.PodSandboxState_SANDBOX_READY}},
 	})
@@ -339,4 +359,74 @@ func (o *Ops) criSandboxes(ctx context.Context) ([]Sandbox, error) {
 		})
 	}
 	return out, nil
+}
+
+// staticStopTimeout is how long the runtime waits after SIGTERM before it
+// kills a static pod's container.
+const staticStopTimeout = 30
+
+// RestartStaticPod stops the running container of a control-plane static
+// pod on this node; the kubelet starts it again, as after a crash. The pod
+// must come from a manifest (kubernetes.io/config.source=file) in
+// kube-system, with component=<component>, on the distribution's list.
+func (o *Ops) RestartStaticPod(ctx context.Context, component string, dryRun bool) (string, error) {
+	if !slices.Contains(o.Distro.StaticPods, component) {
+		return "", fmt.Errorf("static pod %s may not be restarted on %s; allowed: %v", component, o.Distro.Name,
+			o.Distro.StaticPods)
+	}
+	rs, done, err := o.runtime(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer done()
+	sbs, err := rs.ListPodSandbox(ctx, &runtimeapi.ListPodSandboxRequest{Filter: &runtimeapi.PodSandboxFilter{
+		State:         &runtimeapi.PodSandboxStateValue{State: runtimeapi.PodSandboxState_SANDBOX_READY},
+		LabelSelector: map[string]string{"component": component, "io.kubernetes.pod.namespace": "kube-system"},
+	}})
+	if err != nil {
+		return "", fmt.Errorf("CRI ListPodSandbox: %w", err)
+	}
+	var pods []*runtimeapi.PodSandbox
+	for _, sb := range sbs.GetItems() {
+		if sb.GetAnnotations()["kubernetes.io/config.source"] == "file" {
+			pods = append(pods, sb)
+		}
+	}
+	switch len(pods) {
+	case 0:
+		return "", fmt.Errorf("no static pod %s runs on this node", component)
+	case 1:
+	default:
+		return "", fmt.Errorf("%d static pods %s run on this node; expected one", len(pods), component)
+	}
+	pod := pods[0]
+	name := pod.GetMetadata().GetNamespace() + "/" + pod.GetMetadata().GetName()
+	cs, err := rs.ListContainers(ctx, &runtimeapi.ListContainersRequest{Filter: &runtimeapi.ContainerFilter{
+		PodSandboxId: pod.GetId(),
+		State:        &runtimeapi.ContainerStateValue{State: runtimeapi.ContainerState_CONTAINER_RUNNING},
+	}})
+	if err != nil {
+		return "", fmt.Errorf("CRI ListContainers: %w", err)
+	}
+	if len(cs.GetContainers()) == 0 {
+		return "", fmt.Errorf("static pod %s has no running container; the kubelet is restarting it already", name)
+	}
+	var out []string
+	for _, c := range cs.GetContainers() {
+		cname := c.GetMetadata().GetName()
+		if dryRun {
+			out = append(out, fmt.Sprintf("would stop container %s of %s", cname, name))
+			continue
+		}
+		if _, err := rs.StopContainer(ctx, &runtimeapi.StopContainerRequest{ContainerId: c.GetId(),
+			Timeout: staticStopTimeout}); err != nil {
+			return strings.Join(out, "; "), fmt.Errorf("stopping container %s of %s: %w", cname, name, err)
+		}
+		out = append(out, fmt.Sprintf("stopped container %s of %s; the kubelet starts it again", cname, name))
+	}
+	msg := strings.Join(out, "; ")
+	if dryRun {
+		msg = "dry run: " + msg
+	}
+	return msg, nil
 }

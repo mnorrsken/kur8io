@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+- **API server rule** — on kubeadm control-plane nodes the agent asks its own API server for `/readyz` (probe `APIServerReadyz`, cluster CA and the agent's token). One that stays not ready for a minute is restarted by the new node-side action `RestartStaticPod` (stops the static pod's container through the CRI; the kubelet starts it again), only while the other control planes keep quorum, and offline on its own node. New domain `control-plane`.
+- **Scheduler and controller-manager rule** — a `kube-scheduler` or `kube-controller-manager` Lease in kube-system not renewed for a minute means no active leader; Kuratio restarts the instance on the last holder's node with `RestartStaticPod` (kubeadm), while the other control planes keep quorum.
+- **Check `now` and `nodeName`** — Kubernetes-source checks get a CEL variable `now`, and `source.kubernetes.nodeName`, a CEL expression that names the node an incident belongs to (for node-side runbooks on other kinds than Node and Pod).
+
 ## [0.2.0] - 2026-12-16
 
 ### Added

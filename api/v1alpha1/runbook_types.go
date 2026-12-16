@@ -23,7 +23,7 @@ import (
 
 // ActionType is one of the typed action primitives. There is no primitive
 // that runs a free-form command.
-// +kubebuilder:validation:Enum=RestartPod;RolloutRestart;RestartSystemdUnit;Cordon;Drain;FreeMemory;RebootNode
+// +kubebuilder:validation:Enum=RestartPod;RolloutRestart;RestartSystemdUnit;Cordon;Drain;FreeMemory;RebootNode;RestartStaticPod
 type ActionType string
 
 const (
@@ -37,6 +37,9 @@ const (
 	ActionFreeMemory ActionType = "FreeMemory"
 	// ActionRebootNode reboots the incident's node, through the node agent.
 	ActionRebootNode ActionType = "RebootNode"
+	// ActionRestartStaticPod restarts a control-plane static pod on the
+	// incident's node, through the node agent.
+	ActionRestartStaticPod ActionType = "RestartStaticPod"
 )
 
 // Action is one typed action and its parameters. Only the parameters of the
@@ -46,6 +49,7 @@ const (
 // +kubebuilder:validation:XValidation:rule="(self.type == 'RestartSystemdUnit') == has(self.restartSystemdUnit)",message="restartSystemdUnit is required for type RestartSystemdUnit and not allowed otherwise"
 // +kubebuilder:validation:XValidation:rule="!has(self.drain) || self.type == 'Drain'",message="drain is only allowed for type Drain"
 // +kubebuilder:validation:XValidation:rule="!has(self.freeMemory) || self.type == 'FreeMemory'",message="freeMemory is only allowed for type FreeMemory"
+// +kubebuilder:validation:XValidation:rule="(self.type == 'RestartStaticPod') == has(self.restartStaticPod)",message="restartStaticPod is required for type RestartStaticPod and not allowed otherwise"
 type Action struct {
 	// type of the action.
 	// +required
@@ -75,6 +79,25 @@ type Action struct {
 	// never touched. Their controllers or the kubelet start them again.
 	// +optional
 	FreeMemory *FreeMemoryAction `json:"freeMemory,omitempty"`
+
+	// restartStaticPod restarts a control-plane component that the kubelet
+	// runs from a manifest (kubeadm): the node agent stops its container
+	// through the container runtime and the kubelet starts it again. Deleting
+	// a static pod's mirror pod does not restart it.
+	// +optional
+	RestartStaticPod *RestartStaticPodAction `json:"restartStaticPod,omitempty"`
+}
+
+// StaticPodComponent is a control-plane component RestartStaticPod may
+// restart. etcd is not one: its member is handled by the etcd rules.
+// +kubebuilder:validation:Enum=kube-apiserver;kube-controller-manager;kube-scheduler
+type StaticPodComponent string
+
+// RestartStaticPodAction names the component to restart.
+type RestartStaticPodAction struct {
+	// component is the static pod's component label, as kubeadm sets it.
+	// +required
+	Component StaticPodComponent `json:"component"`
 }
 
 // FreeMemoryAction tunes a FreeMemory step.
@@ -230,7 +253,7 @@ type Verification struct {
 // RunbookSpec maps a diagnosis to ordered actions.
 // +kubebuilder:validation:XValidation:rule="self.risk == 'high' || self.steps.all(s, !(s.action.type in ['Cordon', 'Drain']))",message="a runbook with a Cordon or Drain step must have risk high"
 // +kubebuilder:validation:XValidation:rule="self.risk == 'high' || self.steps.all(s, s.action.type != 'RebootNode')",message="a runbook with a RebootNode step must have risk high"
-// +kubebuilder:validation:XValidation:rule="!has(self.offline) || !self.offline || self.steps.all(s, s.action.type in ['RestartSystemdUnit', 'FreeMemory', 'RebootNode'])",message="an offline runbook may only have RestartSystemdUnit, FreeMemory and RebootNode steps"
+// +kubebuilder:validation:XValidation:rule="!has(self.offline) || !self.offline || self.steps.all(s, s.action.type in ['RestartSystemdUnit', 'RestartStaticPod', 'FreeMemory', 'RebootNode'])",message="an offline runbook may only have node-side steps: RestartSystemdUnit, RestartStaticPod, FreeMemory and RebootNode"
 // +kubebuilder:validation:XValidation:rule="!has(self.offline) || !self.offline || self.risk == 'low' || (has(self.lastResort) && self.lastResort)",message="an offline runbook must have risk low unless it is a last resort"
 type RunbookSpec struct {
 	// domain this runbook belongs to. The Policy sets the mode per domain.

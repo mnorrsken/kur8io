@@ -184,6 +184,16 @@ spec:
                           namespaces, or a cluster-scoped kind.
                         maxLength: 63
                         type: string
+                      nodeName:
+                        description: |-
+                          nodeName is a CEL expression on object (and now) that names the node
+                          an incident belongs to, for runbooks with node-side steps, such as the
+                          node of a Lease's holder. Empty uses the Node's own name or a Pod's
+                          spec.nodeName; other kinds then have no node. An empty result means no
+                          node.
+                        maxLength: 2048
+                        minLength: 1
+                        type: string
                     required:
                     - apiVersion
                     - kind
@@ -268,6 +278,7 @@ spec:
                         - TCP
                         - DNS
                         - Memory
+                        - APIServerReadyz
                         type: string
                       timeout:
                         default: 5s

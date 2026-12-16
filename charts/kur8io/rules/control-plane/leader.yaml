@@ -1,0 +1,87 @@
+# Built-in rule: the scheduler or the controller-manager has no active
+# leader.
+#
+# Each runs on every control-plane node and one instance holds a Lease in
+# kube-system, renewed every few seconds. A Lease not renewed for a minute
+# means no instance is doing the work: pods are not scheduled, or
+# Deployments, nodes and endpoints are not reconciled. The kubelet restarts
+# an instance whose /healthz fails, but not one that is alive and stuck.
+# Kuratio restarts the instance on the node of the Lease's last holder
+# (holderIdentity is "<node>_<id>"); a fresh instance takes the Lease. The
+# safety gate allows it only while the other control-plane nodes keep quorum.
+#
+# kubeadm only: on k3s these run inside k3s.service and the agent refuses
+# RestartStaticPod, so the remediation fails and the incident is Undiagnosed.
+#
+# Fault tests: test/fault/control_plane_test.go (kind, three control planes).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: control-plane-no-leader
+spec:
+  domain: control-plane
+  interval: 15s
+  for: 1m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: coordination.k8s.io/v1
+      kind: Lease
+      namespace: kube-system
+      nodeName: "has(object.spec.holderIdentity) ? object.spec.holderIdentity.split('_')[0] : ''"
+  faultWhen: >-
+    object.metadata.name in ['kube-scheduler', 'kube-controller-manager'] &&
+    has(object.spec.renewTime) && now - timestamp(object.spec.renewTime) > duration('1m')
+  evidence:
+    - name: component
+      expression: object.metadata.name
+    - name: holder
+      expression: "has(object.spec.holderIdentity) ? object.spec.holderIdentity : ''"
+    - name: renewed
+      expression: object.spec.renewTime
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: control-plane-restart-scheduler
+spec:
+  domain: control-plane
+  diagnosis:
+    name: scheduler-no-leader
+    checks: [control-plane-no-leader]
+    when: "evidence['component'] == 'kube-scheduler'"
+  risk: low
+  steps:
+    - name: restart-scheduler
+      action:
+        type: RestartStaticPod
+        restartStaticPod:
+          component: kube-scheduler
+      timeout: 2m
+  verification:
+    delay: 30s
+    retries: 3
+  cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: control-plane-restart-controller-manager
+spec:
+  domain: control-plane
+  diagnosis:
+    name: controller-manager-no-leader
+    checks: [control-plane-no-leader]
+    when: "evidence['component'] == 'kube-controller-manager'"
+  risk: low
+  steps:
+    - name: restart-controller-manager
+      action:
+        type: RestartStaticPod
+        restartStaticPod:
+          component: kube-controller-manager
+      timeout: 2m
+  verification:
+    delay: 30s
+    retries: 3
+  cooldown: 30m

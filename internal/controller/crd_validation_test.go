@@ -93,6 +93,17 @@ var _ = Describe("CRD validation", func() {
 			r.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRebootNode}
 			return r
 		}(), "a runbook with a RebootNode step must have risk high"),
+		Entry("runbook: RestartStaticPod without its parameters", func() client.Object {
+			r := validRunbook("bad-static-pod")
+			r.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRestartStaticPod}
+			return r
+		}(), "restartStaticPod is required for type RestartStaticPod and not allowed otherwise"),
+		Entry("runbook: RestartStaticPod of etcd", func() client.Object {
+			r := validRunbook("bad-static-pod-etcd")
+			r.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRestartStaticPod,
+				RestartStaticPod: &kur8iov1alpha1.RestartStaticPodAction{Component: "etcd"}}
+			return r
+		}(), "supported values"),
 		Entry("runbook: freeMemory on another type", func() client.Object {
 			r := validRunbook("bad-free-memory")
 			r.Spec.Steps[0].Action.FreeMemory = &kur8iov1alpha1.FreeMemoryAction{MaxPods: 1}
@@ -111,7 +122,7 @@ var _ = Describe("CRD validation", func() {
 				RestartPod: &kur8iov1alpha1.RestartPodAction{Namespace: "kube-system",
 					LabelSelector: metav1.LabelSelector{MatchLabels: map[string]string{"a": "b"}}}}
 			return r
-		}(), "an offline runbook may only have RestartSystemdUnit, FreeMemory and RebootNode steps"),
+		}(), "an offline runbook may only have node-side steps"),
 		Entry("runbook: Cordon with risk low", func() client.Object {
 			r := validRunbook("bad-cordon-risk")
 			r.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionCordon}

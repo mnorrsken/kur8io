@@ -284,6 +284,14 @@ func TestCheck(t *testing.T) {
 			in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionRolloutRestart, ControlPlanePod: true,
 				Object: &metav1.ObjectMeta{Name: "x"}}}
 		}, Wait, ReasonQuorum, time.Time{}},
+		{"restarting a static pod on a lone control plane waits", func(in *Input) {
+			in.ControlPlane = &Quorum{Members: 1}
+			in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionRestartStaticPod}}
+		}, Wait, ReasonQuorum, time.Time{}},
+		{"restarting a static pod while the other two are healthy proceeds", func(in *Input) {
+			in.ControlPlane = &Quorum{Members: 3, HealthyOthers: 2}
+			in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionRestartStaticPod}}
+		}, Proceed, "", time.Time{}},
 		{"one node-side step among pod steps needs quorum", func(in *Input) {
 			in.ControlPlane = &Quorum{Members: 1}
 			in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionRestartPod},

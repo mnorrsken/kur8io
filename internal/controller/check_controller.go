@@ -159,6 +159,11 @@ func validateCheck(e *engine.Engine, spec *kur8iov1alpha1.CheckSpec) []string {
 			problems = append(problems, problemf("evidence %s: %v", ev.Name, err))
 		}
 	}
+	if k := spec.Source.Kubernetes; k != nil && k.NodeName != "" {
+		if err := e.Compile(kind, string(k.NodeName)); err != nil {
+			problems = append(problems, problemf("source.kubernetes.nodeName: %v", err))
+		}
+	}
 	return problems
 }
 
@@ -208,7 +213,7 @@ func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gv
 	var firstErr error
 	errCount := 0
 	for i := range list.Items {
-		o := evaluate(ctx, r.Engine, chk, &list.Items[i])
+		o := evaluate(ctx, r.Engine, chk, &list.Items[i], now)
 		if o.Err != nil {
 			errCount++
 			if firstErr == nil {
@@ -233,7 +238,7 @@ func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gv
 // evaluate runs faultWhen, and the evidence rules if there is a fault, on one
 // object.
 func evaluate(ctx context.Context, e *engine.Engine, chk *kur8iov1alpha1.Check,
-	obj *unstructured.Unstructured) incident.Observation {
+	obj *unstructured.Unstructured, now time.Time) incident.Observation {
 	o := incident.Observation{
 		Target: kur8iov1alpha1.Target{Kind: obj.GetKind(), Namespace: obj.GetNamespace(), Name: obj.GetName()},
 	}
@@ -246,10 +251,18 @@ func evaluate(ctx context.Context, e *engine.Engine, chk *kur8iov1alpha1.Check,
 	case "Pod":
 		o.NodeName, _, _ = unstructured.NestedString(obj.Object, "spec", "nodeName")
 	}
-	vars := map[string]any{"object": obj.Object}
+	vars := map[string]any{"object": obj.Object, "now": now}
 	o.Fault, o.Err = e.EvalBool(ctx, engine.KindCheckKubernetes, string(chk.Spec.FaultWhen), vars)
 	if o.Err != nil || !o.Fault {
 		return o
+	}
+	if expr := chk.Spec.Source.Kubernetes.NodeName; expr != "" {
+		name, err := e.EvalEvidence(ctx, engine.KindCheckKubernetes, string(expr), vars)
+		if err != nil {
+			o.Err = fmt.Errorf("nodeName: %w", err)
+			return o
+		}
+		o.NodeName = name
 	}
 	for _, ev := range chk.Spec.Evidence {
 		val, err := e.EvalEvidence(ctx, engine.KindCheckKubernetes, string(ev.Expression), vars)

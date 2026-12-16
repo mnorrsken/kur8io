@@ -248,6 +248,24 @@ spec:
                           - labelSelector
                           - namespace
                           type: object
+                        restartStaticPod:
+                          description: |-
+                            restartStaticPod restarts a control-plane component that the kubelet
+                            runs from a manifest (kubeadm): the node agent stops its container
+                            through the container runtime and the kubelet starts it again. Deleting
+                            a static pod's mirror pod does not restart it.
+                          properties:
+                            component:
+                              description: component is the static pod's component
+                                label, as kubeadm sets it.
+                              enum:
+                              - kube-apiserver
+                              - kube-controller-manager
+                              - kube-scheduler
+                              type: string
+                          required:
+                          - component
+                          type: object
                         restartSystemdUnit:
                           description: |-
                             restartSystemdUnit restarts a unit on the incident's node through the
@@ -296,6 +314,7 @@ spec:
                           - Drain
                           - FreeMemory
                           - RebootNode
+                          - RestartStaticPod
                           type: string
                       required:
                       - type
@@ -313,6 +332,9 @@ spec:
                         rule: '!has(self.drain) || self.type == ''Drain'''
                       - message: freeMemory is only allowed for type FreeMemory
                         rule: '!has(self.freeMemory) || self.type == ''FreeMemory'''
+                      - message: restartStaticPod is required for type RestartStaticPod
+                          and not allowed otherwise
+                        rule: (self.type == 'RestartStaticPod') == has(self.restartStaticPod)
                     name:
                       description: name of the step, unique in the runbook.
                       pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
@@ -382,10 +404,11 @@ spec:
                 'Drain']))
             - message: a runbook with a RebootNode step must have risk high
               rule: self.risk == 'high' || self.steps.all(s, s.action.type != 'RebootNode')
-            - message: an offline runbook may only have RestartSystemdUnit, FreeMemory
-                and RebootNode steps
+            - message: 'an offline runbook may only have node-side steps: RestartSystemdUnit,
+                RestartStaticPod, FreeMemory and RebootNode'
               rule: '!has(self.offline) || !self.offline || self.steps.all(s, s.action.type
-                in [''RestartSystemdUnit'', ''FreeMemory'', ''RebootNode''])'
+                in [''RestartSystemdUnit'', ''RestartStaticPod'', ''FreeMemory'',
+                ''RebootNode''])'
             - message: an offline runbook must have risk low unless it is a last resort
               rule: '!has(self.offline) || !self.offline || self.risk == ''low'' ||
                 (has(self.lastResort) && self.lastResort)'

@@ -43,6 +43,10 @@ const (
 	runtimeCheck = "node-container-runtime"
 	networkCheck = "node-network-not-ready"
 	memoryCheck  = "node-memory-exhausted"
+	apiCheck     = "control-plane-apiserver-not-ready"
+	leaderCheck  = "control-plane-no-leader"
+	// controlPlaneDomain is the control-plane rules' domain.
+	controlPlaneDomain = "control-plane"
 )
 
 // rulesDir holds the built-in rules the chart installs.
@@ -136,8 +140,11 @@ var _ = Describe("Built-in rules", func() {
 			}
 			ruleCase++
 			domain := kur8iov1alpha1.Domain(testDomain)
-			if check == networkCheck {
+			switch check {
+			case networkCheck:
 				domain = "cni"
+			case apiCheck, leaderCheck:
+				domain = controlPlaneDomain
 			}
 			inc := faultyIncidentIn(ctx, domain, fmt.Sprintf("rule-case-%d", ruleCase), check, testT0)
 			inc.Status.Evidence = []kur8iov1alpha1.EvidenceEntry{
@@ -148,6 +155,9 @@ var _ = Describe("Built-in rules", func() {
 			switch check {
 			case runtimeCheck:
 				inc.Status.Evidence = append(inc.Status.Evidence, kur8iov1alpha1.EvidenceEntry{Name: "runtime", Value: runtime})
+			case leaderCheck:
+				// The leader check records the Lease's component.
+				inc.Status.Evidence = append(inc.Status.Evidence, kur8iov1alpha1.EvidenceEntry{Name: "component", Value: runtime})
 			case networkCheck:
 				// The CNI check records the node's providerID instead.
 				inc.Status.Evidence = append(inc.Status.Evidence, kur8iov1alpha1.EvidenceEntry{Name: "provider", Value: runtime})
@@ -185,6 +195,11 @@ var _ = Describe("Built-in rules", func() {
 		Entry("runtime, node not known yet", runtimeCheck, "", "false", "", ""),
 		Entry("memory: free memory first, not the last-resort reboot", memoryCheck, "v1.37.0", "false", "",
 			"node-free-memory"),
+		Entry("API server, kubeadm", apiCheck, "v1.37.0", "true", "", "control-plane-restart-apiserver"),
+		Entry("API server, k3s: no runbook", apiCheck, "v1.37.3+k3s1", "true", "", ""),
+		Entry("no leader: scheduler", leaderCheck, "", "", "kube-scheduler", "control-plane-restart-scheduler"),
+		Entry("no leader: controller-manager", leaderCheck, "", "", "kube-controller-manager",
+			"control-plane-restart-controller-manager"),
 	)
 
 	DescribeTable("the CoreDNS rule sees a pod that runs but stays not ready",

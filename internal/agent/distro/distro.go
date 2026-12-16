@@ -49,6 +49,9 @@ type Distribution struct {
 	// APIEndpoints are the API server endpoints on the node itself, tried
 	// in order. On a node without an API server none of them answers.
 	APIEndpoints []string
+	// StaticPods are the control-plane components the agent may restart
+	// as static pods. There is no free-text name.
+	StaticPods []string
 }
 
 var all = map[string]Distribution{
@@ -60,6 +63,7 @@ var all = map[string]Distribution{
 		// The API server on control-plane nodes. Workers have none: they
 		// need the control-plane endpoints from the chart.
 		APIEndpoints: []string{"127.0.0.1:6443"},
+		StaticPods:   []string{"kube-apiserver", "kube-controller-manager", "kube-scheduler"},
 	},
 	K3s: {
 		Name:       K3s,
@@ -72,6 +76,7 @@ var all = map[string]Distribution{
 		// Servers listen on 6443. Agents run a load balancer on 6444 that
 		// forwards to all servers.
 		APIEndpoints: []string{"127.0.0.1:6443", "127.0.0.1:6444"},
+		// The control plane runs inside k3s: no static pods.
 	},
 }
 

@@ -33,7 +33,7 @@ const (
 )
 
 // NodeProbe is a typed probe the node agent runs on the host network.
-// +kubebuilder:validation:Enum=KubeletHealthz;ContainerRuntime;CNIConfig;SystemdUnit;HTTP;TCP;DNS;Memory
+// +kubebuilder:validation:Enum=KubeletHealthz;ContainerRuntime;CNIConfig;SystemdUnit;HTTP;TCP;DNS;Memory;APIServerReadyz
 type NodeProbe string
 
 const (
@@ -46,6 +46,9 @@ const (
 	ProbeDNS              NodeProbe = "DNS"
 	// ProbeMemory reads the node's available memory and memory pressure.
 	ProbeMemory NodeProbe = "Memory"
+	// ProbeAPIServerReadyz asks the node's own API server for /readyz,
+	// trusting the cluster CA and sending the agent's token.
+	ProbeAPIServerReadyz NodeProbe = "APIServerReadyz"
 )
 
 // CheckSource says what a check observes.
@@ -91,6 +94,14 @@ type KubernetesSource struct {
 	// labelSelector limits the objects by label.
 	// +optional
 	LabelSelector *metav1.LabelSelector `json:"labelSelector,omitempty"`
+
+	// nodeName is a CEL expression on object (and now) that names the node
+	// an incident belongs to, for runbooks with node-side steps, such as the
+	// node of a Lease's holder. Empty uses the Node's own name or a Pod's
+	// spec.nodeName; other kinds then have no node. An empty result means no
+	// node.
+	// +optional
+	NodeName CELExpression `json:"nodeName,omitempty"`
 }
 
 // NodeSource is a node probe and its parameters. Only the parameters of the

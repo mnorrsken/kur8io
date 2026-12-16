@@ -25,8 +25,9 @@ Application workloads are out of scope.
 - **Works without the API.** When a node agent has reached no API server for
   5 minutes, it may run a runbook marked `offline: true` on its own node,
   control-plane nodes included: low risk, node-side steps only
-  (`RestartSystemdUnit`, `FreeMemory`, `RebootNode`), the domain in `enforce`
-  in its cached Policy, and the same safety gate (cooldown, pause, soak). If
+  (`RestartSystemdUnit`, `RestartStaticPod`, `FreeMemory`, `RebootNode`), the
+  domain in `enforce` in its cached Policy, and the same safety gate
+  (cooldown, pause, soak). If
   that does not end the fault, it may run the matching `lastResort` runbook,
   such as a reboot, without approval. It writes what it did to its journal and
   posts an Event on the node when the API is back.
@@ -37,6 +38,11 @@ Application workloads are out of scope.
   feeds (chart value `agent.watchdog.enabled`, off by default; needs a
   watchdog driver such as `softdog` on the nodes and makes the agent
   privileged).
+- **The control plane restarts one instance at a time.** On kubeadm, an API
+  server that stays not ready, or a scheduler or controller-manager with no
+  active leader (its Lease not renewed), is restarted through the container
+  runtime, as after a crash, only while the other control-plane nodes keep
+  quorum. A single control plane waits for approval.
 
 ## API
 

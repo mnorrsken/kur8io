@@ -67,6 +67,12 @@ type Env struct {
 	Distro            distro.Distribution
 	Units             systemd.Units
 	KubeletHealthzURL string
+	// APIServerURL is the node's own API server for APIServerReadyz; empty
+	// means https:// and the distribution's first local endpoint.
+	APIServerURL string
+	// ServiceAccountDir holds the agent's ca.crt and token; empty means the
+	// in-cluster default.
+	ServiceAccountDir string
 }
 
 // Result of one probe.
@@ -112,6 +118,8 @@ func Run(ctx context.Context, env *Env, src *kur8iov1alpha1.NodeSource) Result {
 		cniConfig(env, r)
 	case kur8iov1alpha1.ProbeMemory:
 		memory(env, r)
+	case kur8iov1alpha1.ProbeAPIServerReadyz:
+		apiServerReadyz(ctx, env, r)
 	default:
 		r.fail(fmt.Errorf("unknown probe %q", src.Probe))
 	}

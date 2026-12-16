@@ -21,6 +21,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -183,6 +184,64 @@ var _ = Describe("Check Controller", func() {
 			return inc.Status.FaultPresent
 		}).Should(BeFalse())
 		Expect(inc.Status.LastCheckedTime.Time).To(BeTemporally("==", clk.Now()))
+	})
+
+	It("gives a Lease's incident the holder's node, from nodeName, and knows now", func() {
+		ns := &corev1.Namespace{Name: "check-lease"}
+		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
+		holder := "cp-2_0f1e2d3c"
+		renewed := metav1.NewMicroTime(clk.Now().Add(-2 * time.Minute))
+		lease := &coordinationv1.Lease{Name: "kube-scheduler", Namespace: ns.Name,
+			Spec: coordinationv1.LeaseSpec{HolderIdentity: &holder, RenewTime: &renewed}}
+		Expect(k8sClient.Create(ctx, lease)).To(Succeed())
+		fresh := metav1.NewMicroTime(clk.Now())
+		Expect(k8sClient.Create(ctx, &coordinationv1.Lease{Name: "kube-controller-manager", Namespace: ns.Name,
+			Spec: coordinationv1.LeaseSpec{HolderIdentity: &holder, RenewTime: &fresh}})).To(Succeed())
+
+		c := &kur8iov1alpha1.Check{
+			Name: "lease-stale",
+			Spec: kur8iov1alpha1.CheckSpec{
+				Domain: testDomain,
+				Source: kur8iov1alpha1.CheckSource{
+					Type: kur8iov1alpha1.SourceKubernetes,
+					Kubernetes: &kur8iov1alpha1.KubernetesSource{APIVersion: "coordination.k8s.io/v1", Kind: "Lease",
+						Namespace: ns.Name, NodeName: "object.spec.holderIdentity.split('_')[0]"},
+				},
+				FaultWhen: "now - timestamp(object.spec.renewTime) > duration('1m')",
+			},
+		}
+		Expect(k8sClient.Create(ctx, c)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, c)
+
+		reconcileCheck(c.Name)
+		Expect(getCheck(c.Name).Status.LastResult).To(Equal(kur8iov1alpha1.CheckFault))
+		var list kur8iov1alpha1.IncidentList
+		Eventually(func() int {
+			Expect(k8sClient.List(ctx, &list, client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
+			return len(list.Items)
+		}).Should(Equal(1))
+		DeferCleanup(k8sClient.Delete, ctx, &list.Items[0])
+		Expect(list.Items[0].Spec.Target.Name).To(Equal("kube-scheduler"))
+		Expect(list.Items[0].Spec.NodeName).To(Equal("cp-2"))
+	})
+
+	It("reports a nodeName expression that does not compile", func() {
+		c := &kur8iov1alpha1.Check{
+			Name: "bad-node-name",
+			Spec: kur8iov1alpha1.CheckSpec{
+				Domain: testDomain,
+				Source: kur8iov1alpha1.CheckSource{
+					Type: kur8iov1alpha1.SourceKubernetes,
+					Kubernetes: &kur8iov1alpha1.KubernetesSource{APIVersion: "v1", Kind: kindCM,
+						NodeName: "object.spec.("},
+				},
+				FaultWhen: "1 == 1",
+			},
+		}
+		Expect(k8sClient.Create(ctx, c)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, c)
+		reconcileCheck(c.Name)
+		Expect(ready(getCheck(c.Name).Status.Conditions).Message).To(ContainSubstring("source.kubernetes.nodeName"))
 	})
 
 	It("counts an expression that fails on an object as an error, not a fault", func() {
