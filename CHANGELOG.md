@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-16
+
 ### Added
 - **Safety gate** — every action passes the Policy: mode per domain (`observe`, `suggest`, `enforce`), risk, rate limits, cooldown, backoff, circuit breaker, maintenance windows and pause. One node at a time, and no action on a control-plane node unless quorum holds without it.
 - **Detect, diagnose, remediate, verify** — Checks write Incidents, Incidents are matched to Runbooks, Remediations run the actions (high risk waits for approval) and the result is verified. Actions: `RestartPod`, `RolloutRestart`, `Cordon`, `Drain`, all with dry run.
