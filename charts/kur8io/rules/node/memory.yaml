@@ -1,0 +1,82 @@
+# Built-in rule: a node runs out of memory and thrashes.
+#
+# The agent reads /proc/meminfo and /proc/pressure/memory. The fault is
+# memory pressure that stalls every task for a quarter of the last minute,
+# or less than 3% of memory left, for 2 minutes.
+#
+# First choice: kill the BestEffort or Burstable pod that uses the most
+# memory (never static pods, kube-system or Kuratio's own). Last resort, when
+# that did not help: reboot the node. With the API up the reboot needs
+# approval in every mode; without the API for 5 minutes the agent may run it
+# on its own node in enforce. A node too hung for the agent is left to the
+# watchdog (agent.watchdog in values.yaml).
+#
+# Fault tests: test/fault/memory_test.go (kind: FreeMemory; k3s: FreeMemory,
+# reboot without the API, watchdog).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: node-memory-exhausted
+spec:
+  domain: node
+  interval: 15s
+  for: 2m
+  source:
+    type: Node
+    node:
+      probe: Memory
+      timeout: 5s
+  faultWhen: "result.ok && (result.pressureFullAvg60 >= 25.0 || result.availablePercent < 3.0)"
+  evidence:
+    - name: available-percent
+      expression: int(result.availablePercent)
+    - name: pressure-full-avg60
+      expression: int(result.pressureFullAvg60)
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: node-free-memory
+spec:
+  domain: node
+  diagnosis:
+    name: memory-exhausted
+    checks: [node-memory-exhausted]
+  risk: low
+  steps:
+    - name: kill-largest-pod
+      action:
+        type: FreeMemory
+        freeMemory:
+          maxPods: 1
+      timeout: 1m
+  verification:
+    delay: 30s
+    retries: 3
+  cooldown: 5m
+  offline: true
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: node-reboot-memory
+spec:
+  domain: node
+  diagnosis:
+    name: memory-exhausted-after-free
+    checks: [node-memory-exhausted]
+  risk: high
+  # Only after node-free-memory failed to fix the fault.
+  lastResort: true
+  steps:
+    - name: reboot
+      action:
+        type: RebootNode
+      timeout: 10m
+  verification:
+    delay: 2m
+    retries: 3
+  # One reboot an hour at most, so a node that comes back thrashing does not
+  # reboot in a loop.
+  cooldown: 1h
+  offline: true

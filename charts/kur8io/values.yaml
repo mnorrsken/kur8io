@@ -126,6 +126,18 @@ agent:
       memory: 32Mi
     limits:
       memory: 128Mi
+  # The kernel watchdog: the agent feeds it while its probe loop runs, so a
+  # node hung too hard for the agent (memory, a kernel stall) reboots after
+  # timeout. Needs a watchdog device on each node (hardware, or
+  # `modprobe softdog`) that systemd does not hold (RuntimeWatchdogSec unset),
+  # and makes the agent container privileged. An agent that stays down
+  # longer than timeout (crash loop, image pull) also reboots the node; an
+  # orderly stop (upgrade, uninstall) disarms it, unless the kernel has
+  # CONFIG_WATCHDOG_NOWAYOUT. Never armed on kind.
+  watchdog:
+    enabled: false
+    device: /dev/watchdog
+    timeout: 5m
   # Let each agent write only the Incidents and Remediations of its own node,
   # through a ValidatingAdmissionPolicy (CEL in the API server, no webhook).
   ownNodeOnly: true

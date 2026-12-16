@@ -23,12 +23,20 @@ Application workloads are out of scope.
   (`spec.soakPeriod`); `kubectl get policy cluster -o yaml` shows how far each
   domain has come under `status.domains`.
 - **Works without the API.** When a node agent has reached no API server for
-  5 minutes, it may run a runbook marked `offline: true` on its own node: low
-  risk, `RestartSystemdUnit` steps only, the domain in `enforce` in its cached
-  Policy, and the same safety gate (cooldown, pause, soak). It never acts this
-  way on a control-plane or etcd node, because it cannot check quorum. It
-  writes what it did to its journal and posts an Event on the node when the
-  API is back.
+  5 minutes, it may run a runbook marked `offline: true` on its own node,
+  control-plane nodes included: low risk, node-side steps only
+  (`RestartSystemdUnit`, `FreeMemory`, `RebootNode`), the domain in `enforce`
+  in its cached Policy, and the same safety gate (cooldown, pause, soak). If
+  that does not end the fault, it may run the matching `lastResort` runbook,
+  such as a reboot, without approval. It writes what it did to its journal and
+  posts an Event on the node when the API is back.
+- **A node hung on memory comes back.** The agent frees memory by killing the
+  BestEffort or Burstable pod that uses the most (never static pods,
+  `kube-system` or Kuratio's own), then reboots the node as a last resort. A
+  node too hung for the agent is rebooted by the kernel watchdog the agent
+  feeds (chart value `agent.watchdog.enabled`, off by default; needs a
+  watchdog driver such as `softdog` on the nodes and makes the agent
+  privileged).
 
 ## API
 

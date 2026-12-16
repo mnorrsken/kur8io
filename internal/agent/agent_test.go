@@ -645,11 +645,14 @@ func offlineRunbook() kur8iov1alpha1.Runbook {
 
 var loadedUnit = systemd.State{LoadState: "loaded", ActiveState: "active", SubState: "running"}
 
+// rebootName names the last-resort runbook and its step.
+const rebootName = "reboot"
+
 // rebootRunbook is a last resort after offlineRunbook.
 func rebootRunbook() kur8iov1alpha1.Runbook {
 	rb := offlineRunbook()
-	rb.Name, rb.Spec.Risk, rb.Spec.LastResort = "reboot", kur8iov1alpha1.RiskHigh, true
-	rb.Spec.Steps = []kur8iov1alpha1.Step{{Name: "reboot", Action: kur8iov1alpha1.Action{
+	rb.Name, rb.Spec.Risk, rb.Spec.LastResort = rebootName, kur8iov1alpha1.RiskHigh, true
+	rb.Spec.Steps = []kur8iov1alpha1.Step{{Name: rebootName, Action: kur8iov1alpha1.Action{
 		Type: kur8iov1alpha1.ActionRebootNode}}}
 	rb.Spec.Cooldown = metav1.Duration{Duration: time.Hour}
 	return rb
@@ -718,7 +721,8 @@ func TestOfflineLastResort(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			at(OfflineAfter + 2*time.Minute)
+			// Past the first choice's cooldown, the fault still the same run.
+			at(OfflineAfter + 31*time.Minute)
 			if mode == kur8iov1alpha1.ModeSuggest {
 				if units.reboots != 0 {
 					t.Fatal("a last resort ran in suggest without approval")
@@ -745,7 +749,7 @@ func TestOfflineLastResort(t *testing.T) {
 			r.Store = st2
 			c := newClient(t)
 			r.SetClient(c)
-			at(OfflineAfter + 3*time.Minute)
+			at(OfflineAfter + 32*time.Minute)
 			var evs eventsv1.EventList
 			if err := c.List(ctx, &evs); err != nil || len(evs.Items) != 2 {
 				t.Fatalf("events = %+v, %v", evs.Items, err)
@@ -754,5 +758,39 @@ func TestOfflineLastResort(t *testing.T) {
 				t.Fatalf("%d offline reports left after reporting", n)
 			}
 		})
+	}
+}
+
+// TestOfflineReportCutOff: the reboot ended the agent before it finished
+// its report. The next agent completes it from the journal and posts it.
+func TestOfflineReportCutOff(t *testing.T) {
+	ctx := context.Background()
+	j, _ := openJournal(t)
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const uid = "offline-reboot-1"
+	if err := errors.Join(
+		st.PutOfflineReport(store.OfflineReport{ID: uid, Time: t0, Check: checkName, Runbook: rebootName,
+			Message: "ran the last resort reboot without the API" + startedSuffix}),
+		j.Append(journal.Entry{Kind: journal.KindActionStart, RemediationUID: uid, Step: rebootName,
+			Action: string(kur8iov1alpha1.ActionRebootNode)}),
+	); err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{NodeName: nodeName, Store: st, Journal: j, Clock: clocktesting.NewFakePassiveClock(t0.Add(time.Minute))}
+	c := newClient(t)
+	r.reportOffline(ctx, c)
+	var evs eventsv1.EventList
+	if err := c.List(ctx, &evs); err != nil || len(evs.Items) != 1 {
+		t.Fatalf("events = %+v, %v", evs.Items, err)
+	}
+	if ev := evs.Items[0]; ev.Type != corev1.EventTypeNormal ||
+		!strings.Contains(ev.Note, "step reboot: the node went down for the reboot") {
+		t.Fatalf("event = %s %q", ev.Type, ev.Note)
+	}
+	if n := len(st.Get().OfflineReports); n != 0 {
+		t.Fatalf("%d reports left", n)
 	}
 }

@@ -143,8 +143,10 @@ func setup() error {
 			{Name: "dns", Mode: kur8iov1alpha1.ModeEnforce},
 			{Name: "cni", Mode: kur8iov1alpha1.ModeEnforce},
 		}
-		// The suite tests the rules, not the soak.
+		// The suite tests the rules, not the soak or the hourly cap: it
+		// starts more remediations in an hour than the default allows.
 		pol.Spec.SoakPeriod = &metav1.Duration{}
+		pol.Spec.RateLimits.MaxActionsPerHour = 100
 	})
 	return err
 }
@@ -235,8 +237,9 @@ func install(root string, extra []string, replicas string) error {
 		"replicaCount=" + replicas, "apiServer.extraEndpoints={" + strings.Join(extra, ",") + "}",
 		"manager.logLevel=debug"}
 	if env.Topology == topologyK3s {
-		// Mounts k3s's own CNI folder too.
-		values = append(values, "agent.distribution=k3s")
+		// Mounts k3s's own CNI folder too. The watchdog only on the lab VMs,
+		// never on kind, with a short timeout for TestK3sWatchdog.
+		values = append(values, "agent.distribution=k3s", "agent.watchdog.enabled=true", "agent.watchdog.timeout=1m")
 	}
 	for _, v := range values {
 		args = append(args, "--set", v)

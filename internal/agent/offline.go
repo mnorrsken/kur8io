@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -52,6 +53,9 @@ type offlineState struct {
 	lostSince time.Time
 	// faultSince is when each check's current run of faults began.
 	faultSince map[string]time.Time
+	// running are the offline runs this process is in the middle of; a
+	// report still "started" that is not here was cut off by a restart.
+	running map[string]bool
 	// noted is the last offline journal message per check, so a hold is
 	// journaled once, not on every run.
 	noted map[string]string
@@ -110,7 +114,8 @@ func (r *Runner) actOffline(ctx context.Context, c *kur8iov1alpha1.Check, o inci
 		return
 	}
 	rb, lastResort := first, false
-	if tried := snap.OfflineRuns[first.Name]; !tried.IsZero() && now.Sub(tried) < cooldown(first) && last != nil {
+	// The first choice ran during this run of faults and did not end it.
+	if tried := snap.OfflineRuns[first.Name]; last != nil && !tried.IsZero() && !tried.Before(since) {
 		if wait := tried.Add(escalateAfter(first)); now.Before(wait) {
 			r.noteOffline(c.Name, fmt.Sprintf("runbook %s ran at %s; the last resort %s may follow at %s",
 				first.Name, tried.UTC().Format(time.RFC3339), last.Name, wait.UTC().Format(time.RFC3339)))
@@ -147,9 +152,20 @@ func (r *Runner) actOffline(ctx context.Context, c *kur8iov1alpha1.Check, o inci
 		head = fmt.Sprintf("ran the last resort %s without the API (lost %s ago; %s did not fix it)", rb.Name,
 			now.Sub(lost).Round(time.Second), first.Name)
 	}
-	report := store.OfflineReport{ID: uid, Time: now, Check: c.Name, Runbook: rb.Name, Message: head + ": started"}
+	report := store.OfflineReport{ID: uid, Time: now, Check: c.Name, Runbook: rb.Name, Message: head + startedSuffix}
 	// Written before the steps: a reboot may end the agent before it can
 	// write anything else.
+	r.mu.Lock()
+	if r.off.running == nil {
+		r.off.running = map[string]bool{}
+	}
+	r.off.running[uid] = true
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		delete(r.off.running, uid)
+		r.mu.Unlock()
+	}()
 	_ = r.Store.PutOfflineReport(report)
 	var done []string
 	for i := range rb.Spec.Steps {
@@ -167,14 +183,6 @@ func (r *Runner) actOffline(ctx context.Context, c *kur8iov1alpha1.Check, o inci
 		"lastResort", lastResort, "failed", report.Failed)
 	r.noteOffline(c.Name, report.Message)
 	_ = r.Store.PutOfflineReport(report)
-}
-
-// cooldown of a runbook, with the gate's default.
-func cooldown(rb *kur8iov1alpha1.Runbook) time.Duration {
-	if d := rb.Spec.Cooldown.Duration; d > 0 {
-		return d
-	}
-	return safety.DefaultCooldown
 }
 
 // escalateAfter is how long the first choice gets to fix the fault before
@@ -274,16 +282,19 @@ func (r *Runner) noteOffline(check, msg string) {
 }
 
 // reportOffline posts an Event on the node for each runbook run offline,
-// once the API is back. A run still going is left for later, unless it is
-// old: then the node rebooted during it.
+// once the API is back. A run still going is left for later; one cut off by
+// a restart (the reboot it ran) is completed from the journal.
 func (r *Runner) reportOffline(ctx context.Context, cl client.Client) {
 	r.mu.Lock()
 	r.off.noted = nil
+	running := maps.Clone(r.off.running)
 	r.mu.Unlock()
-	now := r.Clock.Now()
 	for _, rep := range r.Store.Get().OfflineReports {
-		if strings.HasSuffix(rep.Message, ": started") && now.Sub(rep.Time) < 10*time.Minute {
-			continue
+		if strings.HasSuffix(rep.Message, startedSuffix) {
+			if running[rep.ID] {
+				continue
+			}
+			rep = r.cutOff(rep)
 		}
 		typ := corev1.EventTypeNormal
 		if rep.Failed {
@@ -310,6 +321,45 @@ func (r *Runner) reportOffline(ctx context.Context, cl client.Client) {
 		}
 		_ = r.Store.DropOfflineReport(rep.ID)
 	}
+}
+
+// startedSuffix ends the report of a run whose steps have not finished.
+const startedSuffix = ": started"
+
+// cutOff completes the report of a run the agent did not finish, from the
+// journal's record of its steps.
+func (r *Runner) cutOff(rep store.OfflineReport) store.OfflineReport {
+	acts, _ := r.Journal.Actions()
+	var keys []string
+	for k := range acts {
+		if strings.HasPrefix(k, rep.ID+"/") {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	var done []string
+	for _, k := range keys {
+		a, step := acts[k], strings.TrimPrefix(k, rep.ID+"/")
+		switch {
+		case a.Error != "":
+			rep.Failed = true
+			done = append(done, fmt.Sprintf("step %s failed: %s", step, a.Error))
+		case a.Ended:
+			done = append(done, fmt.Sprintf("step %s: %s", step, a.Message))
+		case a.Type == string(kur8iov1alpha1.ActionRebootNode):
+			done = append(done, fmt.Sprintf("step %s: the node went down for the reboot", step))
+		default:
+			rep.Failed = true
+			done = append(done, fmt.Sprintf("step %s: the agent stopped during it; whether it ran is unknown", step))
+		}
+	}
+	if len(done) == 0 {
+		rep.Failed = true
+		done = append(done, "the agent stopped before any step")
+	}
+	rep.Message = strings.TrimSuffix(rep.Message, startedSuffix) + ": " + strings.Join(done, "; ") +
+		" (the agent restarted before it finished the report)"
+	return rep
 }
 
 func gateFindings(v safety.Verdict) string {

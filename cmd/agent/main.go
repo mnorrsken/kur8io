@@ -45,6 +45,7 @@ import (
 	"github.com/mnorrsken/kur8io/internal/agent/probe"
 	"github.com/mnorrsken/kur8io/internal/agent/store"
 	"github.com/mnorrsken/kur8io/internal/agent/systemd"
+	"github.com/mnorrsken/kur8io/internal/agent/watchdog"
 	"github.com/mnorrsken/kur8io/internal/apiserver"
 	"github.com/mnorrsken/kur8io/internal/engine"
 	"github.com/mnorrsken/kur8io/internal/version"
@@ -59,6 +60,7 @@ func main() {
 		healthAddr   string
 		metricsAddr  string
 		apiEndpoints string
+		wd           watchdogFlags
 	)
 	flag.StringVar(&nodeName, "node-name", os.Getenv("NODE_NAME"), "The node this agent runs on.")
 	flag.StringVar(&stateDir, "state-dir", "/var/lib/kur8io", "Directory for the journal and the snapshot.")
@@ -71,19 +73,29 @@ func main() {
 	flag.StringVar(&apiEndpoints, "api-endpoints", "",
 		"API server endpoints (host:port, comma-separated) tried in order instead of the kubernetes Service. "+
 			"\"local\" stands for the distribution's endpoints on this node. Empty uses the in-cluster config.")
+	flag.StringVar(&wd.device, "watchdog-device", "",
+		"Watchdog device the agent feeds while its probe loop runs, e.g. /dev/watchdog. Empty: no watchdog.")
+	flag.DurationVar(&wd.timeout, "watchdog-timeout", 5*time.Minute,
+		"How long the node may go without the agent before the watchdog reboots it.")
 	opts := zap.Options{}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 	log := ctrl.Log.WithName("agent")
 
-	if err := run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, apiEndpoints); err != nil {
+	if err := run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, apiEndpoints, wd); err != nil {
 		log.Error(err, "Agent failed")
 		os.Exit(1)
 	}
 }
 
-func run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, apiEndpoints string) error {
+type watchdogFlags struct {
+	device  string
+	timeout time.Duration
+}
+
+func run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, apiEndpoints string,
+	wdf watchdogFlags) error {
 	log := ctrl.Log.WithName("agent")
 	if nodeName == "" {
 		return errors.New("--node-name or NODE_NAME is required")
@@ -164,6 +176,19 @@ func run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, ap
 		serve(ctx, "Metrics", &http.Server{Addr: metricsAddr, Handler: mux, ReadHeaderTimeout: 5 * time.Second})
 	}
 
+	if wdf.device != "" {
+		wd, err := watchdog.Open(wdf.device, wdf.timeout, nodeops.InContainer(hostRoot), runner.Heartbeat,
+			log.WithName("watchdog"))
+		if err != nil {
+			// The agent still works without it.
+			log.Error(err, "No watchdog")
+			_ = j.Append(journal.Entry{Kind: journal.KindStart, Message: "no watchdog: " + err.Error()})
+		} else {
+			log.Info("Watchdog armed", "device", wdf.device, "timeout", wd.Timeout())
+			ops.BeforeReboot = wd.Stop
+			go wd.Run(ctx)
+		}
+	}
 	go func() { _ = runner.Run(ctx) }()
 	return a.RunAPI(ctx)
 }

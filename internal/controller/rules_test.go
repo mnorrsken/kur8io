@@ -42,6 +42,7 @@ const (
 	kubeletCheck = "node-kubelet-healthz"
 	runtimeCheck = "node-container-runtime"
 	networkCheck = "node-network-not-ready"
+	memoryCheck  = "node-memory-exhausted"
 )
 
 // rulesDir holds the built-in rules the chart installs.
@@ -182,6 +183,8 @@ var _ = Describe("Built-in rules", func() {
 		Entry("runtime, k3s server", runtimeCheck, "v1.37.3+k3s1", "true", "containerd://2.3.7-k3s1", "node-restart-k3s-server"),
 		Entry("runtime, unknown runtime", runtimeCheck, "v1.37.0", "false", "docker://27.0.1", ""),
 		Entry("runtime, node not known yet", runtimeCheck, "", "false", "", ""),
+		Entry("memory: free memory first, not the last-resort reboot", memoryCheck, "v1.37.0", "false", "",
+			"node-free-memory"),
 	)
 
 	DescribeTable("the CoreDNS rule sees a pod that runs but stays not ready",
