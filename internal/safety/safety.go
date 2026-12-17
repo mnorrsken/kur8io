@@ -525,7 +525,8 @@ func checkRateLimit(in Input) []Finding {
 func changesDesiredState(a kur8iov1alpha1.ActionType) bool {
 	switch a {
 	case kur8iov1alpha1.ActionRestartPod, kur8iov1alpha1.ActionRestartSystemdUnit,
-		kur8iov1alpha1.ActionFreeMemory, kur8iov1alpha1.ActionRebootNode, kur8iov1alpha1.ActionRestartStaticPod:
+		kur8iov1alpha1.ActionFreeMemory, kur8iov1alpha1.ActionRebootNode, kur8iov1alpha1.ActionRestartStaticPod,
+		kur8iov1alpha1.ActionEtcdDefragment:
 		return false
 	default:
 		// RolloutRestart, Cordon, Drain and any action added later.

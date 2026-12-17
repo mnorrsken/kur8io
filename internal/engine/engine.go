@@ -53,6 +53,9 @@ const (
 	// KindPrecondition is a Runbook step precondition. Variables: incident,
 	// target.
 	KindPrecondition
+	// KindCheckEndpoints is faultWhen or an evidence rule of a Check with an
+	// Endpoints source. Variables: result, the probe result of one endpoint.
+	KindCheckEndpoints
 )
 
 func (k Kind) String() string {
@@ -65,6 +68,8 @@ func (k Kind) String() string {
 		return "diagnosis"
 	case KindPrecondition:
 		return "precondition"
+	case KindCheckEndpoints:
+		return "check (Endpoints source)"
 	}
 	return fmt.Sprintf("Kind(%d)", int(k))
 }
@@ -76,7 +81,8 @@ var kindVariables = map[Kind][]cel.EnvOption{
 		cel.Variable("incident", cel.DynType),
 		cel.Variable("evidence", cel.MapType(cel.StringType, cel.StringType)),
 	},
-	KindPrecondition: {cel.Variable("incident", cel.DynType), cel.Variable("target", cel.DynType)},
+	KindPrecondition:   {cel.Variable("incident", cel.DynType), cel.Variable("target", cel.DynType)},
+	KindCheckEndpoints: {cel.Variable("result", cel.DynType)},
 }
 
 const (
@@ -208,6 +214,8 @@ func (k Kind) label() string {
 		return "diagnosis"
 	case KindPrecondition:
 		return "precondition"
+	case KindCheckEndpoints:
+		return "check_endpoints"
 	}
 	return "unknown"
 }

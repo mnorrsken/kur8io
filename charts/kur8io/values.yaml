@@ -100,8 +100,8 @@ manager:
 # which systemd needs to accept a restart over D-Bus.
 agent:
   enabled: true
-  # kubeadm, k3s or auto (detected from the Node). With k3s and flannel, set
-  # k3s so k3s's own CNI directory is mounted.
+  # kubeadm, k3s or auto (detected from the Node). On k3s, set k3s so k3s's
+  # own CNI directory and its etcd client certificate are mounted.
   distribution: auto
   # Port of /healthz on the node's network.
   healthPort: 8082

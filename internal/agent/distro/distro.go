@@ -52,6 +52,26 @@ type Distribution struct {
 	// StaticPods are the control-plane components the agent may restart
 	// as static pods. There is no free-text name.
 	StaticPods []string
+	// Etcd is the node's own etcd member, if the distribution runs one on
+	// control-plane nodes.
+	Etcd Etcd
+}
+
+// Etcd is where the node's own etcd member listens and the client
+// certificate the agent uses for it. Paths are on the host.
+type Etcd struct {
+	// MetricsURL serves /health and /metrics over plain HTTP, on the node
+	// only.
+	MetricsURL string
+	// Endpoint is the client endpoint (TLS).
+	Endpoint string
+	// CA, Cert and Key are the CA bundle and a client certificate the
+	// member accepts. Only these files are read, never a CA key.
+	CA, Cert, Key string
+	// MemberFile exists only on a node that runs a member; empty when the
+	// files cannot tell (k3s: the node label node-role.kubernetes.io/etcd
+	// does).
+	MemberFile string
 }
 
 var all = map[string]Distribution{
@@ -63,7 +83,17 @@ var all = map[string]Distribution{
 		// The API server on control-plane nodes. Workers have none: they
 		// need the control-plane endpoints from the chart.
 		APIEndpoints: []string{"127.0.0.1:6443"},
-		StaticPods:   []string{"kube-apiserver", "kube-controller-manager", "kube-scheduler"},
+		StaticPods:   []string{"kube-apiserver", "kube-controller-manager", "kube-scheduler", "etcd"},
+		// Stacked etcd, as kubeadm sets it up; the healthcheck client is
+		// kubeadm's certificate for exactly this kind of caller.
+		Etcd: Etcd{
+			MetricsURL: "http://127.0.0.1:2381",
+			Endpoint:   "127.0.0.1:2379",
+			CA:         "/etc/kubernetes/pki/etcd/ca.crt",
+			Cert:       "/etc/kubernetes/pki/etcd/healthcheck-client.crt",
+			Key:        "/etc/kubernetes/pki/etcd/healthcheck-client.key",
+			MemberFile: "/etc/kubernetes/pki/etcd/server.crt",
+		},
 	},
 	K3s: {
 		Name:       K3s,
@@ -77,6 +107,14 @@ var all = map[string]Distribution{
 		// forwards to all servers.
 		APIEndpoints: []string{"127.0.0.1:6443", "127.0.0.1:6444"},
 		// The control plane runs inside k3s: no static pods.
+		// Embedded etcd (cluster-init) runs inside k3s too.
+		Etcd: Etcd{
+			MetricsURL: "http://127.0.0.1:2381",
+			Endpoint:   "127.0.0.1:2379",
+			CA:         "/var/lib/rancher/k3s/server/tls/etcd/server-ca.crt",
+			Cert:       "/var/lib/rancher/k3s/server/tls/etcd/client.crt",
+			Key:        "/var/lib/rancher/k3s/server/tls/etcd/client.key",
+		},
 	},
 }
 

@@ -16,6 +16,7 @@ limitations under the License.
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -23,6 +24,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clocktesting "k8s.io/utils/clock/testing"
@@ -50,6 +52,7 @@ const (
 	stateBad  = "bad"
 	stateGood = "good"
 	kindCM    = "ConfigMap"
+	kubeDNS   = "kube-dns"
 )
 
 var _ = Describe("Check Controller", func() {
@@ -186,6 +189,99 @@ var _ = Describe("Check Controller", func() {
 		Expect(inc.Status.LastCheckedTime.Time).To(BeTemporally("==", clk.Now()))
 	})
 
+	It("probes each ready endpoint of an Endpoints check by its own address", func() {
+		ns := &corev1.Namespace{Name: "check-endpoints"}
+		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
+		dnsPort, metricsPort := dnsName, "metrics"
+		port53, port9153 := int32(53), int32(9153)
+		udp := corev1.ProtocolUDP
+		yes, no := true, false
+		nodeA, nodeB := "node-a", "node-b"
+		pod := func(name string) *corev1.ObjectReference {
+			return &corev1.ObjectReference{Kind: kindPod, Namespace: ns.Name, Name: name}
+		}
+		slice := &discoveryv1.EndpointSlice{
+			Name: "kube-dns-1", Namespace: ns.Name,
+			Labels:      map[string]string{discoveryv1.LabelServiceName: kubeDNS},
+			AddressType: discoveryv1.AddressTypeIPv4,
+			Ports: []discoveryv1.EndpointPort{
+				{Name: &metricsPort, Port: &port9153},
+				{Name: &dnsPort, Port: &port53, Protocol: &udp},
+			},
+			Endpoints: []discoveryv1.Endpoint{
+				{Addresses: []string{"10.0.0.1"}, NodeName: &nodeA, TargetRef: pod("coredns-a")},
+				{Addresses: []string{"10.0.0.2"}, NodeName: &nodeB, TargetRef: pod("coredns-b")},
+				{Addresses: []string{"10.0.0.3"}, TargetRef: pod("coredns-starting"),
+					Conditions: discoveryv1.EndpointConditions{Ready: &no}},
+				{Addresses: []string{"10.0.0.4"}, TargetRef: pod("coredns-leaving"),
+					Conditions: discoveryv1.EndpointConditions{Ready: &yes, Terminating: &yes}},
+			},
+		}
+		Expect(k8sClient.Create(ctx, slice)).To(Succeed())
+
+		var probed []string
+		var mu sync.Mutex
+		r.ProbeEndpoint = func(_ context.Context, address string, isUDP bool, src *kur8iov1alpha1.EndpointsSource) map[string]any {
+			mu.Lock()
+			probed = append(probed, address)
+			mu.Unlock()
+			Expect(isUDP).To(BeTrue())
+			Expect(src.DNSNames).To(Equal([]string{"kubernetes.default.svc.cluster.local."}))
+			answered := address != "10.0.0.2:53"
+			return map[string]any{"address": address, "reachable": true, "ok": answered,
+				"lookups": []any{map[string]any{"answered": answered}}}
+		}
+
+		c := &kur8iov1alpha1.Check{
+			Name: "coredns-answers",
+			Spec: kur8iov1alpha1.CheckSpec{
+				Domain: testDomain,
+				Source: kur8iov1alpha1.CheckSource{
+					Type: kur8iov1alpha1.SourceEndpoints,
+					Endpoints: &kur8iov1alpha1.EndpointsSource{Namespace: ns.Name, Name: kubeDNS, Port: dnsPort,
+						Probe: kur8iov1alpha1.EndpointProbeDNS, DNSNames: []string{"kubernetes.default.svc.cluster.local."}},
+				},
+				Interval:  dur(30 * time.Second),
+				FaultWhen: "result.reachable && !result.lookups[0].answered",
+				Evidence: []kur8iov1alpha1.EvidenceRule{
+					{Name: "node", Expression: "result.node"},
+					{Name: "endpoint", Expression: "result.address"},
+				},
+			},
+		}
+		Expect(k8sClient.Create(ctx, c)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, c)
+
+		Expect(reconcileCheck(c.Name).RequeueAfter).To(Equal(30 * time.Second))
+		Expect(ready(getCheck(c.Name).Status.Conditions).Status).To(Equal(metav1.ConditionTrue))
+		Expect(getCheck(c.Name).Status.LastResult).To(Equal(kur8iov1alpha1.CheckFault))
+		Expect(probed).To(ConsistOf("10.0.0.1:53", "10.0.0.2:53"))
+
+		var list kur8iov1alpha1.IncidentList
+		Eventually(func() int {
+			Expect(k8sClient.List(ctx, &list, client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
+			return len(list.Items)
+		}).Should(Equal(1))
+		inc := list.Items[0]
+		DeferCleanup(k8sClient.Delete, ctx, &inc)
+		Expect(inc.Spec.Target).To(Equal(kur8iov1alpha1.Target{Kind: kindPod, Namespace: ns.Name, Name: "coredns-b"}))
+		Expect(inc.Spec.NodeName).To(Equal(nodeB))
+		Expect(inc.Status.Evidence).To(ConsistOf(
+			kur8iov1alpha1.EvidenceEntry{Name: "node", Value: nodeB},
+			kur8iov1alpha1.EvidenceEntry{Name: "endpoint", Value: "10.0.0.2:53"}))
+
+		By("once the pod is gone from the slice, its incident is no longer faulty")
+		slice.Endpoints = slice.Endpoints[:1]
+		Expect(k8sClient.Update(ctx, slice)).To(Succeed())
+		clk.SetTime(clk.Now().Add(30 * time.Second))
+		reconcileCheck(c.Name)
+		Expect(getCheck(c.Name).Status.LastResult).To(Equal(kur8iov1alpha1.CheckPass))
+		Eventually(func() bool {
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(&inc), &inc)).To(Succeed())
+			return inc.Status.FaultPresent
+		}).Should(BeFalse())
+	})
+
 	It("gives a Lease's incident the holder's node, from nodeName, and knows now", func() {
 		ns := &corev1.Namespace{Name: "check-lease"}
 		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
@@ -222,7 +318,7 @@ var _ = Describe("Check Controller", func() {
 		}).Should(Equal(1))
 		DeferCleanup(k8sClient.Delete, ctx, &list.Items[0])
 		Expect(list.Items[0].Spec.Target.Name).To(Equal("kube-scheduler"))
-		Expect(list.Items[0].Spec.NodeName).To(Equal("cp-2"))
+		Expect(list.Items[0].Spec.NodeName).To(Equal(cpPeer))
 	})
 
 	It("reports a nodeName expression that does not compile", func() {

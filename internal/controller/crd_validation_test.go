@@ -43,12 +43,31 @@ var _ = Describe("CRD validation", func() {
 			c := validCheck("bad-source")
 			c.Spec.Source.Node = nil
 			return c
-		}(), "set kubernetes for type Kubernetes and node for type Node"),
+		}(), "set kubernetes for type Kubernetes, node for type Node and endpoints for type Endpoints"),
 		Entry("check: both sources", func() client.Object {
 			c := validCheck("bad-both")
 			c.Spec.Source.Kubernetes = &kur8iov1alpha1.KubernetesSource{APIVersion: "v1", Kind: "Pod"}
 			return c
-		}(), "set kubernetes for type Kubernetes and node for type Node"),
+		}(), "set kubernetes for type Kubernetes, node for type Node and endpoints for type Endpoints"),
+		Entry("check: Endpoints source without endpoints", func() client.Object {
+			c := validCheck("bad-endpoints")
+			c.Spec.Source = kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourceEndpoints}
+			return c
+		}(), "set kubernetes for type Kubernetes, node for type Node and endpoints for type Endpoints"),
+		Entry("check: DNS endpoint probe without names", func() client.Object {
+			c := validCheck("bad-endpoint-names")
+			c.Spec.Source = kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourceEndpoints,
+				Endpoints: &kur8iov1alpha1.EndpointsSource{Namespace: metav1.NamespaceSystem, Name: kubeDNS, Port: dnsName,
+					Probe: kur8iov1alpha1.EndpointProbeDNS}}
+			return c
+		}(), "dnsNames is required for probe DNS"),
+		Entry("check: DNS endpoint name without the final dot", func() client.Object {
+			c := validCheck("bad-endpoint-name")
+			c.Spec.Source = kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourceEndpoints,
+				Endpoints: &kur8iov1alpha1.EndpointsSource{Namespace: metav1.NamespaceSystem, Name: kubeDNS, Port: dnsName,
+					Probe: kur8iov1alpha1.EndpointProbeDNS, DNSNames: []string{"kubernetes.default"}}}
+			return c
+		}(), "dnsNames[0]"),
 		Entry("check: SystemdUnit probe without unit", func() client.Object {
 			c := validCheck("bad-unit")
 			c.Spec.Source.Node.Probe = kur8iov1alpha1.ProbeSystemdUnit
@@ -98,12 +117,18 @@ var _ = Describe("CRD validation", func() {
 			r.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRestartStaticPod}
 			return r
 		}(), "restartStaticPod is required for type RestartStaticPod and not allowed otherwise"),
-		Entry("runbook: RestartStaticPod of etcd", func() client.Object {
-			r := validRunbook("bad-static-pod-etcd")
+		Entry("runbook: RestartStaticPod of a component not on the list", func() client.Object {
+			r := validRunbook("bad-static-pod-other")
 			r.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRestartStaticPod,
-				RestartStaticPod: &kur8iov1alpha1.RestartStaticPodAction{Component: "etcd"}}
+				RestartStaticPod: &kur8iov1alpha1.RestartStaticPodAction{Component: "cloud-controller-manager"}}
 			return r
 		}(), "supported values"),
+		Entry("runbook: offline EtcdDefragment", func() client.Object {
+			r := validRunbook("bad-offline-defrag")
+			r.Spec.Offline = true
+			r.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionEtcdDefragment}
+			return r
+		}(), "not EtcdDefragment"),
 		Entry("runbook: freeMemory on another type", func() client.Object {
 			r := validRunbook("bad-free-memory")
 			r.Spec.Steps[0].Action.FreeMemory = &kur8iov1alpha1.FreeMemoryAction{MaxPods: 1}

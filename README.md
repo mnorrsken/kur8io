@@ -42,7 +42,24 @@ Application workloads are out of scope.
   server that stays not ready, or a scheduler or controller-manager with no
   active leader (its Lease not renewed), is restarted through the container
   runtime, as after a crash, only while the other control-plane nodes keep
-  quorum. A single control plane waits for approval.
+  quorum. On a single control plane the safety gate holds it (approval does
+  not lift that) and a human acts.
+- **etcd one member at a time.** A hung or crashed etcd member is restarted,
+  and a member whose database nears its quota while mostly free space is
+  defragmented, only while the other members keep quorum. A member that sees
+  no leader, a database full of live data, and the `NOSPACE` alarm go to a
+  human. Restore from a snapshot is never automatic. To defragment, the agent
+  reads the etcd client certificate on control-plane nodes (kubeadm's
+  healthcheck client, k3s's etcd client).
+- **kube-proxy is checked from the node.** The agent connects to the
+  kubernetes Service's ClusterIP and to the API servers directly. When only
+  the ClusterIP fails, the node's kube-proxy is restarted (its pod on
+  kubeadm, k3s-agent on k3s), which writes its rules again.
+- **CoreDNS is asked pod by pod.** The controller sends DNS queries straight
+  to each ready CoreDNS pod IP (new Check source `Endpoints`), not through
+  the Service. A pod that takes a TCP connection on port 53 but does not
+  answer is deleted, so its Deployment makes a new one. A pod it cannot reach
+  at all, and an upstream DNS that fails, go to a human.
 
 ## API
 

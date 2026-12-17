@@ -45,6 +45,12 @@ const (
 	memoryCheck  = "node-memory-exhausted"
 	apiCheck     = "control-plane-apiserver-not-ready"
 	leaderCheck  = "control-plane-no-leader"
+	etcdCheck    = "etcd-member-unhealthy"
+	quotaCheck   = "etcd-db-near-quota"
+	nospaceCheck = "etcd-nospace"
+	proxyCheck   = "kube-proxy-service-unreachable"
+	answerCheck  = "dns-coredns-not-answering"
+	upCheck      = "dns-upstream-failing"
 	// controlPlaneDomain is the control-plane rules' domain.
 	controlPlaneDomain = "control-plane"
 )
@@ -145,6 +151,12 @@ var _ = Describe("Built-in rules", func() {
 				domain = "cni"
 			case apiCheck, leaderCheck:
 				domain = controlPlaneDomain
+			case etcdCheck, quotaCheck, nospaceCheck:
+				domain = etcdDomain
+			case proxyCheck:
+				domain = "kube-proxy"
+			case answerCheck, upCheck:
+				domain = dnsName
 			}
 			inc := faultyIncidentIn(ctx, domain, fmt.Sprintf("rule-case-%d", ruleCase), check, testT0)
 			inc.Status.Evidence = []kur8iov1alpha1.EvidenceEntry{
@@ -158,6 +170,15 @@ var _ = Describe("Built-in rules", func() {
 			case leaderCheck:
 				// The leader check records the Lease's component.
 				inc.Status.Evidence = append(inc.Status.Evidence, kur8iov1alpha1.EvidenceEntry{Name: "component", Value: runtime})
+			case etcdCheck:
+				// The etcd member check records /health's reason.
+				inc.Status.Evidence = append(inc.Status.Evidence, kur8iov1alpha1.EvidenceEntry{Name: "reason", Value: runtime})
+			case quotaCheck:
+				// The quota check records how much of the database is free.
+				inc.Status.Evidence = append(inc.Status.Evidence, kur8iov1alpha1.EvidenceEntry{Name: "free-percent", Value: runtime})
+			case answerCheck:
+				// The CoreDNS check records whether the pod's port opened.
+				inc.Status.Evidence = append(inc.Status.Evidence, kur8iov1alpha1.EvidenceEntry{Name: "reachable", Value: runtime})
 			case networkCheck:
 				// The CNI check records the node's providerID instead.
 				inc.Status.Evidence = append(inc.Status.Evidence, kur8iov1alpha1.EvidenceEntry{Name: "provider", Value: runtime})
@@ -200,6 +221,18 @@ var _ = Describe("Built-in rules", func() {
 		Entry("no leader: scheduler", leaderCheck, "", "", "kube-scheduler", "control-plane-restart-scheduler"),
 		Entry("no leader: controller-manager", leaderCheck, "", "", "kube-controller-manager",
 			"control-plane-restart-controller-manager"),
+		Entry("etcd member down, kubeadm", etcdCheck, "v1.37.0", "true", "", "etcd-restart-member"),
+		Entry("etcd member down, k3s", etcdCheck, "v1.37.3+k3s1", "true", "", "etcd-restart-k3s-server"),
+		Entry("etcd member without a leader: no runbook", etcdCheck, "v1.37.0", "true", "RAFT NO LEADER", ""),
+		Entry("etcd near quota, mostly free", quotaCheck, "", "", "60", "etcd-defragment"),
+		Entry("etcd near quota, mostly in use: no runbook", quotaCheck, "", "", "10", ""),
+		Entry("etcd NOSPACE: no runbook", nospaceCheck, "", "", "", ""),
+		Entry("kube-proxy, kubeadm", proxyCheck, "v1.37.0", "false", "", "kube-proxy-restart-pod"),
+		Entry("kube-proxy, k3s agent", proxyCheck, "v1.37.3+k3s1", "false", "", "kube-proxy-restart-k3s-agent"),
+		Entry("kube-proxy, k3s server", proxyCheck, "v1.37.3+k3s1", "true", "", "kube-proxy-restart-k3s-server"),
+		Entry("CoreDNS not answering, port open", answerCheck, "v1.37.0", "false", "true", "dns-restart-coredns-not-answering"),
+		Entry("CoreDNS not answering, port closed: a human decides", answerCheck, "v1.37.0", "false", "false", ""),
+		Entry("DNS upstream failing: detect only", upCheck, "v1.37.0", "false", "", ""),
 	)
 
 	DescribeTable("the CoreDNS rule sees a pod that runs but stays not ready",

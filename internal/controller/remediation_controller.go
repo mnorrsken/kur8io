@@ -577,11 +577,27 @@ func isControlPlane(n *corev1.Node) bool {
 	return slices.ContainsFunc(controlPlaneLabels, func(l string) bool { _, ok := n.Labels[l]; return ok })
 }
 
-// quorum counts the control-plane members and how many others are Ready.
+// etcdDomain is the domain of the etcd rules. A control-plane node with a
+// faulty incident there does not count as healthy for quorum: a Ready node
+// can have a broken etcd member.
+const etcdDomain = "etcd"
+
+// quorum counts the control-plane members and how many others are healthy:
+// Ready, and without a faulty etcd incident.
 func (r *RemediationReconciler) quorum(ctx context.Context, self string) (*safety.Quorum, error) {
 	var nodes corev1.NodeList
 	if err := r.List(ctx, &nodes); err != nil {
 		return nil, fmt.Errorf("listing nodes: %w", err)
+	}
+	var incs kur8iov1alpha1.IncidentList
+	if err := r.List(ctx, &incs); err != nil {
+		return nil, fmt.Errorf("listing incidents: %w", err)
+	}
+	etcdFaulty := map[string]bool{}
+	for i := range incs.Items {
+		if inc := &incs.Items[i]; inc.Spec.Domain == etcdDomain && inc.Status.FaultPresent {
+			etcdFaulty[inc.Spec.NodeName] = true
+		}
 	}
 	q := &safety.Quorum{}
 	for i := range nodes.Items {
@@ -590,7 +606,7 @@ func (r *RemediationReconciler) quorum(ctx context.Context, self string) (*safet
 			continue
 		}
 		q.Members++
-		if n.Name != self && nodeReady(n) {
+		if n.Name != self && nodeReady(n) && !etcdFaulty[n.Name] {
 			q.HealthyOthers++
 		}
 	}

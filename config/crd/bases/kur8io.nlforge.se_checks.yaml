@@ -117,6 +117,63 @@ spec:
               source:
                 description: source of the observation.
                 properties:
+                  endpoints:
+                    description: |-
+                      endpoints selects the Service whose endpoints the controller probes.
+                      Each ready endpoint is probed on its own; its Pod is the target of any
+                      incident.
+                    properties:
+                      dnsNames:
+                        description: |-
+                          dnsNames are the fully qualified names to query (type A), each ending
+                          in a dot; "." is the root.
+                        items:
+                          maxLength: 254
+                          pattern: ^(\.|([a-zA-Z0-9_]([a-zA-Z0-9_-]{0,61}[a-zA-Z0-9_])?\.)+)$
+                          type: string
+                        maxItems: 4
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      name:
+                        description: name of the Service.
+                        maxLength: 63
+                        minLength: 1
+                        type: string
+                      namespace:
+                        description: namespace of the Service.
+                        maxLength: 63
+                        minLength: 1
+                        type: string
+                      port:
+                        description: |-
+                          port is the name of the port in the Service's EndpointSlices, such as
+                          dns. A UDP port gets the DNS queries over UDP, a TCP port over TCP.
+                        maxLength: 15
+                        minLength: 1
+                        type: string
+                      probe:
+                        description: probe to run against each endpoint.
+                        enum:
+                        - DNS
+                        type: string
+                      timeout:
+                        default: 2s
+                        description: timeout of each query and of the TCP connection.
+                        type: string
+                        x-kubernetes-validations:
+                        - message: timeout must be between 100ms and 10s
+                          rule: duration(self) >= duration('100ms') && duration(self)
+                            <= duration('10s')
+                    required:
+                    - name
+                    - namespace
+                    - port
+                    - probe
+                    type: object
+                    x-kubernetes-validations:
+                    - message: dnsNames is required for probe DNS
+                      rule: self.probe != 'DNS' || has(self.dnsNames)
                   kubernetes:
                     description: |-
                       kubernetes selects the API objects to evaluate. Each matching object is
@@ -279,6 +336,8 @@ spec:
                         - DNS
                         - Memory
                         - APIServerReadyz
+                        - Etcd
+                        - ServiceProxy
                         type: string
                       timeout:
                         default: 5s
@@ -316,20 +375,24 @@ spec:
                       rule: '!has(self.dnsServer) || self.probe == ''DNS'''
                   type:
                     description: |-
-                      type is Kubernetes (the controller reads API objects) or Node (the node
-                      agent runs a probe).
+                      type is Kubernetes (the controller reads API objects), Node (the node
+                      agent runs a probe) or Endpoints (the controller probes a Service's
+                      endpoints).
                     enum:
                     - Kubernetes
                     - Node
+                    - Endpoints
                     type: string
                 required:
                 - type
                 type: object
                 x-kubernetes-validations:
-                - message: set kubernetes for type Kubernetes and node for type Node,
-                    and only that one
+                - message: set kubernetes for type Kubernetes, node for type Node
+                    and endpoints for type Endpoints, and only that one
                   rule: 'self.type == ''Kubernetes'' ? has(self.kubernetes) && !has(self.node)
-                    : has(self.node) && !has(self.kubernetes)'
+                    && !has(self.endpoints) : self.type == ''Node'' ? has(self.node)
+                    && !has(self.kubernetes) && !has(self.endpoints) : has(self.endpoints)
+                    && !has(self.kubernetes) && !has(self.node)'
             required:
             - domain
             - faultWhen

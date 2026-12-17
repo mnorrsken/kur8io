@@ -40,6 +40,7 @@ const (
 	appLabel = "app"
 	dnsName  = "dns"
 	cpNode   = "cp-1"
+	cpPeer   = "cp-2"
 )
 
 var _ = Describe("Remediation Controller", func() {
@@ -334,7 +335,7 @@ var _ = Describe("Remediation Controller", func() {
 		withPolicy(ctx, kur8iov1alpha1.ModeEnforce)
 		for i, ready := range []corev1.ConditionStatus{corev1.ConditionTrue, corev1.ConditionTrue, corev1.ConditionFalse} {
 			n := &corev1.Node{
-				Name:   []string{cpNode, "cp-2", "cp-3"}[i],
+				Name:   []string{cpNode, cpPeer, "cp-3"}[i],
 				Labels: map[string]string{"node-role.kubernetes.io/control-plane": "true"}}
 			create(ctx, n)
 			n.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: ready}}
@@ -382,6 +383,27 @@ var _ = Describe("Remediation Controller", func() {
 				Expect(progress(prem).Reason).To(Equal(string(safety.ReasonQuorum)))
 			}
 		}
+
+		By("a Ready peer whose etcd member is faulty does not count")
+		cp3 := &corev1.Node{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: "cp-3"}, cp3)).To(Succeed())
+		cp3.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}
+		Expect(k8sClient.Status().Update(ctx, cp3)).To(Succeed())
+		etcdInc := validIncident("rem-quorum-etcd")
+		etcdInc.Spec.Domain, etcdInc.Spec.CheckRef = etcdDomain, "etcd-member-unhealthy"
+		etcdInc.Spec.Target.Name, etcdInc.Spec.NodeName = cpPeer, cpPeer
+		create(ctx, etcdInc)
+		observe(ctx, etcdInc, true, clk.Now())
+		rem2 := newRemediation("rem-quorum-2", inc, rb, nil)
+		reconcileRem(rem2)
+		Expect(rem2.Status.Phase).To(Equal(kur8iov1alpha1.RemediationPending))
+		Expect(progress(rem2).Reason).To(Equal(string(safety.ReasonQuorum)))
+		Expect(progress(rem2).Message).To(ContainSubstring("1 of 3 members are healthy"))
+
+		By("once it is healthy again, quorum holds")
+		observe(ctx, etcdInc, false, clk.Now())
+		reconcileRem(rem2)
+		Expect(progress(rem2).Reason).NotTo(Equal(string(safety.ReasonQuorum)), "%+v", rem2.Status.Conditions)
 	})
 
 	It("dry-runs a drain without changing anything, whatever the mode", func() {

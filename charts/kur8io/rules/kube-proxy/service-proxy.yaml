@@ -1,0 +1,113 @@
+# Built-in rule: the node's service proxy (kube-proxy) has stopped working.
+#
+# The agent connects from the node to the kubernetes Service's ClusterIP,
+# which only works through the node's kube-proxy rules, and to the API
+# servers directly. The ClusterIP failing while an API server answers means
+# the proxy on that node is broken, for instance its rules were flushed: in
+# iptables mode kube-proxy only writes what changed, so it does not notice
+# rules that went missing. A restart writes them all again. If no API server
+# answers, it is not the proxy's fault and the check stays quiet.
+#
+# kubeadm: restart the node's kube-proxy pod. k3s runs kube-proxy inside
+# k3s-agent or k3s (server, high risk). Clusters without kube-proxy (Cilium's
+# replacement) have no pod to restart; the incident ends Undiagnosed.
+#
+# Not covered: a single Service broken while others work, and a kube-proxy
+# pod that crash-loops (a restart does not fix its configuration).
+#
+# Fault tests: test/fault/kube_proxy_test.go (kind, k3s).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: kube-proxy-service-unreachable
+spec:
+  domain: kube-proxy
+  interval: 15s
+  for: 1m
+  source:
+    type: Node
+    node:
+      probe: ServiceProxy
+      timeout: 10s
+  faultWhen: "!result.ok && result.endpointReachable"
+  evidence:
+    - name: error
+      expression: result.error
+    - name: endpoint
+      expression: result.endpoint
+    - name: kubelet-version
+      expression: "has(node.status) ? node.status.nodeInfo.kubeletVersion : ''"
+    - name: control-plane
+      expression: "has(node.metadata.labels) && 'node-role.kubernetes.io/control-plane' in node.metadata.labels"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: kube-proxy-restart-pod
+spec:
+  domain: kube-proxy
+  diagnosis:
+    name: kube-proxy-rules-broken
+    checks: [kube-proxy-service-unreachable]
+    when: "!('kubelet-version' in evidence && evidence['kubelet-version'].contains('+k3s'))"
+  risk: low
+  steps:
+    - name: restart-kube-proxy
+      action:
+        type: RestartPod
+        restartPod:
+          namespace: kube-system
+          labelSelector:
+            matchLabels:
+              k8s-app: kube-proxy
+      timeout: 2m
+  verification:
+    delay: 30s
+    retries: 3
+  cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: kube-proxy-restart-k3s-agent
+spec:
+  domain: kube-proxy
+  diagnosis:
+    name: kube-proxy-rules-broken-k3s-agent
+    checks: [kube-proxy-service-unreachable]
+    when: "'kubelet-version' in evidence && evidence['kubelet-version'].contains('+k3s') && evidence['control-plane'] != 'true'"
+  risk: low
+  steps:
+    - name: restart-k3s-agent
+      action:
+        type: RestartSystemdUnit
+        restartSystemdUnit:
+          unit: k3s-agent.service
+      timeout: 2m
+  verification:
+    delay: 30s
+    retries: 3
+  cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: kube-proxy-restart-k3s-server
+spec:
+  domain: kube-proxy
+  diagnosis:
+    name: kube-proxy-rules-broken-k3s-server
+    checks: [kube-proxy-service-unreachable]
+    when: "'kubelet-version' in evidence && evidence['kubelet-version'].contains('+k3s') && evidence['control-plane'] == 'true'"
+  risk: high
+  steps:
+    - name: restart-k3s
+      action:
+        type: RestartSystemdUnit
+        restartSystemdUnit:
+          unit: k3s.service
+      timeout: 3m
+  verification:
+    delay: 60s
+    retries: 3
+  cooldown: 1h

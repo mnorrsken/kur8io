@@ -15,7 +15,8 @@ limitations under the License.
 */
 
 // Package nodeops runs the node-side actions on the agent's own node:
-// RestartSystemdUnit, FreeMemory and RebootNode. It needs no API server, so
+// RestartSystemdUnit, RestartStaticPod, FreeMemory, RebootNode and
+// EtcdDefragment. It needs no API server, so
 // the agent runs the same code for a Remediation and offline.
 package nodeops
 
@@ -33,6 +34,7 @@ import (
 	"strconv"
 	"strings"
 
+	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
@@ -72,6 +74,9 @@ type Ops struct {
 	// Runtime connects to the container runtime. Nil dials the
 	// distribution's CRI socket.
 	Runtime func(ctx context.Context) (runtimeapi.RuntimeServiceClient, func(), error)
+	// Etcd connects to the node's own etcd member. Nil dials the
+	// distribution's endpoint with its client certificate.
+	Etcd func(ctx context.Context) (pb.MaintenanceClient, func(), error)
 	// BeforeReboot runs just before a reboot is requested (the watchdog
 	// stops being fed, so a reboot that hangs still happens).
 	BeforeReboot func()
@@ -103,6 +108,8 @@ func (o *Ops) Run(ctx context.Context, a kur8iov1alpha1.Action, dryRun bool) (st
 			return "", errors.New("restartStaticPod parameters are missing")
 		}
 		return o.RestartStaticPod(ctx, string(a.RestartStaticPod.Component), dryRun)
+	case kur8iov1alpha1.ActionEtcdDefragment:
+		return o.EtcdDefragment(ctx, dryRun)
 	}
 	return "", fmt.Errorf("%s is not a node action", a.Type)
 }

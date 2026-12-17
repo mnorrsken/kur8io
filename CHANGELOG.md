@@ -3,9 +3,15 @@
 ## [Unreleased]
 
 ### Added
+- **DNS rules** — new Check source `Endpoints`: the controller probes each ready endpoint of a Service by its own address, one incident per Pod (probe `DNS`: a TCP connection to the port, then a type A query per name, with the reply's rcode). A CoreDNS pod that is ready but gives no DNS reply while its port opens is deleted (`targetOnly`); one it cannot reach is left to a human. An upstream that fails (SERVFAIL or no reply for the root) is detect-only.
+- **kube-proxy rule** — probe `ServiceProxy` connects from the node to the kubernetes Service's ClusterIP and to the API servers directly. When only the ClusterIP fails (kube-proxy's rules lost), kube-proxy on that node is restarted: its pod on kubeadm, k3s-agent on k3s (k3s on a server: high risk). New domain `kube-proxy`.
+- **etcd rules** — probe `Etcd` reads the node's own member on its metrics listener (`/health`, `/metrics`, no certificate). A hung or crashed member is restarted (`RestartStaticPod` of `etcd` on kubeadm, k3s.service on k3s, high risk); a database at 80% of its quota and at least 30% free space is defragmented by the new node-side action `EtcdDefragment`. Both only while the other members keep quorum. No leader, a full database and `NOSPACE` are left to a human (NOSPACE: agent journal and metric only, since etcd refuses writes). New domain `etcd`. The agent mounts the etcd certificate folder read-only.
 - **API server rule** — on kubeadm control-plane nodes the agent asks its own API server for `/readyz` (probe `APIServerReadyz`, cluster CA and the agent's token). One that stays not ready for a minute is restarted by the new node-side action `RestartStaticPod` (stops the static pod's container through the CRI; the kubelet starts it again), only while the other control planes keep quorum, and offline on its own node. New domain `control-plane`.
 - **Scheduler and controller-manager rule** — a `kube-scheduler` or `kube-controller-manager` Lease in kube-system not renewed for a minute means no active leader; Kuratio restarts the instance on the last holder's node with `RestartStaticPod` (kubeadm), while the other control planes keep quorum.
 - **Check `now` and `nodeName`** — Kubernetes-source checks get a CEL variable `now`, and `source.kubernetes.nodeName`, a CEL expression that names the node an incident belongs to (for node-side runbooks on other kinds than Node and Pod).
+
+### Changed
+- The safety gate counts a control-plane node with a faulty `etcd` incident as unhealthy for quorum.
 
 ## [0.2.0] - 2026-12-16
 

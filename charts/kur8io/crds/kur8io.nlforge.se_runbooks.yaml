@@ -262,6 +262,7 @@ spec:
                               - kube-apiserver
                               - kube-controller-manager
                               - kube-scheduler
+                              - etcd
                               type: string
                           required:
                           - component
@@ -315,6 +316,7 @@ spec:
                           - FreeMemory
                           - RebootNode
                           - RestartStaticPod
+                          - EtcdDefragment
                           type: string
                       required:
                       - type
@@ -405,7 +407,8 @@ spec:
             - message: a runbook with a RebootNode step must have risk high
               rule: self.risk == 'high' || self.steps.all(s, s.action.type != 'RebootNode')
             - message: 'an offline runbook may only have node-side steps: RestartSystemdUnit,
-                RestartStaticPod, FreeMemory and RebootNode'
+                RestartStaticPod, FreeMemory and RebootNode (not EtcdDefragment: offline,
+                nothing keeps the members to one at a time)'
               rule: '!has(self.offline) || !self.offline || self.steps.all(s, s.action.type
                 in [''RestartSystemdUnit'', ''RestartStaticPod'', ''FreeMemory'',
                 ''RebootNode''])'

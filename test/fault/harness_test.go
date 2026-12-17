@@ -143,6 +143,8 @@ func setup() error {
 			{Name: "dns", Mode: kur8iov1alpha1.ModeEnforce},
 			{Name: "cni", Mode: kur8iov1alpha1.ModeEnforce},
 			{Name: "control-plane", Mode: kur8iov1alpha1.ModeEnforce},
+			{Name: "etcd", Mode: kur8iov1alpha1.ModeEnforce},
+			{Name: "kube-proxy", Mode: kur8iov1alpha1.ModeEnforce},
 		}
 		// The suite tests the rules, not the soak or the hourly cap: it
 		// starts more remediations in an hour than the default allows.

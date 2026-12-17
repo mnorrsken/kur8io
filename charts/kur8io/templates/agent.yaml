@@ -159,6 +159,16 @@ spec:
               mountPath: /host/var/lib/rancher/k3s/agent/etc/cni/net.d
               readOnly: true
             {{- end }}
+            # The etcd member's CA and client certificate (EtcdDefragment).
+            # The folder also holds CA keys; the agent opens only the files
+            # named in its distribution adapter.
+            - name: etcd-pki
+              {{- if eq .Values.agent.distribution "k3s" }}
+              mountPath: /host/var/lib/rancher/k3s/server/tls/etcd
+              {{- else }}
+              mountPath: /host/etc/kubernetes/pki/etcd
+              {{- end }}
+              readOnly: true
             # FreeMemory finds pods' cgroups here and kills them through
             # cgroup.kill (cgroup v2).
             - name: cgroup
@@ -180,6 +190,15 @@ spec:
             path: /var/lib/rancher/k3s/agent/etc/cni/net.d
             type: DirectoryOrCreate
         {{- end }}
+        # Only control-plane nodes have it; elsewhere it is an empty folder.
+        - name: etcd-pki
+          hostPath:
+            {{- if eq .Values.agent.distribution "k3s" }}
+            path: /var/lib/rancher/k3s/server/tls/etcd
+            {{- else }}
+            path: /etc/kubernetes/pki/etcd
+            {{- end }}
+            type: DirectoryOrCreate
         - name: cgroup
           hostPath:
             path: /sys/fs/cgroup

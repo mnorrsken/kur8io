@@ -22,7 +22,7 @@ import (
 )
 
 // SourceType says who runs a check.
-// +kubebuilder:validation:Enum=Kubernetes;Node
+// +kubebuilder:validation:Enum=Kubernetes;Node;Endpoints
 type SourceType string
 
 const (
@@ -30,10 +30,24 @@ const (
 	SourceKubernetes SourceType = "Kubernetes"
 	// SourceNode checks run in the node agent on the selected nodes.
 	SourceNode SourceType = "Node"
+	// SourceEndpoints checks run in the controller: it probes each ready
+	// endpoint of a Service directly, by its own address, not through the
+	// Service's ClusterIP and kube-proxy.
+	SourceEndpoints SourceType = "Endpoints"
+)
+
+// EndpointProbe is a probe the controller runs against one endpoint.
+// +kubebuilder:validation:Enum=DNS
+type EndpointProbe string
+
+const (
+	// EndpointProbeDNS sends a DNS query for each of dnsNames to the
+	// endpoint, and opens a TCP connection to the same port.
+	EndpointProbeDNS EndpointProbe = "DNS"
 )
 
 // NodeProbe is a typed probe the node agent runs on the host network.
-// +kubebuilder:validation:Enum=KubeletHealthz;ContainerRuntime;CNIConfig;SystemdUnit;HTTP;TCP;DNS;Memory;APIServerReadyz
+// +kubebuilder:validation:Enum=KubeletHealthz;ContainerRuntime;CNIConfig;SystemdUnit;HTTP;TCP;DNS;Memory;APIServerReadyz;Etcd;ServiceProxy
 type NodeProbe string
 
 const (
@@ -49,13 +63,19 @@ const (
 	// ProbeAPIServerReadyz asks the node's own API server for /readyz,
 	// trusting the cluster CA and sending the agent's token.
 	ProbeAPIServerReadyz NodeProbe = "APIServerReadyz"
+	// ProbeEtcd reads the node's own etcd member's /health and /metrics.
+	ProbeEtcd NodeProbe = "Etcd"
+	// ProbeServiceProxy connects to the kubernetes Service's ClusterIP from
+	// the node, and to the API servers directly.
+	ProbeServiceProxy NodeProbe = "ServiceProxy"
 )
 
 // CheckSource says what a check observes.
-// +kubebuilder:validation:XValidation:rule="self.type == 'Kubernetes' ? has(self.kubernetes) && !has(self.node) : has(self.node) && !has(self.kubernetes)",message="set kubernetes for type Kubernetes and node for type Node, and only that one"
+// +kubebuilder:validation:XValidation:rule="self.type == 'Kubernetes' ? has(self.kubernetes) && !has(self.node) && !has(self.endpoints) : self.type == 'Node' ? has(self.node) && !has(self.kubernetes) && !has(self.endpoints) : has(self.endpoints) && !has(self.kubernetes) && !has(self.node)",message="set kubernetes for type Kubernetes, node for type Node and endpoints for type Endpoints, and only that one"
 type CheckSource struct {
-	// type is Kubernetes (the controller reads API objects) or Node (the node
-	// agent runs a probe).
+	// type is Kubernetes (the controller reads API objects), Node (the node
+	// agent runs a probe) or Endpoints (the controller probes a Service's
+	// endpoints).
 	// +required
 	Type SourceType `json:"type"`
 
@@ -68,6 +88,68 @@ type CheckSource struct {
 	// any incident.
 	// +optional
 	Node *NodeSource `json:"node,omitempty"`
+
+	// endpoints selects the Service whose endpoints the controller probes.
+	// Each ready endpoint is probed on its own; its Pod is the target of any
+	// incident.
+	// +optional
+	Endpoints *EndpointsSource `json:"endpoints,omitempty"`
+}
+
+// EndpointsSource is a Service whose ready endpoints the controller probes
+// one by one, from its own node. The probe result is `result` in CEL:
+//
+//	address    string  the endpoint probed, host:port
+//	pod, node  string  the endpoint's Pod and node, empty if unknown
+//	reachable  bool    a TCP connection to the port opened
+//	lookups    list    one per dnsNames entry, in order: name, answered
+//	                   (any DNS reply came back), rcode (such as NOERROR,
+//	                   NXDOMAIN, SERVFAIL; empty without a reply), answers
+//	                   (the number of answer records), ok (NOERROR with an
+//	                   answer) and error
+//	ok         bool    every lookup is ok
+//	error      string  the first error, if any
+//
+// +kubebuilder:validation:XValidation:rule="self.probe != 'DNS' || has(self.dnsNames)",message="dnsNames is required for probe DNS"
+type EndpointsSource struct {
+	// namespace of the Service.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	Namespace string `json:"namespace"`
+
+	// name of the Service.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	Name string `json:"name"`
+
+	// port is the name of the port in the Service's EndpointSlices, such as
+	// dns. A UDP port gets the DNS queries over UDP, a TCP port over TCP.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=15
+	Port string `json:"port"`
+
+	// probe to run against each endpoint.
+	// +required
+	Probe EndpointProbe `json:"probe"`
+
+	// dnsNames are the fully qualified names to query (type A), each ending
+	// in a dot; "." is the root.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=4
+	// +kubebuilder:validation:items:MaxLength=254
+	// +kubebuilder:validation:items:Pattern=`^(\.|([a-zA-Z0-9_]([a-zA-Z0-9_-]{0,61}[a-zA-Z0-9_])?\.)+)$`
+	DNSNames []string `json:"dnsNames,omitempty"`
+
+	// timeout of each query and of the TCP connection.
+	// +optional
+	// +kubebuilder:default="2s"
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('100ms') && duration(self) <= duration('10s')",message="timeout must be between 100ms and 10s"
+	Timeout metav1.Duration `json:"timeout,omitzero"`
 }
 
 // KubernetesSource selects API objects. The controller needs read access to

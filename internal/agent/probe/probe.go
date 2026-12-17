@@ -73,6 +73,15 @@ type Env struct {
 	// ServiceAccountDir holds the agent's ca.crt and token; empty means the
 	// in-cluster default.
 	ServiceAccountDir string
+	// EtcdMetricsURL is the node's etcd metrics listener for the Etcd
+	// probe; empty means the distribution's.
+	EtcdMetricsURL string
+	// ServiceAddress is the kubernetes Service's ClusterIP and port, for
+	// the ServiceProxy probe.
+	ServiceAddress string
+	// DirectEndpoints lists the API servers the agent reaches without the
+	// Service, for the ServiceProxy probe.
+	DirectEndpoints func() []string
 }
 
 // Result of one probe.
@@ -120,6 +129,10 @@ func Run(ctx context.Context, env *Env, src *kur8iov1alpha1.NodeSource) Result {
 		memory(env, r)
 	case kur8iov1alpha1.ProbeAPIServerReadyz:
 		apiServerReadyz(ctx, env, r)
+	case kur8iov1alpha1.ProbeEtcd:
+		etcd(ctx, env, r)
+	case kur8iov1alpha1.ProbeServiceProxy:
+		serviceProxy(ctx, env, r)
 	default:
 		r.fail(fmt.Errorf("unknown probe %q", src.Probe))
 	}

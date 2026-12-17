@@ -128,6 +128,8 @@ func run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, ap
 	log.Info("Distribution", "name", d.Name)
 
 	cfg := ctrl.GetConfigOrDie()
+	// In a pod, the in-cluster Host is the kubernetes Service's ClusterIP.
+	service := apiserver.HostPort(cfg.Host)
 	eps, err := apiserver.Parse(apiEndpoints, d.APIEndpoints)
 	if err != nil {
 		return err
@@ -153,10 +155,13 @@ func run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, ap
 		NodeName: nodeName,
 		Store:    st,
 		Engine:   eng,
-		Env:      &probe.Env{HostRoot: hostRoot, Distro: d, Units: units},
+		Env:      &probe.Env{HostRoot: hostRoot, Distro: d, Units: units, ServiceAddress: service},
 		Ops:      ops,
 		Journal:  j,
 		Clock:    clk,
+	}
+	if dialer != nil {
+		runner.Env.DirectEndpoints = dialer.Direct
 	}
 	a := &agent.Agent{
 		NodeName: nodeName,

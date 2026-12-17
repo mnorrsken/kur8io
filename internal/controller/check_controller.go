@@ -49,8 +49,9 @@ const DefaultMaxObjects = 5000
 // EventEvaluationFailed is emitted when faultWhen fails on some objects.
 const EventEvaluationFailed = "EvaluationFailed"
 
-// CheckReconciler validates Checks and runs those with a Kubernetes source on
-// their interval. Checks with a Node source are run by the node agent.
+// CheckReconciler validates Checks and runs those with a Kubernetes or an
+// Endpoints source on their interval. Checks with a Node source are run by
+// the node agent.
 type CheckReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
@@ -62,6 +63,9 @@ type CheckReconciler struct {
 	Clock      clock.PassiveClock
 	Recorder   events.EventRecorder
 	MaxObjects int
+	// ProbeEndpoint runs the probe of an Endpoints-source check on one
+	// endpoint. Nil uses endpointprobe.
+	ProbeEndpoint func(ctx context.Context, address string, udp bool, src *kur8iov1alpha1.EndpointsSource) map[string]any
 }
 
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=checks,verbs=get;list;watch
@@ -99,7 +103,9 @@ func (r *CheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	chk.Status.ObservedGeneration = chk.Generation
 
 	var result ctrl.Result
-	if len(problems) == 0 && chk.Spec.Source.Type == kur8iov1alpha1.SourceKubernetes {
+	controllerRun := chk.Spec.Source.Type == kur8iov1alpha1.SourceKubernetes ||
+		chk.Spec.Source.Type == kur8iov1alpha1.SourceEndpoints
+	if len(problems) == 0 && controllerRun {
 		now := r.Clock.Now()
 		interval := chk.Spec.Interval.Duration
 		if interval <= 0 {
@@ -109,7 +115,13 @@ func (r *CheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		if !due {
 			return ctrl.Result{RequeueAfter: chk.Status.LastRunTime.Add(interval).Sub(now)}, nil
 		}
-		res, err := r.run(ctx, &chk, gvk, now)
+		var res kur8iov1alpha1.CheckResult
+		var err error
+		if chk.Spec.Source.Type == kur8iov1alpha1.SourceEndpoints {
+			res, err = r.runEndpoints(ctx, &chk, now)
+		} else {
+			res, err = r.run(ctx, &chk, gvk, now)
+		}
 		if err != nil {
 			metrics.CheckRuns.WithLabelValues(chk.Name, string(kur8iov1alpha1.CheckError)).Inc()
 			return ctrl.Result{}, err
@@ -168,8 +180,11 @@ func validateCheck(e *engine.Engine, spec *kur8iov1alpha1.CheckSpec) []string {
 }
 
 func exprKind(t kur8iov1alpha1.SourceType) engine.Kind {
-	if t == kur8iov1alpha1.SourceNode {
+	switch t {
+	case kur8iov1alpha1.SourceNode:
 		return engine.KindCheckNode
+	case kur8iov1alpha1.SourceEndpoints:
+		return engine.KindCheckEndpoints
 	}
 	return engine.KindCheckKubernetes
 }
@@ -248,7 +263,7 @@ func evaluate(ctx context.Context, e *engine.Engine, chk *kur8iov1alpha1.Check,
 	switch o.Target.Kind {
 	case "Node":
 		o.NodeName = obj.GetName()
-	case "Pod":
+	case kindPod:
 		o.NodeName, _, _ = unstructured.NestedString(obj.Object, "spec", "nodeName")
 	}
 	vars := map[string]any{"object": obj.Object, "now": now}

@@ -74,11 +74,10 @@ the page for the area you touch first. Cross-repo conventions are wiki skills
   with the CNI down and with one API server down.
 - **No rule merges without a fault-injection test** (kind and k3s).
 
-`Undiagnosed`: no diagnoser matches, two disagree, verification fails after
-retries, or the incident keeps reopening. It gets a bounded, redacted evidence
-bundle and a notification (webhook or Alertmanager), then waits for a human.
+`Undiagnosed` (no match, two disagree, verification fails, keeps reopening):
+bounded, redacted evidence bundle and a notification; then a human acts.
 
-## Decisions (2026-12-14 to 16; the full list is on wiki `Kuratio`)
+## Decisions (2026-12-14 to 17; the full list is on wiki `Kuratio`)
 
 - All five kinds are cluster-scoped. No `RunJob`: a Job runs any command.
 - No admission webhooks: CRD CEL validation, CEL compiled by the controller
@@ -87,8 +86,9 @@ bundle and a notification (webhook or Alertmanager), then waits for a human.
 - API down (5 min): the agent runs cached offline runbooks on its own node,
   domain in `enforce`, control plane too; high risk (reboot) only as last
   resort. Tools for a node hung on memory: free memory, reboot, watchdog.
-- `enforce` only after 7 days in `suggest` with no rejected or failed fix.
-- Fencing for node loss: decided when node loss is in scope (likely Medik8s).
+- `enforce` only after 7 days in `suggest`; fencing later (likely Medik8s).
+- etcd: one member at a time, while quorum holds; `NOSPACE` is detect-only.
+- The controller probes CoreDNS by pod IP: one incident per pod, not per node.
 
 ## Open questions (do not decide these in code)
 

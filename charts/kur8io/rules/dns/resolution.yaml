@@ -1,0 +1,117 @@
+# Built-in rules: a CoreDNS pod is ready but does not answer queries, and
+# CoreDNS cannot reach the DNS servers outside the cluster.
+#
+# The controller asks each ready CoreDNS pod directly, by pod IP from the
+# kube-dns EndpointSlices, from its own node (Endpoints source). That skips
+# the Service's ClusterIP and kube-proxy, which have their own rule, and
+# gives one incident per pod: no restart per node that saw the fault.
+#
+# Not answering: the probe opens a TCP connection to the pod's port 53 and
+# sends a query over UDP. The connection opening proves the network path to
+# the pod works (a frozen process still gets its connections from the
+# kernel); no DNS reply then means CoreDNS itself is stuck while its health
+# and readiness endpoints still pass. The fix deletes that one pod
+# (targetOnly) so its Deployment makes a new one; this also works with the
+# single replica of k3s. Any reply counts as an answer, NXDOMAIN too, so a
+# cluster domain other than cluster.local does not matter here.
+#
+# When the connection does not open either, the controller cannot tell a
+# dead pod from a broken network between its node and the pod (CNI): the
+# incident is recorded and ends Undiagnosed, for a human.
+#
+# Upstream: CoreDNS answers the cluster name but a query for the root (".")
+# times out or fails with SERVFAIL, which is what CoreDNS's forward plugin
+# answers when no upstream server replies. Detect only: the fault is outside
+# the cluster, and restarting CoreDNS does not fix it. The root needs no
+# domain outside the cluster; an air-gapped resolver that refuses it or
+# answers NXDOMAIN still counts as answering.
+#
+# Fault tests: test/fault/dns_test.go (kind and the k3s lab: UDP port 53, or
+# outgoing DNS, is blocked inside the pod's network namespace).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: dns-coredns-not-answering
+spec:
+  domain: dns
+  interval: 15s
+  for: 1m
+  source:
+    type: Endpoints
+    endpoints:
+      namespace: kube-system
+      name: kube-dns
+      port: dns
+      probe: DNS
+      dnsNames: [kubernetes.default.svc.cluster.local.]
+      timeout: 2s
+  faultWhen: "!result.lookups[0].answered"
+  evidence:
+    - name: reachable
+      expression: "string(result.reachable)"
+    - name: error
+      expression: result.error
+    - name: address
+      expression: result.address
+    - name: node
+      expression: result.node
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: dns-restart-coredns-not-answering
+spec:
+  domain: dns
+  diagnosis:
+    name: coredns-not-answering
+    checks: [dns-coredns-not-answering]
+    # Only when the pod's port opened: then the network works and CoreDNS
+    # is stuck.
+    when: "evidence['reachable'] == 'true'"
+  risk: low
+  steps:
+    - name: restart-pod
+      action:
+        type: RestartPod
+        restartPod:
+          namespace: kube-system
+          labelSelector:
+            matchLabels:
+              k8s-app: kube-dns
+          targetOnly: true
+      timeout: 2m
+  # The old pod leaves the EndpointSlices once it is deleted, which clears
+  # its incident; a new pod that does not answer gets its own.
+  verification:
+    delay: 30s
+    retries: 3
+  cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: dns-upstream-failing
+spec:
+  domain: dns
+  interval: 30s
+  for: 2m
+  source:
+    type: Endpoints
+    endpoints:
+      namespace: kube-system
+      name: kube-dns
+      port: dns
+      probe: DNS
+      dnsNames: [kubernetes.default.svc.cluster.local., "."]
+      # Longer than the forward plugin's own wait, so its SERVFAIL arrives.
+      timeout: 6s
+  faultWhen: >-
+    result.lookups[0].rcode == 'NOERROR' &&
+    (!result.lookups[1].answered || result.lookups[1].rcode == 'SERVFAIL')
+  evidence:
+    - name: rcode
+      expression: result.lookups[1].rcode
+    - name: error
+      expression: result.lookups[1].error
+    - name: address
+      expression: result.address

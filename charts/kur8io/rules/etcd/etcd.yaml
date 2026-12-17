@@ -1,0 +1,180 @@
+# Built-in rules: the etcd member on a control-plane node.
+#
+# The agent reads its own node's member on the plain-HTTP metrics listener
+# (127.0.0.1:2381 on kubeadm and k3s), so detection needs no certificate.
+# A member is expected where kubeadm's etcd server certificate is on the
+# node, or where k3s labels the node node-role.kubernetes.io/etcd; elsewhere
+# (external etcd, k3s on SQLite) the checks stay quiet.
+#
+# - Member unhealthy (hung, crashed, not answering): restart that member,
+#   only while the other members keep quorum (the safety gate counts a node
+#   with a faulty etcd incident as unhealthy). Not when it reports no
+#   leader: then the cluster has lost quorum or the member is cut off, and a
+#   restart fixes neither; the incident is Undiagnosed.
+# - Database near its space quota and mostly free space: defragment that
+#   member, one member at a time, while the others keep quorum. Mostly in
+#   use: Undiagnosed, a human decides (quota, what fills it).
+# - NOSPACE alarm: detection only. etcd then refuses writes, so no Incident
+#   can be written; the agent's journal and its metric
+#   kur8io_agent_check_runs_total{check="etcd-nospace",result="Fault"} show
+#   it. Compact, defragment and disarm by hand.
+#
+# Restore from a snapshot is never automatic.
+#
+# Fault tests: test/fault/etcd_test.go (kind, k3s).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: etcd-member-unhealthy
+spec:
+  domain: etcd
+  interval: 15s
+  for: 1m
+  source:
+    type: Node
+    node:
+      probe: Etcd
+      timeout: 5s
+      nodeSelector:
+        matchExpressions:
+          - key: node-role.kubernetes.io/control-plane
+            operator: Exists
+  faultWhen: >-
+    !result.ok && !result.nospace &&
+    (result.member || (has(node.metadata.labels) && 'node-role.kubernetes.io/etcd' in node.metadata.labels))
+  evidence:
+    - name: error
+      expression: result.error
+    - name: reason
+      expression: result.reason
+    - name: kubelet-version
+      expression: "has(node.status) ? node.status.nodeInfo.kubeletVersion : ''"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: etcd-db-near-quota
+spec:
+  domain: etcd
+  interval: 1m
+  for: 2m
+  source:
+    type: Node
+    node:
+      probe: Etcd
+      timeout: 5s
+      nodeSelector:
+        matchExpressions:
+          - key: node-role.kubernetes.io/control-plane
+            operator: Exists
+  faultWhen: "result.ok && result.quotaPercent >= 80"
+  evidence:
+    - name: quota-percent
+      expression: string(result.quotaPercent)
+    - name: free-percent
+      expression: string(result.freePercent)
+    - name: db-size-mib
+      expression: string(result.dbSizeBytes / 1048576)
+    - name: db-in-use-mib
+      expression: string(result.dbSizeInUseBytes / 1048576)
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: etcd-nospace
+spec:
+  domain: etcd
+  interval: 15s
+  for: 15s
+  source:
+    type: Node
+    node:
+      probe: Etcd
+      timeout: 5s
+      nodeSelector:
+        matchExpressions:
+          - key: node-role.kubernetes.io/control-plane
+            operator: Exists
+  faultWhen: result.nospace
+  evidence:
+    - name: reason
+      expression: result.reason
+    - name: quota-percent
+      expression: string(result.quotaPercent)
+    - name: free-percent
+      expression: string(result.freePercent)
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: etcd-restart-member
+spec:
+  domain: etcd
+  diagnosis:
+    name: etcd-member-down
+    checks: [etcd-member-unhealthy]
+    when: >-
+      !evidence['reason'].contains('NO LEADER') &&
+      !('kubelet-version' in evidence && evidence['kubelet-version'].contains('+k3s'))
+  risk: low
+  steps:
+    - name: restart-etcd
+      action:
+        type: RestartStaticPod
+        restartStaticPod:
+          component: etcd
+      timeout: 2m
+  verification:
+    delay: 30s
+    retries: 4
+  cooldown: 30m
+  # Without the API, the agent may restart its own member (own node only).
+  offline: true
+---
+# On k3s, etcd runs inside the server: restarting it restarts k3s on that
+# server, so it is high risk, like node-restart-k3s-server.
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: etcd-restart-k3s-server
+spec:
+  domain: etcd
+  diagnosis:
+    name: etcd-member-down-k3s
+    checks: [etcd-member-unhealthy]
+    when: >-
+      !evidence['reason'].contains('NO LEADER') &&
+      'kubelet-version' in evidence && evidence['kubelet-version'].contains('+k3s')
+  risk: high
+  steps:
+    - name: restart-k3s
+      action:
+        type: RestartSystemdUnit
+        restartSystemdUnit:
+          unit: k3s.service
+      timeout: 3m
+  verification:
+    delay: 60s
+    retries: 3
+  cooldown: 1h
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: etcd-defragment
+spec:
+  domain: etcd
+  diagnosis:
+    name: etcd-fragmented
+    checks: [etcd-db-near-quota]
+    when: "int(evidence['free-percent']) >= 30"
+  risk: low
+  steps:
+    - name: defragment
+      action:
+        type: EtcdDefragment
+      timeout: 5m
+  verification:
+    delay: 30s
+    retries: 3
+  cooldown: 1h

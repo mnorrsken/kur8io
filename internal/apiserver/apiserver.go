@@ -125,6 +125,16 @@ func (d *Dialer) all() []string {
 	return out
 }
 
+// Direct lists the endpoints tried before Fallback: the configured and the
+// learned ones, which do not go through the kubernetes Service.
+func (d *Dialer) Direct() []string {
+	all := d.all()
+	if d.Fallback != "" {
+		all = slices.DeleteFunc(all, func(ep string) bool { return ep == d.Fallback })
+	}
+	return all
+}
+
 // HostPort returns host:port of a rest.Config's Host URL, with the scheme's
 // default port, or "" if it has none.
 func HostPort(host string) string {

@@ -100,7 +100,8 @@ func (c *Collector) Collect(ctx context.Context, inc *kur8iov1alpha1.Incident, n
 // come from node checks, other kinds from the check's Kubernetes source.
 func (c *Collector) targetKind(ctx context.Context, inc *kur8iov1alpha1.Incident) (schema.GroupVersionKind, error) {
 	kind := inc.Spec.Target.Kind
-	if kind == "Node" {
+	// Pods are also the targets of Endpoints-source checks.
+	if kind == "Node" || kind == "Pod" {
 		return corev1.SchemeGroupVersion.WithKind(kind), nil
 	}
 	var chk kur8iov1alpha1.Check

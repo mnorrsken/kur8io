@@ -23,7 +23,7 @@ import (
 
 // ActionType is one of the typed action primitives. There is no primitive
 // that runs a free-form command.
-// +kubebuilder:validation:Enum=RestartPod;RolloutRestart;RestartSystemdUnit;Cordon;Drain;FreeMemory;RebootNode;RestartStaticPod
+// +kubebuilder:validation:Enum=RestartPod;RolloutRestart;RestartSystemdUnit;Cordon;Drain;FreeMemory;RebootNode;RestartStaticPod;EtcdDefragment
 type ActionType string
 
 const (
@@ -40,6 +40,9 @@ const (
 	// ActionRestartStaticPod restarts a control-plane static pod on the
 	// incident's node, through the node agent.
 	ActionRestartStaticPod ActionType = "RestartStaticPod"
+	// ActionEtcdDefragment defragments the etcd member on the incident's
+	// node, through the node agent.
+	ActionEtcdDefragment ActionType = "EtcdDefragment"
 )
 
 // Action is one typed action and its parameters. Only the parameters of the
@@ -89,8 +92,9 @@ type Action struct {
 }
 
 // StaticPodComponent is a control-plane component RestartStaticPod may
-// restart. etcd is not one: its member is handled by the etcd rules.
-// +kubebuilder:validation:Enum=kube-apiserver;kube-controller-manager;kube-scheduler
+// restart. For etcd that is the node's own member; the safety gate lets it
+// run only while the other members keep quorum.
+// +kubebuilder:validation:Enum=kube-apiserver;kube-controller-manager;kube-scheduler;etcd
 type StaticPodComponent string
 
 // RestartStaticPodAction names the component to restart.
@@ -253,7 +257,7 @@ type Verification struct {
 // RunbookSpec maps a diagnosis to ordered actions.
 // +kubebuilder:validation:XValidation:rule="self.risk == 'high' || self.steps.all(s, !(s.action.type in ['Cordon', 'Drain']))",message="a runbook with a Cordon or Drain step must have risk high"
 // +kubebuilder:validation:XValidation:rule="self.risk == 'high' || self.steps.all(s, s.action.type != 'RebootNode')",message="a runbook with a RebootNode step must have risk high"
-// +kubebuilder:validation:XValidation:rule="!has(self.offline) || !self.offline || self.steps.all(s, s.action.type in ['RestartSystemdUnit', 'RestartStaticPod', 'FreeMemory', 'RebootNode'])",message="an offline runbook may only have node-side steps: RestartSystemdUnit, RestartStaticPod, FreeMemory and RebootNode"
+// +kubebuilder:validation:XValidation:rule="!has(self.offline) || !self.offline || self.steps.all(s, s.action.type in ['RestartSystemdUnit', 'RestartStaticPod', 'FreeMemory', 'RebootNode'])",message="an offline runbook may only have node-side steps: RestartSystemdUnit, RestartStaticPod, FreeMemory and RebootNode (not EtcdDefragment: offline, nothing keeps the members to one at a time)"
 // +kubebuilder:validation:XValidation:rule="!has(self.offline) || !self.offline || self.risk == 'low' || (has(self.lastResort) && self.lastResort)",message="an offline runbook must have risk low unless it is a last resort"
 type RunbookSpec struct {
 	// domain this runbook belongs to. The Policy sets the mode per domain.

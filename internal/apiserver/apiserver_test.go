@@ -129,6 +129,10 @@ func TestDialerLearned(t *testing.T) {
 	if got := d.all(); !slices.Equal(got, []string{down, l.Addr().String(), svc}) {
 		t.Fatalf("all = %v", got)
 	}
+	// Direct leaves out the Service.
+	if got := d.Direct(); !slices.Equal(got, []string{down, l.Addr().String()}) {
+		t.Fatalf("Direct = %v", got)
+	}
 	conn, err := d.DialContext(context.Background(), "tcp", "ignored:443")
 	if err != nil {
 		t.Fatal(err)
