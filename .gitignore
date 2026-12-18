@@ -28,3 +28,6 @@ go.work
 
 # Kubeconfig might contain secrets
 *.kubeconfig
+
+# Local settings for hack/install.sh and hack/cleanup.sh
+.env
