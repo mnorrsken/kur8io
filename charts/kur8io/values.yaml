@@ -180,7 +180,8 @@ plugins:
       memory: 64Mi
 
 # Built-in rules (Checks and Runbooks from the chart's rules/ folder). They
-# are installed in every case but act only in domains the Policy moves out of
-# observe.
+# act only in domains the Policy moves out of observe. Checks that call a
+# plugin, and Runbooks only for those Checks, are installed only when the
+# plugin is enabled under plugins.
 rules:
   enabled: true

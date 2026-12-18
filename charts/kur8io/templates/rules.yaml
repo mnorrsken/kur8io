@@ -1,10 +1,51 @@
 {{- /*
 Built-in rules: every file under rules/. They only record incidents until a
 domain is moved out of observe in the cluster Policy.
+
+A Check with a Plugin source is installed only when that plugin is enabled
+(plugins.<name>.enabled), and so is a Runbook whose checks are all such
+skipped Checks. Other rules in the same file are installed as usual.
 */ -}}
 {{- if .Values.rules.enabled }}
+{{- $docs := list }}
 {{- range $path, $_ := .Files.Glob "rules/**.yaml" }}
+{{- range $doc := regexSplit "(?m)^---[ \t]*$" ($.Files.Get $path) -1 }}
+{{- $docs = append $docs $doc }}
+{{- end }}
+{{- end }}
+{{- /* Pass 1: the plugin Checks of plugins that are not enabled. */}}
+{{- $skipped := dict }}
+{{- range $doc := $docs }}
+{{- $o := fromYaml $doc }}
+{{- if and (eq ($o.kind | default "") "Check") (eq (dig "spec" "source" "type" "" $o) "Plugin") }}
+{{- $plugin := dig "spec" "source" "plugin" "plugin" "" $o }}
+{{- if not (dig $plugin "enabled" false ($.Values.plugins | default dict)) }}
+{{- $_ := set $skipped $o.metadata.name true }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- /* Pass 2: everything else. */}}
+{{- range $doc := $docs }}
+{{- $o := fromYaml $doc }}
+{{- if $o.kind }}
+{{- $skip := false }}
+{{- if eq $o.kind "Check" }}
+{{- $skip = hasKey $skipped $o.metadata.name }}
+{{- else if eq $o.kind "Runbook" }}
+{{- $checks := dig "spec" "diagnosis" "checks" list $o }}
+{{- if $checks }}
+{{- $skip = true }}
+{{- range $c := $checks }}
+{{- if not (hasKey $skipped $c) }}
+{{- $skip = false }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if not $skip }}
 ---
-{{ $.Files.Get $path }}
+{{ trim $doc }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- end }}
