@@ -144,12 +144,15 @@ func (s *Store) SetRunbooks(all []kur8iov1alpha1.Runbook) error {
 	return s.save()
 }
 
-// SetPolicy keeps the Policy's spec and status; nil when there is none.
+// SetPolicy keeps the Policy's spec and status, without the plugins every
+// agent found: many nodes' entries, none of which the agent needs. Nil when
+// there is none.
 func (s *Store) SetPolicy(p *kur8iov1alpha1.Policy) error {
 	var t *kur8iov1alpha1.Policy
 	if p != nil {
 		t = &kur8iov1alpha1.Policy{TypeMeta: p.TypeMeta, Name: p.Name, Generation: p.Generation,
 			Spec: *p.Spec.DeepCopy(), Status: *p.Status.DeepCopy()}
+		t.Status.Plugins = nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -189,13 +192,15 @@ func (s *Store) SetAPIEndpoints(eps []string) error {
 	return s.save()
 }
 
-// SetChecks keeps the checks with a Node source, trimmed to metadata and
-// spec. It writes to disk only when something changed.
+// SetChecks keeps the checks the agent runs, those with a Node or Plugin
+// source, trimmed to metadata and spec. It writes to disk only when something changed.
 func (s *Store) SetChecks(all []kur8iov1alpha1.Check) error {
 	var checks []kur8iov1alpha1.Check
 	for i := range all {
 		c := &all[i]
-		if c.Spec.Source.Type != kur8iov1alpha1.SourceNode || c.Spec.Source.Node == nil {
+		src := c.Spec.Source
+		if (src.Type != kur8iov1alpha1.SourceNode || src.Node == nil) &&
+			(src.Type != kur8iov1alpha1.SourcePlugin || src.Plugin == nil) {
 			continue
 		}
 		checks = append(checks, kur8iov1alpha1.Check{

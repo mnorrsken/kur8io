@@ -289,6 +289,7 @@ var rules = []func(Input) []Finding{
 	checkRateLimit,
 	checkOwnership,
 	checkBlastRadius,
+	checkPlugins,
 }
 
 func combine(fs []Finding) Verdict {
@@ -321,7 +322,8 @@ func refuse(r Reason, format string, args ...any) []Finding {
 func checkMode(in Input) []Finding {
 	domain := in.Runbook.Spec.Domain
 	mode := ModeFor(in.Policy, domain)
-	route := RouteFor(mode, in.Runbook.Spec.Risk)
+	risk := Risk(in.Runbook, in.Policy)
+	route := RouteFor(mode, risk)
 	if route == RouteApproval && in.LastResort && mode == kur8iov1alpha1.ModeEnforce && in.Runbook.Spec.LastResort {
 		route = RouteAutomatic
 	}
@@ -336,7 +338,7 @@ func checkMode(in Input) []Finding {
 			return refuse(ReasonRejected, "rejected by a human")
 		default:
 			return wait(ReasonAwaitingApproval, time.Time{},
-				"needs approval: domain %s is in %s mode and the runbook risk is %s", domain, mode, in.Runbook.Spec.Risk)
+				"needs approval: domain %s is in %s mode and the runbook risk is %s", domain, mode, risk)
 		}
 	}
 	if in.Approval == kur8iov1alpha1.ApprovalRejected {
@@ -521,12 +523,14 @@ func checkRateLimit(in Input) []Finding {
 
 // changesDesiredState reports whether an action writes to an object's spec.
 // Restarting a pod or a systemd unit does not: the pod's controller and the
-// unit file stay as they are.
+// unit file stay as they are. A plugin action acts on its node, like the
+// other node-side actions; the admin lists it in the Policy, and its risk is
+// the plugin's.
 func changesDesiredState(a kur8iov1alpha1.ActionType) bool {
 	switch a {
 	case kur8iov1alpha1.ActionRestartPod, kur8iov1alpha1.ActionRestartSystemdUnit,
 		kur8iov1alpha1.ActionFreeMemory, kur8iov1alpha1.ActionRebootNode, kur8iov1alpha1.ActionRestartStaticPod,
-		kur8iov1alpha1.ActionEtcdDefragment:
+		kur8iov1alpha1.ActionEtcdDefragment, kur8iov1alpha1.ActionReleaseStaleIPs, kur8iov1alpha1.ActionPlugin:
 		return false
 	default:
 		// RolloutRestart, Cordon, Drain and any action added later.

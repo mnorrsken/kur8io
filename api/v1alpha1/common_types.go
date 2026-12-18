@@ -50,6 +50,24 @@ const (
 // +kubebuilder:validation:MaxLength=2048
 type CELExpression string
 
+// PluginName is the name of a plugin: its socket in /run/kur8io/plugins is
+// <name>.sock.
+// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`
+type PluginName string
+
+// PluginCall names a probe or action of a plugin, such as AgentHealth.
+// +kubebuilder:validation:Pattern=`^[A-Za-z][A-Za-z0-9]{0,62}$`
+type PluginCall string
+
+// PluginParamValue is the value of one parameter of a plugin call.
+// +kubebuilder:validation:MaxLength=1024
+type PluginParamValue string
+
+// PluginParams are the parameters of a plugin call, as the plugin describes
+// them. Keys are parameter names.
+// +kubebuilder:validation:MaxProperties=16
+type PluginParams map[string]PluginParamValue
+
 // RuleName is the name of a diagnosis or a step, unique within its list.
 // +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`
 type RuleName string
@@ -83,6 +101,10 @@ const (
 	// it moves on, False when it waits or has ended. The reason and message
 	// say why.
 	ConditionProgressing = "Progressing"
+	// ConditionPlugins on a Check with a Plugin source, or a Runbook with
+	// plugin steps, is True when a node agent has found the plugin with the
+	// probe or action. It does not change Ready: a plugin can start later.
+	ConditionPlugins = "Plugins"
 )
 
 // PauseAnnotation on a Node, a Namespace or the Policy stops all actions on

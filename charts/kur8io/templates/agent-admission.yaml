@@ -50,3 +50,64 @@ spec:
   policyName: {{ include "kur8io.fullname" . }}-agent-own-node
   validationActions: [Deny]
 {{- end }}
+{{- if and .Values.agent.enabled .Values.agent.ownNodeOnly }}
+---
+# Each node agent writes the plugins it found on its node to the Policy's
+# status.plugins. It may change only its own node's entries there, and
+# nothing else in the status.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "kur8io.fullname" . }}-agent-own-plugins
+  labels:
+    {{- include "kur8io.agentLabels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["kur8io.nlforge.se"]
+        apiVersions: ["*"]
+        operations: ["UPDATE"]
+        resources: ["policies/status"]
+  matchConditions:
+    - name: node-agent
+      expression: >-
+        request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:{{ include "kur8io.fullname" . }}-agent'
+  variables:
+    - name: node
+      expression: >-
+        has(request.userInfo.extra) &&
+        'authentication.kubernetes.io/node-name' in request.userInfo.extra &&
+        size(request.userInfo.extra['authentication.kubernetes.io/node-name']) > 0 ?
+        request.userInfo.extra['authentication.kubernetes.io/node-name'][0] : ''
+    - name: others
+      expression: >-
+        has(object.status.plugins) ? object.status.plugins.filter(p, p.node != variables.node) : []
+    - name: oldOthers
+      expression: >-
+        has(oldObject.status.plugins) ? oldObject.status.plugins.filter(p, p.node != variables.node) : []
+  validations:
+    - expression: "variables.node != ''"
+      reason: Forbidden
+      message: the node agent token names no node; Kuratio needs a bound service account token
+    - expression: "variables.others == variables.oldOthers"
+      reason: Forbidden
+      messageExpression: "'the node agent on ' + variables.node + ' may only change its own node\\'s entries in status.plugins'"
+    - expression: >-
+        (has(object.status.conditions) ? object.status.conditions : []) ==
+        (has(oldObject.status.conditions) ? oldObject.status.conditions : []) &&
+        (has(object.status.domains) ? object.status.domains : []) ==
+        (has(oldObject.status.domains) ? oldObject.status.domains : [])
+      reason: Forbidden
+      message: a node agent may only change status.plugins of the Policy
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "kur8io.fullname" . }}-agent-own-plugins
+  labels:
+    {{- include "kur8io.agentLabels" . | nindent 4 }}
+spec:
+  policyName: {{ include "kur8io.fullname" . }}-agent-own-plugins
+  validationActions: [Deny]
+{{- end }}

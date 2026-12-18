@@ -1,0 +1,121 @@
+// Copyright 2026.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// The Kuratio plugin interface, v1alpha1. A plugin adds node probes and
+// typed actions; it never decides anything. The node agent calls it over a
+// Unix socket in /run/kur8io/plugins/<name>.sock, on the agent's own node.
+syntax = "proto3";
+
+package kur8io.plugin.v1alpha1;
+
+import "google/protobuf/struct.proto";
+
+option go_package = "github.com/mnorrsken/kur8io/pkg/plugin/v1alpha1;pluginv1alpha1";
+
+service Plugin {
+  // Describe says what the plugin offers. The agent calls it when it finds
+  // the socket, and again after a call fails.
+  rpc Describe(DescribeRequest) returns (DescribeResponse);
+  // Probe runs one probe on the plugin's node. A broken component is a
+  // response with ok false; an error status means the probe could not run.
+  rpc Probe(ProbeRequest) returns (ProbeResponse);
+  // Act runs one action. With dry_run it only says what it would do. An
+  // error status means the action failed.
+  rpc Act(ActRequest) returns (ActResponse);
+}
+
+message DescribeRequest {}
+
+message DescribeResponse {
+  // name of the plugin, the same as its socket's name without .sock.
+  string name = 1;
+  // version of the plugin.
+  string version = 2;
+  // api_version of the interface it speaks: v1alpha1.
+  string api_version = 3;
+  repeated ProbeInfo probes = 4;
+  repeated ActionInfo actions = 5;
+}
+
+// Param is one parameter of a probe or action. Values are strings.
+message Param {
+  string name = 1;
+  string description = 2;
+  bool required = 3;
+}
+
+message ProbeInfo {
+  string name = 1;
+  string description = 2;
+  repeated Param params = 3;
+}
+
+enum Risk {
+  RISK_UNSPECIFIED = 0;
+  RISK_LOW = 1;
+  RISK_HIGH = 2;
+}
+
+message ActionInfo {
+  string name = 1;
+  string description = 2;
+  repeated Param params = 3;
+  // risk is the least risk of a runbook step that runs the action. A plugin
+  // can raise a runbook's risk, never lower it. Unspecified is high.
+  Risk risk = 4;
+  // dry_run is true when the action supports dry run. The agent refuses an
+  // action without it.
+  bool dry_run = 5;
+}
+
+message ProbeRequest {
+  string probe = 1;
+  map<string, string> params = 2;
+  // node is the name of the plugin's node.
+  string node = 3;
+}
+
+message ProbeResponse {
+  bool ok = 1;
+  // error says why not ok.
+  string error = 2;
+  // values are the probe's own fields. Check expressions read them as
+  // result.<name>, next to result.ok and result.error.
+  google.protobuf.Struct values = 3;
+}
+
+// Target is the incident's target.
+message Target {
+  string api_version = 1;
+  string kind = 2;
+  string namespace = 3;
+  string name = 4;
+}
+
+message ActRequest {
+  string action = 1;
+  map<string, string> params = 2;
+  Target target = 3;
+  string node = 4;
+  // remediation and step name the call. The agent never calls twice for
+  // the same pair, but a plugin may use them to make an action idempotent.
+  string remediation = 5;
+  string step = 6;
+  bool dry_run = 7;
+}
+
+message ActResponse {
+  // message says what was done, or with dry run what would be.
+  string message = 1;
+}

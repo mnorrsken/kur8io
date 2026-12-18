@@ -176,6 +176,35 @@ spec:
                               minimum: 1
                               type: integer
                           type: object
+                        plugin:
+                          description: |-
+                            plugin names a plugin action. The node agent calls it on the incident's
+                            node, only if the Policy's spec.plugins lists the plugin and the
+                            action, and only if the plugin supports dry run for it. The step's
+                            risk is the higher of the runbook's and the one the plugin declares.
+                          properties:
+                            action:
+                              description: action of the plugin to run.
+                              pattern: ^[A-Za-z][A-Za-z0-9]{0,62}$
+                              type: string
+                            params:
+                              additionalProperties:
+                                description: PluginParamValue is the value of one
+                                  parameter of a plugin call.
+                                maxLength: 1024
+                                type: string
+                              description: params for the action, as the plugin describes
+                                them.
+                              maxProperties: 16
+                              type: object
+                            plugin:
+                              description: plugin to call.
+                              pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
+                              type: string
+                          required:
+                          - action
+                          - plugin
+                          type: object
                         restartPod:
                           description: |-
                             restartPod deletes pods so their controller recreates them. Without
@@ -319,6 +348,8 @@ spec:
                           - EtcdDefragment
                           - ApproveKubeletServingCSR
                           - RestartServicePods
+                          - ReleaseStaleIPs
+                          - Plugin
                           type: string
                       required:
                       - type
@@ -339,6 +370,9 @@ spec:
                       - message: restartStaticPod is required for type RestartStaticPod
                           and not allowed otherwise
                         rule: (self.type == 'RestartStaticPod') == has(self.restartStaticPod)
+                      - message: plugin is required for type Plugin and not allowed
+                          otherwise
+                        rule: (self.type == 'Plugin') == has(self.plugin)
                     name:
                       description: name of the step, unique in the runbook.
                       pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
@@ -346,7 +380,10 @@ spec:
                     preconditions:
                       description: |-
                         preconditions must all be true right before the step runs, or the
-                        remediation stops. They see `incident` and `target`.
+                        remediation stops. They see `incident`, `target`, `targetObject` (the
+                        live target if it is a Pod or Node, else an empty map) and
+                        `nodeIncidents` (the other incidents on the incident's node whose fault
+                        is present: name, checkRef, domain, phase).
                       items:
                         description: |-
                           CELExpression is a CEL expression. The controller compiles it and reports

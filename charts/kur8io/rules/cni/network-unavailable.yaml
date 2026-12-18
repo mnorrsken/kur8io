@@ -1,0 +1,44 @@
+# Built-in rule: a node's NetworkUnavailable condition is True.
+#
+# The CNI (Flannel, Cilium, Calico) or a cloud route controller sets
+# NetworkUnavailable to False once the node's pod network works; True means
+# it never came up or was taken away. The scheduler keeps pods off such a
+# node (the network-unavailable taint). The repair is the same as for a
+# node whose runtime reports NetworkReady=false: restart what sets up the
+# network on that node. The runbooks in node-network.yaml list this check
+# too, so the evidence matches theirs.
+#
+# The check reads Node objects in the controller, on the host network, so
+# it works while the CNI is down.
+#
+# Fault test: test/fault/cni_plugins_test.go (k3s lab: the condition set to
+# True by hand while Flannel stays up).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: node-network-unavailable
+spec:
+  domain: cni
+  interval: 30s
+  for: 2m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Node
+  faultWhen: >-
+    has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type == 'NetworkUnavailable' && c.status == 'True')
+  evidence:
+    - name: reason
+      expression: "object.status.conditions.filter(c, c.type == 'NetworkUnavailable').map(c, has(c.reason) ? c.reason : '').join('; ')"
+    - name: ready-message
+      expression: "object.status.conditions.filter(c, c.type == 'NetworkUnavailable').map(c, has(c.message) ? c.message : '').join('; ')"
+    - name: kubelet-version
+      expression: "has(object.status.nodeInfo) ? object.status.nodeInfo.kubeletVersion : ''"
+    - name: provider
+      expression: "has(object.spec.providerID) ? object.spec.providerID : ''"
+    - name: control-plane
+      expression: "has(object.metadata.labels) && 'node-role.kubernetes.io/control-plane' in object.metadata.labels"
+    - name: flannel
+      expression: "has(object.metadata.annotations) && 'flannel.alpha.coreos.com/backend-type' in object.metadata.annotations"

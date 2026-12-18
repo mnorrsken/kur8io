@@ -51,7 +51,9 @@ const (
 	// evidence (map of string to string).
 	KindDiagnosis
 	// KindPrecondition is a Runbook step precondition. Variables: incident,
-	// target.
+	// target, targetObject (the live target if it is a Pod or Node, else an
+	// empty map), nodeIncidents (the other incidents on the incident's node
+	// whose fault is present: name, checkRef, domain, phase).
 	KindPrecondition
 	// KindCheckEndpoints is faultWhen or an evidence rule of a Check with an
 	// Endpoints source. Variables: result, the probe result of one endpoint.
@@ -92,7 +94,8 @@ var kindVariables = map[Kind][]cel.EnvOption{
 		cel.Variable("incident", cel.DynType),
 		cel.Variable("evidence", cel.MapType(cel.StringType, cel.StringType)),
 	},
-	KindPrecondition:   {cel.Variable("incident", cel.DynType), cel.Variable("target", cel.DynType)},
+	KindPrecondition: {cel.Variable("incident", cel.DynType), cel.Variable("target", cel.DynType),
+		cel.Variable("targetObject", cel.DynType), cel.Variable("nodeIncidents", cel.ListType(cel.DynType))},
 	KindCheckEndpoints: {cel.Variable("result", cel.DynType)},
 	KindCheckAggregate: {cel.Variable("objects", cel.ListType(cel.DynType)), cel.Variable("now", cel.TimestampType)},
 	KindCheckAdmission: {cel.Variable("result", cel.DynType)},

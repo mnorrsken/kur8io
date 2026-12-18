@@ -59,6 +59,10 @@ manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and Cust
 	"$(CONTROLLER_GEN)" rbac:roleName=agent-role paths="./internal/agent/..." output:rbac:artifacts:config=config/rbac/agent
 
 .PHONY: generate
+.PHONY: proto
+proto: buf protoc-gen-go protoc-gen-go-grpc ## Generate the plugin interface's Go code from proto/.
+	"$(BUF)" generate
+
 generate: controller-gen ## Generate code containing DeepCopy, DeepCopyInto, and DeepCopyObject method implementations.
 	"$(CONTROLLER_GEN)" object:headerFile="hack/boilerplate.go.txt",year=$(YEAR) paths="./..."
 
@@ -123,6 +127,26 @@ test-fault-ha: ## Run the fault-injection tests that need three control planes, 
 	$(KIND) load docker-image $(FAULT_IMG) $(FAULT_SERVER_IMG) --name $(FAULT_CLUSTER)-ha
 	KIND_CLUSTER=$(FAULT_CLUSTER)-ha FAULT_TOPOLOGY=ha IMG=$(FAULT_IMG) FAULT_SERVER_IMG=$(FAULT_SERVER_IMG) go test -tags=fault ./test/fault/ -v -count=1 -timeout 45m
 
+CILIUM_VERSION ?= 1.20.6
+
+.PHONY: test-fault-cilium
+test-fault-cilium: ## Run the Cilium fault tests on a fresh kind cluster with Cilium instead of kindnet.
+	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-cilium >/dev/null 2>&1 || true
+	$(KIND) create cluster --name $(FAULT_CLUSTER)-cilium --config test/fault/kind-cilium.yaml
+	@# A /28 per node, so TestCiliumIPAMExhausted can fill one. The agent's
+	@# liveness probe waits 30 minutes, so Kuratio, not the kubelet, finds a
+	@# hung agent in TestCiliumAgentHung.
+	helm --kube-context kind-$(FAULT_CLUSTER)-cilium install cilium cilium --repo https://helm.cilium.io \
+		--version $(CILIUM_VERSION) -n kube-system --wait --timeout 10m \
+		--set operator.replicas=1 --set ipam.mode=cluster-pool \
+		--set ipam.operator.clusterPoolIPv4PodCIDRList={10.244.0.0/16} --set ipam.operator.clusterPoolIPv4MaskSize=28 \
+		--set livenessProbe.failureThreshold=60
+	$(CONTAINER_TOOL) build -t $(FAULT_IMG) .
+	$(CONTAINER_TOOL) build -f test/fault/testserver/Dockerfile -t $(FAULT_SERVER_IMG) .
+	$(KIND) load docker-image $(FAULT_IMG) $(FAULT_SERVER_IMG) --name $(FAULT_CLUSTER)-cilium
+	KIND_CLUSTER=$(FAULT_CLUSTER)-cilium FAULT_TOPOLOGY=cilium IMG=$(FAULT_IMG) FAULT_SERVER_IMG=$(FAULT_SERVER_IMG) \
+		go test -tags=fault ./test/fault/ -v -count=1 -timeout 45m
+
 K3S_LAB_SERVER ?= 10.14.20.20
 K3S_LAB_HOSTS ?= 10.14.20.20 10.14.20.21
 K3S_LAB_USER ?= ubuntu
@@ -141,6 +165,7 @@ test-fault-k3s: ## Run the k3s fault tests on the lab VMs. Reset them first: bin
 cleanup-test-fault: ## Delete the fault-injection kind clusters.
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER)
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-ha
+	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-cilium
 
 .PHONY: cleanup-test-e2e
 cleanup-test-e2e: ## Tear down the Kind cluster used for e2e tests
@@ -271,6 +296,9 @@ KUSTOMIZE ?= $(LOCALBIN)/kustomize
 CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
 ENVTEST ?= $(LOCALBIN)/setup-envtest
 GOLANGCI_LINT = $(LOCALBIN)/golangci-lint
+BUF ?= $(LOCALBIN)/buf
+PROTOC_GEN_GO ?= $(LOCALBIN)/protoc-gen-go
+PROTOC_GEN_GO_GRPC ?= $(LOCALBIN)/protoc-gen-go-grpc
 
 ## Tool Versions
 KUSTOMIZE_VERSION ?= v5.8.1
@@ -287,6 +315,9 @@ ENVTEST_K8S_VERSION ?= $(shell v='$(call gomodver,k8s.io/api)'; \
   printf '%s\n' "$$v" | sed -E 's/^v?[0-9]+\.([0-9]+).*/1.\1/')
 
 GOLANGCI_LINT_VERSION ?= v2.16.0
+BUF_VERSION ?= v1.76.0
+PROTOC_GEN_GO_VERSION ?= $(call gomodver,google.golang.org/protobuf)
+PROTOC_GEN_GO_GRPC_VERSION ?= v1.6.2
 .PHONY: kustomize
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.
 $(KUSTOMIZE): $(LOCALBIN)
@@ -307,6 +338,17 @@ setup-envtest: envtest ## Download the binaries required for ENVTEST in the loca
 
 .PHONY: envtest
 envtest: $(ENVTEST) ## Download setup-envtest locally if necessary.
+.PHONY: buf protoc-gen-go protoc-gen-go-grpc
+buf: $(BUF) ## Download buf locally if necessary.
+$(BUF): $(LOCALBIN)
+	$(call go-install-tool,$(BUF),github.com/bufbuild/buf/cmd/buf,$(BUF_VERSION))
+protoc-gen-go: $(PROTOC_GEN_GO) ## Download protoc-gen-go locally if necessary.
+$(PROTOC_GEN_GO): $(LOCALBIN)
+	$(call go-install-tool,$(PROTOC_GEN_GO),google.golang.org/protobuf/cmd/protoc-gen-go,$(PROTOC_GEN_GO_VERSION))
+protoc-gen-go-grpc: $(PROTOC_GEN_GO_GRPC) ## Download protoc-gen-go-grpc locally if necessary.
+$(PROTOC_GEN_GO_GRPC): $(LOCALBIN)
+	$(call go-install-tool,$(PROTOC_GEN_GO_GRPC),google.golang.org/grpc/cmd/protoc-gen-go-grpc,$(PROTOC_GEN_GO_GRPC_VERSION))
+
 $(ENVTEST): $(LOCALBIN)
 	$(call go-install-tool,$(ENVTEST),sigs.k8s.io/controller-runtime/tools/setup-envtest,$(ENVTEST_VERSION))
 

@@ -214,6 +214,37 @@ spec:
                 description: paused stops all actions in the cluster. Incidents are
                   still recorded.
                 type: boolean
+              plugins:
+                description: |-
+                  plugins the node agents may call. A plugin's socket that is not
+                  listed is ignored, and only the listed actions of a plugin can run.
+                items:
+                  description: PluginPolicy lets the node agents call one plugin.
+                  properties:
+                    actions:
+                      description: |-
+                        actions of the plugin that runbooks may run. Its probes need no
+                        listing: they only read.
+                      items:
+                        description: PluginCall names a probe or action of a plugin,
+                          such as AgentHealth.
+                        pattern: ^[A-Za-z][A-Za-z0-9]{0,62}$
+                        type: string
+                      maxItems: 32
+                      type: array
+                      x-kubernetes-list-type: set
+                    name:
+                      description: name of the plugin.
+                      pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
+                      type: string
+                  required:
+                  - name
+                  type: object
+                maxItems: 32
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               rateLimits:
                 default: {}
                 description: rateLimits cap how often Kuratio acts.
@@ -381,6 +412,87 @@ spec:
                   for.
                 format: int64
                 type: integer
+              plugins:
+                description: |-
+                  plugins lists what each node agent found, one entry per plugin and
+                  node. Each agent writes its own node's entries.
+                items:
+                  description: PluginStatus is what a node agent found on its node
+                    for one plugin.
+                  properties:
+                    actions:
+                      description: actions the plugin offers.
+                      items:
+                        description: PluginActionStatus is one action a plugin offers.
+                        properties:
+                          dryRun:
+                            description: |-
+                              dryRun is true when the action supports dry run. The agent refuses
+                              an action without it.
+                            type: boolean
+                          name:
+                            description: name of the action.
+                            pattern: ^[A-Za-z][A-Za-z0-9]{0,62}$
+                            type: string
+                          risk:
+                            description: 'risk the plugin declares: the least risk
+                              of a step that runs it.'
+                            enum:
+                            - low
+                            - high
+                            type: string
+                        required:
+                        - name
+                        - risk
+                        type: object
+                      maxItems: 32
+                      type: array
+                      x-kubernetes-list-map-keys:
+                      - name
+                      x-kubernetes-list-type: map
+                    apiVersion:
+                      description: apiVersion of the plugin interface the plugin speaks.
+                      maxLength: 32
+                      type: string
+                    error:
+                      description: |-
+                        error says why the agent does not use the plugin, such as an
+                        interface version it does not know or a plugin not in spec.plugins.
+                      maxLength: 1024
+                      type: string
+                    name:
+                      description: name of the plugin.
+                      pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
+                      type: string
+                    node:
+                      description: node the agent runs on.
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    probes:
+                      description: probes the plugin offers.
+                      items:
+                        description: PluginCall names a probe or action of a plugin,
+                          such as AgentHealth.
+                        pattern: ^[A-Za-z][A-Za-z0-9]{0,62}$
+                        type: string
+                      maxItems: 32
+                      type: array
+                      x-kubernetes-list-type: set
+                    version:
+                      description: version the plugin reports.
+                      maxLength: 64
+                      type: string
+                  required:
+                  - name
+                  - node
+                  type: object
+                maxItems: 4096
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                - node
+                x-kubernetes-list-type: map
             type: object
         required:
         - spec

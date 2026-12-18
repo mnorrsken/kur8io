@@ -24,14 +24,16 @@ ARG VERSION=dev
 ARG COMMIT=none
 RUN LDFLAGS="-s -w -X github.com/mnorrsken/kur8io/internal/version.Version=${VERSION} -X github.com/mnorrsken/kur8io/internal/version.Commit=${COMMIT}" && \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags "$LDFLAGS" -o manager ./cmd/manager && \
-    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags "$LDFLAGS" -o agent ./cmd/agent
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags "$LDFLAGS" -o agent ./cmd/agent && \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags "$LDFLAGS" -o plugin-flannel ./cmd/plugin-flannel && \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags "$LDFLAGS" -o plugin-cilium ./cmd/plugin-cilium
 
-# One image for both binaries: the manager is the default entrypoint, the
-# agent DaemonSet runs /agent.
+# One image for all binaries: the manager is the default entrypoint, the
+# agent DaemonSet runs /agent, the plugin DaemonSets /plugin-<name>.
 # Refer to https://github.com/GoogleContainerTools/distroless for more details
 FROM gcr.io/distroless/static-debian13:nonroot
 WORKDIR /
-COPY --from=builder /workspace/manager /workspace/agent ./
+COPY --from=builder /workspace/manager /workspace/agent /workspace/plugin-flannel /workspace/plugin-cilium ./
 USER 65532:65532
 
 ENTRYPOINT ["/manager"]

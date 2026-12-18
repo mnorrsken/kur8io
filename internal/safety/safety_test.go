@@ -113,6 +113,21 @@ func TestCheck(t *testing.T) {
 		{"last resort online still needs approval", func(in *Input) {
 			in.Runbook.Spec.Risk, in.Runbook.Spec.LastResort = kur8iov1alpha1.RiskHigh, true
 		}, Wait, ReasonAwaitingApproval, time.Time{}},
+		// Plugin actions.
+		{"unlisted plugin action is refused", func(in *Input) {
+			usePlugin(in, kur8iov1alpha1.RiskLow)
+			in.Policy.Spec.Plugins = []kur8iov1alpha1.PluginPolicy{{Name: pluginCilium}}
+		}, Refuse, ReasonPluginNotAllowed, time.Time{}},
+		{"listed low-risk plugin action proceeds", func(in *Input) {
+			usePlugin(in, kur8iov1alpha1.RiskLow)
+		}, Proceed, "", time.Time{}},
+		{"plugin action declared high waits for approval in enforce", func(in *Input) {
+			usePlugin(in, kur8iov1alpha1.RiskHigh)
+		}, Wait, ReasonAwaitingApproval, time.Time{}},
+		{"plugin action no agent declared counts as high", func(in *Input) {
+			usePlugin(in, kur8iov1alpha1.RiskLow)
+			in.Policy.Status.Plugins = nil
+		}, Wait, ReasonAwaitingApproval, time.Time{}},
 		{"FreeMemory on a control-plane node needs no quorum", func(in *Input) {
 			in.Node.Labels = map[string]string{"node-role.kubernetes.io/control-plane": ""}
 			in.ControlPlane = &Quorum{Members: 1}
@@ -254,7 +269,7 @@ func TestCheck(t *testing.T) {
 		}, Refuse, ReasonManagedElsewhere, time.Time{}},
 		{"pod restart of a managed pod is fine", func(in *Input) {
 			in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionRestartPod, Object: &metav1.ObjectMeta{
-				Name: "cilium-x", Labels: map[string]string{"argocd.argoproj.io/instance": "cilium"}}}}
+				Name: "cilium-x", Labels: map[string]string{"argocd.argoproj.io/instance": pluginCilium}}}}
 		}, Proceed, "", time.Time{}},
 
 		// Blast radius and quorum.
@@ -486,4 +501,20 @@ func TestWindowOpen(t *testing.T) {
 			}
 		})
 	}
+}
+
+const (
+	pluginCilium = "cilium"
+	actionResync = "Resync"
+)
+
+// usePlugin makes the runbook one plugin step, listed in the Policy, its
+// action declared with risk by the plugin on one node.
+func usePlugin(in *Input, risk kur8iov1alpha1.Risk) {
+	in.Runbook.Spec.Steps = []kur8iov1alpha1.Step{{Name: "resync", Action: kur8iov1alpha1.Action{
+		Type: kur8iov1alpha1.ActionPlugin, Plugin: &kur8iov1alpha1.PluginAction{Plugin: pluginCilium, Action: actionResync}}}}
+	in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionPlugin}}
+	in.Policy.Spec.Plugins = []kur8iov1alpha1.PluginPolicy{{Name: pluginCilium, Actions: []kur8iov1alpha1.PluginCall{actionResync}}}
+	in.Policy.Status.Plugins = []kur8iov1alpha1.PluginStatus{{Name: pluginCilium, Node: nodeName,
+		Actions: []kur8iov1alpha1.PluginActionStatus{{Name: actionResync, Risk: risk, DryRun: true}}}}
 }

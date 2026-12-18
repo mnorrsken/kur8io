@@ -21,11 +21,13 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
@@ -56,7 +58,16 @@ func (r *RunbookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	problems := validateRunbook(r.Engine, &rb.Spec)
 
 	base := rb.DeepCopy()
-	if !setReady(&rb.Status.Conditions, rb.Generation, problems) && rb.Status.ObservedGeneration == rb.Generation {
+	readyChanged := setReady(&rb.Status.Conditions, rb.Generation, problems)
+	pluginsChanged := false
+	if calls := runbookPluginCalls(&rb.Spec); len(calls) > 0 || meta.FindStatusCondition(rb.Status.Conditions, kur8iov1alpha1.ConditionPlugins) != nil {
+		pol, err := getPolicy(ctx, r.Client)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		pluginsChanged = setPlugins(&rb.Status.Conditions, rb.Generation, pol, calls)
+	}
+	if !readyChanged && !pluginsChanged && rb.Status.ObservedGeneration == rb.Generation {
 		return ctrl.Result{}, nil
 	}
 	rb.Status.ObservedGeneration = rb.Generation
@@ -66,7 +77,9 @@ func (r *RunbookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		}
 		return ctrl.Result{}, err
 	}
-	recordValidity(r.Recorder, &rb, problems)
+	if readyChanged {
+		recordValidity(r.Recorder, &rb, problems)
+	}
 	return ctrl.Result{}, nil
 }
 
@@ -106,6 +119,17 @@ func recordValidity(rec events.EventRecorder, obj runtime.Object, problems []str
 func (r *RunbookReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&kur8iov1alpha1.Runbook{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		Watches(&kur8iov1alpha1.Policy{}, handler.EnqueueRequestsFromMapFunc(onPolicy(mgr.GetClient(),
+			func() *kur8iov1alpha1.RunbookList { return &kur8iov1alpha1.RunbookList{} },
+			func(l *kur8iov1alpha1.RunbookList) []string {
+				var out []string
+				for _, rb := range l.Items {
+					if len(runbookPluginCalls(&rb.Spec)) > 0 {
+						out = append(out, rb.Name)
+					}
+				}
+				return out
+			}))).
 		Named("runbook").
 		Complete(r)
 }

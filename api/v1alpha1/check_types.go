@@ -22,7 +22,7 @@ import (
 )
 
 // SourceType says who runs a check.
-// +kubebuilder:validation:Enum=Kubernetes;Node;Endpoints;Admission
+// +kubebuilder:validation:Enum=Kubernetes;Node;Endpoints;Admission;Plugin
 type SourceType string
 
 const (
@@ -38,6 +38,9 @@ const (
 	// objects with dry run in its own namespace, so the admission webhooks
 	// see them and nothing is stored.
 	SourceAdmission SourceType = "Admission"
+	// SourcePlugin checks run in the node agent on the selected nodes: it
+	// calls a probe of a plugin on its own node.
+	SourcePlugin SourceType = "Plugin"
 )
 
 // AdmissionKind is a kind an Admission source creates with dry run.
@@ -60,7 +63,7 @@ const (
 )
 
 // NodeProbe is a typed probe the node agent runs on the host network.
-// +kubebuilder:validation:Enum=KubeletHealthz;ContainerRuntime;CNIConfig;SystemdUnit;HTTP;TCP;DNS;Memory;APIServerReadyz;Etcd;ServiceProxy;Certificates;APIServerFlowControl
+// +kubebuilder:validation:Enum=KubeletHealthz;ContainerRuntime;CNIConfig;SystemdUnit;HTTP;TCP;DNS;Memory;APIServerReadyz;Etcd;ServiceProxy;Certificates;APIServerFlowControl;HostLocalIPAM
 type NodeProbe string
 
 const (
@@ -87,15 +90,20 @@ const (
 	// ProbeAPIServerFlowControl reads the node's own API server's /metrics:
 	// the requests API Priority and Fairness rejected since the last run.
 	ProbeAPIServerFlowControl NodeProbe = "APIServerFlowControl"
+	// ProbeHostLocalIPAM reads the IP allocations of the host-local IPAM
+	// plugin (Flannel, kindnet, bridge) on the node: how full each range
+	// is, and which allocations belong to no pod sandbox.
+	ProbeHostLocalIPAM NodeProbe = "HostLocalIPAM"
 )
 
 // CheckSource says what a check observes.
-// +kubebuilder:validation:XValidation:rule="[has(self.kubernetes), has(self.node), has(self.endpoints), has(self.admission)].filter(x, x).size() == 1 && (self.type == 'Kubernetes' ? has(self.kubernetes) : self.type == 'Node' ? has(self.node) : self.type == 'Endpoints' ? has(self.endpoints) : has(self.admission))",message="set kubernetes for type Kubernetes, node for type Node, endpoints for type Endpoints and admission for type Admission, and only that one"
+// +kubebuilder:validation:XValidation:rule="[has(self.kubernetes), has(self.node), has(self.endpoints), has(self.admission), has(self.plugin)].filter(x, x).size() == 1 && (self.type == 'Kubernetes' ? has(self.kubernetes) : self.type == 'Node' ? has(self.node) : self.type == 'Endpoints' ? has(self.endpoints) : self.type == 'Admission' ? has(self.admission) : has(self.plugin))",message="set kubernetes for type Kubernetes, node for type Node, endpoints for type Endpoints, admission for type Admission and plugin for type Plugin, and only that one"
 type CheckSource struct {
 	// type is Kubernetes (the controller reads API objects), Node (the node
 	// agent runs a probe), Endpoints (the controller probes a Service's
-	// endpoints) or Admission (the controller sends dry-run creates through
-	// the admission webhooks).
+	// endpoints), Admission (the controller sends dry-run creates through
+	// the admission webhooks) or Plugin (the node agent calls a plugin's
+	// probe).
 	// +required
 	Type SourceType `json:"type"`
 
@@ -120,6 +128,36 @@ type CheckSource struct {
 	// or its configuration when it is called by URL.
 	// +optional
 	Admission *AdmissionSource `json:"admission,omitempty"`
+	// plugin selects the plugin probe the node agent calls. The node is the
+	// target of any incident.
+	// +optional
+	Plugin *PluginSource `json:"plugin,omitempty"`
+}
+
+// PluginSource is a probe of a plugin, which the node agent calls on its own
+// node over the plugin's Unix socket. The plugin must be listed in the
+// Policy's spec.plugins, or the run is an error. The result is `result` in
+// CEL, shaped like a node probe's: ok, error and latencyMs, plus the fields
+// the probe returns. A plugin that is missing, crashes or times out gives
+// an error, which neither opens nor closes an incident.
+type PluginSource struct {
+	// plugin to call.
+	// +required
+	Plugin PluginName `json:"plugin"`
+	// probe of the plugin to run.
+	// +required
+	Probe PluginCall `json:"probe"`
+	// params for the probe, as the plugin describes them.
+	// +optional
+	Params PluginParams `json:"params,omitempty"`
+	// nodeSelector limits the nodes that run the probe. Empty means every node.
+	// +optional
+	NodeSelector *metav1.LabelSelector `json:"nodeSelector,omitempty"`
+	// timeout of one call.
+	// +optional
+	// +kubebuilder:default="10s"
+	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s') && duration(self) <= duration('60s')",message="timeout must be more than 0s and at most 60s"
+	Timeout metav1.Duration `json:"timeout,omitzero"`
 }
 
 // AdmissionSource makes the controller create one small object of each kind,
@@ -209,6 +247,7 @@ type EndpointsSource struct {
 
 // KubernetesSource selects API objects. The controller needs read access to
 // them; the chart grants it per domain.
+// +kubebuilder:validation:XValidation:rule="!has(self.involvedObject) || !self.involvedObject || (self.apiVersion == 'v1' && self.kind == 'Event' && !has(self.aggregate))",message="involvedObject needs apiVersion v1, kind Event and no aggregate"
 type KubernetesSource struct {
 	// apiVersion of the objects, such as v1 or apiregistration.k8s.io/v1.
 	// +required
@@ -253,6 +292,12 @@ type KubernetesSource struct {
 	// looked at, gets one incident instead of one per object.
 	// +optional
 	Aggregate *AggregateTarget `json:"aggregate,omitempty"`
+	// involvedObject makes an Event's involvedObject the incident's target,
+	// instead of the Event: every Event about one object, such as a Pod,
+	// counts toward one incident, a fault when any of them is. Its node is
+	// a Pod's node, or the node in source.host. Only for kind Event in v1.
+	// +optional
+	InvolvedObject bool `json:"involvedObject,omitempty"`
 }
 
 // AggregateTarget is the target of an aggregating check's incident.
@@ -358,8 +403,8 @@ type CheckSpec struct {
 	// faultWhen is true when the fault is present. For a Kubernetes source it
 	// sees `object`, the API object, and `now`; with aggregate, `objects`,
 	// all of them, and `now`. For a Node source it sees `result`, the probe
-	// result, and `node`, the Node object. For an Endpoints source it sees
-	// `result`.
+	// result, and `node`, the Node object; a Plugin source the same. For an
+	// Endpoints or Admission source it sees `result`.
 	// +required
 	FaultWhen CELExpression `json:"faultWhen"`
 

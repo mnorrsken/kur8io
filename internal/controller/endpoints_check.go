@@ -44,6 +44,7 @@ const (
 	// defaultEndpointTimeout is the timeout when the check leaves it out.
 	defaultEndpointTimeout = 2 * time.Second
 	kindPod                = "Pod"
+	kindNode               = "Node"
 )
 
 // endpoint is one ready endpoint of the Service and what it is probed on.

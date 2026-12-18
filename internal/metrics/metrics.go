@@ -138,12 +138,19 @@ var (
 		Namespace: namespace, Subsystem: "agent", Name: "api_syncs_total",
 		Help: "Writes of node-check results to the API server by result.",
 	}, []string{labelResult})
+
+	// PluginCalls counts the agent's calls to plugins by plugin, RPC
+	// (Describe, Probe, Act) and result (ok, error).
+	PluginCalls = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: namespace, Name: "plugin_calls_total",
+		Help: "Calls of the node agent to plugins by plugin, RPC and result.",
+	}, []string{"plugin", "rpc", labelResult})
 )
 
 func init() {
 	crmetrics.Registry.MustRegister(CheckRuns, CheckEvaluationErrors, CELEvaluations, IncidentTransitions,
 		GateVerdicts, GateFindings, Steps, Verifications, Remediations, BreakersOpened, Notifications,
-		AgentCheckRuns, AgentSyncs)
+		AgentCheckRuns, AgentSyncs, PluginCalls)
 }
 
 // Bool is a label value for a bool.

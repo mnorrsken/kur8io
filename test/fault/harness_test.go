@@ -24,12 +24,15 @@ limitations under the License.
 // Run them with `make test-fault`, which creates a fresh kind cluster, builds
 // and loads the image, and runs this package. The tests expect that fresh
 // cluster: cooldowns and old incidents from an earlier run would change the
-// outcome. Only kind is wired up so far.
+// outcome. `make test-fault-ha` runs three control planes, `make
+// test-fault-cilium` kind with Cilium, and `make test-fault-k3s` the k3s lab
+// VMs (with Flannel or Cilium, as the lab was installed).
 package fault
 
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -39,6 +42,7 @@ import (
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -62,11 +66,15 @@ var env struct {
 	Cluster string
 	Context string
 	Image   string
-	// Topology is "basic" (one control plane, test/fault/kind.yaml) or
-	// "ha" (three, test/fault/kind-ha.yaml) on kind, or "k3s": the lab VMs
+	// Topology is "basic" (one control plane, test/fault/kind.yaml), "ha"
+	// (three, test/fault/kind-ha.yaml) or "cilium" (test/fault/kind-cilium.yaml
+	// with Cilium instead of kindnet) on kind, or "k3s": the lab VMs
 	// of the ansible workspace's cluster/playbooks/k3s-lab.yml, reached over
 	// SSH. Each test needs one of them.
 	Topology string
+	// CNI is the cluster's CNI, found at setup: "cilium", "flannel" (k3s's
+	// own) or "kindnet". Tests of one CNI skip the others.
+	CNI string
 	// NodeIPs maps node names to addresses, for SSH on k3s.
 	NodeIPs map[string]string
 	// ControlPlanes are the control-plane node names, in kind's order.
@@ -124,6 +132,9 @@ func setup() error {
 	if err != nil {
 		return err
 	}
+	if env.CNI, err = findCNI(context.Background()); err != nil {
+		return err
+	}
 	extra, err := extraEndpoints()
 	if err != nil {
 		return err
@@ -155,8 +166,48 @@ func setup() error {
 		// starts more remediations in an hour than the default allows.
 		pol.Spec.SoakPeriod = &metav1.Duration{}
 		pol.Spec.RateLimits.MaxActionsPerHour = 100
+		pol.Spec.Plugins = nil
+		if plugin := cniPlugin(); plugin != "" {
+			pol.Spec.Plugins = []kur8iov1alpha1.PluginPolicy{{Name: kur8iov1alpha1.PluginName(plugin)}}
+		}
 	})
 	return err
+}
+
+// findCNI tells the cluster's CNI by its DaemonSet in kube-system; k3s runs
+// Flannel inside k3s, with no DaemonSet.
+func findCNI(ctx context.Context) (string, error) {
+	var ds appsv1.DaemonSetList
+	if err := env.Client.List(ctx, &ds, client.InNamespace(metav1.NamespaceSystem)); err != nil {
+		return "", fmt.Errorf("listing DaemonSets: %w", err)
+	}
+	for _, d := range ds.Items {
+		switch d.Name {
+		case "cilium", "kindnet":
+			return d.Name, nil
+		}
+	}
+	if env.Topology == topologyK3s {
+		return "flannel", nil
+	}
+	return "", errors.New("no known CNI: neither Cilium, kindnet nor k3s's Flannel")
+}
+
+// cniPlugin is the Kuratio plugin for the cluster's CNI, or "".
+func cniPlugin() string {
+	switch env.CNI {
+	case "cilium", "flannel":
+		return env.CNI
+	}
+	return ""
+}
+
+// needCNI skips a test written for another CNI.
+func needCNI(t *testing.T, cni string) {
+	t.Helper()
+	if env.CNI != cni {
+		t.Skipf("needs %s; this cluster runs %s", cni, env.CNI)
+	}
 }
 
 // k3sKubeconfig reads the lab server's kubeconfig over SSH, points it at the
@@ -244,6 +295,13 @@ func install(root string, extra []string, replicas string) error {
 	values := []string{"image.repository=" + repo, "image.tag=" + tag, "image.pullPolicy=Never",
 		"replicaCount=" + replicas, "apiServer.extraEndpoints={" + strings.Join(extra, ",") + "}",
 		"manager.logLevel=debug"}
+	if plugin := cniPlugin(); plugin != "" {
+		values = append(values, "plugins."+plugin+".enabled=true")
+	}
+	if env.CNI == "kindnet" {
+		// kindnet keeps its host-local allocations in /run/cni-ipam-state.
+		values = append(values, "agent.ipamDataDirs={/var/lib/cni/networks,/run/cni-ipam-state}")
+	}
 	if env.Topology == topologyK3s {
 		// Mounts k3s's own CNI folder too. The watchdog only on the lab VMs,
 		// never on kind, with a short timeout for TestK3sWatchdog.

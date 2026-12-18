@@ -34,6 +34,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
@@ -106,11 +107,19 @@ func (r *CheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		}
 	}
 	readyChanged := setReady(&chk.Status.Conditions, chk.Generation, problems)
+	if calls := checkPluginCalls(&chk.Spec); len(calls) > 0 || meta.FindStatusCondition(chk.Status.Conditions, kur8iov1alpha1.ConditionPlugins) != nil {
+		pol, err := getPolicy(ctx, r.Client)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		setPlugins(&chk.Status.Conditions, chk.Generation, pol, calls)
+	}
 	generationChanged := chk.Status.ObservedGeneration != chk.Generation
 	chk.Status.ObservedGeneration = chk.Generation
 
 	var result ctrl.Result
-	controllerRun := chk.Spec.Source.Type != kur8iov1alpha1.SourceNode
+	// Node and Plugin sources run in the node agents.
+	controllerRun := chk.Spec.Source.Type != kur8iov1alpha1.SourceNode && chk.Spec.Source.Type != kur8iov1alpha1.SourcePlugin
 	if len(problems) == 0 && controllerRun {
 		now := r.Clock.Now()
 		interval := chk.Spec.Interval.Duration
@@ -195,7 +204,7 @@ func validateCheck(e *engine.Engine, spec *kur8iov1alpha1.CheckSpec) []string {
 
 func exprKind(src *kur8iov1alpha1.CheckSource) engine.Kind {
 	switch src.Type {
-	case kur8iov1alpha1.SourceNode:
+	case kur8iov1alpha1.SourceNode, kur8iov1alpha1.SourcePlugin:
 		return engine.KindCheckNode
 	case kur8iov1alpha1.SourceEndpoints:
 		return engine.KindCheckEndpoints
@@ -263,6 +272,9 @@ func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gv
 		for i := range list.Items {
 			obs = append(obs, evaluate(ctx, r.Engine, chk, &list.Items[i], now))
 		}
+		if src.InvolvedObject {
+			obs = mergeByTarget(obs)
+		}
 	}
 	var firstErr error
 	errCount := 0
@@ -297,14 +309,43 @@ func evaluate(ctx context.Context, e *engine.Engine, chk *kur8iov1alpha1.Check,
 	if o.Target.Kind == "" {
 		o.Target.Kind = chk.Spec.Source.Kubernetes.Kind
 	}
-	switch o.Target.Kind {
-	case "Node":
+	switch {
+	case chk.Spec.Source.Kubernetes.InvolvedObject:
+		// An Event: the object it is about, on the node that reported it.
+		inv, _, _ := unstructured.NestedStringMap(obj.Object, "involvedObject")
+		o.Target = kur8iov1alpha1.Target{Kind: inv["kind"], Namespace: inv["namespace"], Name: inv["name"]}
+		o.NodeName, _, _ = unstructured.NestedString(obj.Object, "source", "host")
+		if o.Target.Kind == kindNode {
+			o.NodeName = o.Target.Name
+		}
+	case o.Target.Kind == kindNode:
 		o.NodeName = obj.GetName()
-	case kindPod:
+	case o.Target.Kind == kindPod:
 		o.NodeName, _, _ = unstructured.NestedString(obj.Object, "spec", "nodeName")
 	}
 	judge(ctx, e, chk, engine.KindCheckKubernetes, map[string]any{"object": obj.Object, "now": now}, &o)
 	return o
+}
+
+// mergeByTarget makes one observation per target, in first-seen order: the
+// first fault if any object of the target has one, else the first error,
+// else a pass. Events about one object share a target.
+func mergeByTarget(obs []incident.Observation) []incident.Observation {
+	out := make([]incident.Observation, 0, len(obs))
+	at := map[kur8iov1alpha1.Target]int{}
+	for _, o := range obs {
+		i, seen := at[o.Target]
+		switch {
+		case o.Target.Name == "":
+			continue
+		case !seen:
+			at[o.Target] = len(out)
+			out = append(out, o)
+		case o.Fault && !out[i].Fault, o.Err != nil && !out[i].Fault && out[i].Err == nil:
+			out[i] = o
+		}
+	}
+	return out
 }
 
 // judge runs faultWhen on vars and, if there is a fault, nodeName and the
@@ -352,6 +393,17 @@ func summarize(obs []incident.Observation) kur8iov1alpha1.CheckResult {
 func (r *CheckReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&kur8iov1alpha1.Check{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		Watches(&kur8iov1alpha1.Policy{}, handler.EnqueueRequestsFromMapFunc(onPolicy(mgr.GetClient(),
+			func() *kur8iov1alpha1.CheckList { return &kur8iov1alpha1.CheckList{} },
+			func(l *kur8iov1alpha1.CheckList) []string {
+				var out []string
+				for _, c := range l.Items {
+					if len(checkPluginCalls(&c.Spec)) > 0 {
+						out = append(out, c.Name)
+					}
+				}
+				return out
+			}))).
 		Named("check").
 		Complete(r)
 }

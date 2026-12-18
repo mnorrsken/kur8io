@@ -8,7 +8,7 @@ Application workloads are out of scope.
 > **Status: pre-alpha.** The API (`kur8io.nlforge.se/v1alpha1`) and the
 > controller and node agent are in place, with built-in rules for the control
 > plane, etcd, kubelet, container runtime, CNI, kube-proxy, DNS and the API
-> machinery (milestone 1; Cilium has no runbook yet). Many of them only detect
+> machinery (milestone 1), with plugins for Flannel and Cilium. Many of them only detect
 > and leave the repair to a human. Every domain starts in `observe`, so a new
 > install changes nothing in the cluster.
 
@@ -74,6 +74,28 @@ Application workloads are out of scope.
   APIService that is unavailable. The pods of its Service are restarted one
   at a time, unless the Service has no endpoints. Kuratio never turns a
   webhook to fail open.
+- **The CNI is checked through plugins.** A plugin is a DaemonSet that
+  serves probes (and later actions) to the node agent over a Unix socket
+  (gRPC, `v1alpha1`). The chart ships two, off by default:
+  `plugins.flannel.enabled` (Flannel as a DaemonSet or inside k3s: subnet
+  file, its interface, routes to the other nodes' pods, MTU) and
+  `plugins.cilium.enabled` (the Cilium agent's status, IPAM use, and
+  cilium-health's view of the other nodes). The agent calls a plugin only
+  when the Policy lists it:
+
+  ```yaml
+  spec:
+    plugins:
+      - name: cilium
+  ```
+
+  A broken Flannel or Cilium agent on a node is restarted, a node with
+  `NetworkUnavailable` gets the same repair as one whose network is not
+  ready, and host-local IP addresses held by containers that are gone are
+  released. A pod stuck on sandbox creation is recreated once the node's CNI
+  is healthy and only while the pod is still stuck. A full pod range, nodes
+  that cannot reach each other, and an MTU mismatch go to a human; the Cilium
+  operator is restarted only with approval.
 - **Approvals are narrow.** A kubelet serving CSR that waits 5 minutes is
   approved only after a human approves the remediation, and only when the node
   asked for its own names. On k3s, expiring certificates are renewed by
@@ -90,7 +112,7 @@ All kinds are cluster-scoped.
 | `Runbook` | Maps a diagnosis to ordered, typed actions with risk level, verification and cooldown |
 | `Incident` | One detected fault: evidence, diagnosis, state history |
 | `Remediation` | One run of a runbook; waits for approval when the policy or risk requires it |
-| `Policy` | The singleton `cluster`: mode per domain, rate limits, maintenance windows, exclusions |
+| `Policy` | The singleton `cluster`: mode per domain, rate limits, maintenance windows, exclusions, allowed plugins |
 
 Examples are in [`config/samples`](config/samples).
 

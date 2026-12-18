@@ -85,6 +85,19 @@ type Env struct {
 	// Samples keeps counters between runs, for the probes that report
 	// rates (APIServerFlowControl, Etcd). Nil means no rates.
 	Samples *Samples
+	// Sandboxes lists the node's pod sandbox IDs; nil means asking the
+	// container runtime. For tests.
+	Sandboxes func(context.Context) (map[string]bool, error)
+}
+
+// firstExisting returns the first of paths that exists under root.
+func firstExisting(root string, paths []string) string {
+	for _, p := range paths {
+		if _, err := os.Stat(filepath.Join(root, p)); err == nil {
+			return p
+		}
+	}
+	return ""
 }
 
 // Result of one probe.
@@ -103,7 +116,7 @@ func Known(p kur8iov1alpha1.NodeProbe) bool {
 		kur8iov1alpha1.ProbeDNS, kur8iov1alpha1.ProbeSystemdUnit, kur8iov1alpha1.ProbeContainerRuntime,
 		kur8iov1alpha1.ProbeCNIConfig, kur8iov1alpha1.ProbeMemory, kur8iov1alpha1.ProbeAPIServerReadyz,
 		kur8iov1alpha1.ProbeEtcd, kur8iov1alpha1.ProbeServiceProxy, kur8iov1alpha1.ProbeCertificates,
-		kur8iov1alpha1.ProbeAPIServerFlowControl:
+		kur8iov1alpha1.ProbeAPIServerFlowControl, kur8iov1alpha1.ProbeHostLocalIPAM:
 		return true
 	}
 	return false
@@ -148,6 +161,8 @@ func Run(ctx context.Context, env *Env, src *kur8iov1alpha1.NodeSource) Result {
 		apiServerReadyz(ctx, env, r)
 	case kur8iov1alpha1.ProbeEtcd:
 		etcd(ctx, env, r)
+	case kur8iov1alpha1.ProbeHostLocalIPAM:
+		hostLocalIPAM(ctx, env, time.Now(), r)
 	case kur8iov1alpha1.ProbeServiceProxy:
 		serviceProxy(ctx, env, r)
 	case kur8iov1alpha1.ProbeCertificates:

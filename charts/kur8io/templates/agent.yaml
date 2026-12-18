@@ -187,6 +187,14 @@ spec:
               mountPath: /host/var/lib/kubelet/pki
               readOnly: true
             {{- end }}
+            # host-local IPAM's allocations: HostLocalIPAM reads them,
+            # ReleaseStaleIPs removes those of pods that are gone. The
+            # plugin sockets (/run/kur8io/plugins) and Flannel's subnet file
+            # come with host-run.
+            {{- range $i, $dir := .Values.agent.ipamDataDirs }}
+            - name: ipam-{{ $i }}
+              mountPath: /host{{ $dir }}
+            {{- end }}
             # FreeMemory finds pods' cgroups here and kills them through
             # cgroup.kill (cgroup v2).
             - name: cgroup
@@ -234,6 +242,12 @@ spec:
         - name: kubelet-pki
           hostPath:
             path: /var/lib/kubelet/pki
+            type: DirectoryOrCreate
+        {{- end }}
+        {{- range $i, $dir := .Values.agent.ipamDataDirs }}
+        - name: ipam-{{ $i }}
+          hostPath:
+            path: {{ $dir }}
             type: DirectoryOrCreate
         {{- end }}
         - name: cgroup

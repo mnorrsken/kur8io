@@ -1,0 +1,84 @@
+# Built-in rules for the host-local IPAM plugin (Flannel, the bridge plugin,
+# kindnet): each pod address is a file on the node.
+#
+# cni-host-local-stale: an address is held by a container the runtime no
+# longer knows, for more than 10 minutes. It happens when a node loses power
+# or the runtime's state is wiped: the CNI DEL that frees the address never
+# runs. Release them, low risk: the agent removes only files whose
+# container the runtime does not list, under host-local's own lock, and
+# never when the runtime lists no sandbox at all.
+#
+# cni-host-local-exhausted: a node's range is nearly used up. New pods there
+# fail with "no IP addresses available". Detect only, unless stale
+# addresses are the cause (the stale check catches those).
+#
+# Both run in the node agent (probe HostLocalIPAM); a node without
+# host-local (Cilium) reports no networks and never faults.
+#
+# Fault test: test/fault/cni_plugins_test.go (kind: fake allocation files
+# in kindnet's /run/cni-ipam-state).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: cni-host-local-stale
+spec:
+  domain: cni
+  interval: 1m
+  for: 2m
+  source:
+    type: Node
+    node:
+      probe: HostLocalIPAM
+  faultWhen: "result.staleChecked && result.stale > 0"
+  evidence:
+    - name: stale
+      expression: result.stale
+    - name: stale-ips
+      expression: "result.staleIPs.join(', ')"
+    - name: max-used-percent
+      expression: result.maxUsedPercent
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: cni-release-stale-ips
+spec:
+  domain: cni
+  diagnosis:
+    name: host-local-stale-allocations
+    checks: [cni-host-local-stale]
+  risk: low
+  steps:
+    - name: release
+      action:
+        type: ReleaseStaleIPs
+      timeout: 1m
+  verification:
+    delay: 30s
+    retries: 2
+  cooldown: 1h
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: cni-host-local-exhausted
+spec:
+  domain: cni
+  interval: 1m
+  for: 5m
+  source:
+    type: Node
+    node:
+      probe: HostLocalIPAM
+  faultWhen: "result.maxUsedPercent >= 95.0"
+  evidence:
+    - name: fullest
+      expression: result.fullest
+    - name: max-used-percent
+      expression: result.maxUsedPercent
+    - name: allocated
+      expression: result.allocated
+    - name: capacity
+      expression: result.capacity
+    - name: stale
+      expression: result.stale

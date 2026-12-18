@@ -336,7 +336,8 @@ func (r *IncidentReconciler) remediate(ctx context.Context, inc *kur8iov1alpha1.
 	if err != nil {
 		return err
 	}
-	if safety.RouteFor(safety.ModeFor(policy, inc.Spec.Domain), rb.Spec.Risk) == safety.RouteRecord {
+	risk := safety.Risk(&rb, policy)
+	if safety.RouteFor(safety.ModeFor(policy, inc.Spec.Domain), risk) == safety.RouteRecord {
 		return nil
 	}
 
@@ -351,7 +352,7 @@ func (r *IncidentReconciler) remediate(ctx context.Context, inc *kur8iov1alpha1.
 			IncidentRef:       inc.Name,
 			RunbookRef:        rb.Name,
 			RunbookGeneration: rb.Generation,
-			Risk:              rb.Spec.Risk,
+			Risk:              risk,
 			Target:            inc.Spec.Target,
 			NodeName:          inc.Spec.NodeName,
 		},

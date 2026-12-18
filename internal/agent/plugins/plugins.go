@@ -1,0 +1,298 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+// Package plugins finds the plugin sockets on the agent's node and calls
+// them. Only plugins the Policy lists are called, and only their listed
+// actions run. A plugin that is missing, fails or times out gives an error,
+// never a result: a broken plugin says nothing about the node.
+package plugins
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/status"
+
+	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+	"github.com/mnorrsken/kur8io/internal/engine"
+	"github.com/mnorrsken/kur8io/internal/metrics"
+	"github.com/mnorrsken/kur8io/pkg/plugin/sdk"
+	pb "github.com/mnorrsken/kur8io/pkg/plugin/v1alpha1"
+)
+
+// describeTimeout bounds a Describe call.
+const describeTimeout = 5 * time.Second
+
+// Registry holds a connection to each plugin socket found in Dir.
+type Registry struct {
+	// Dir holds the sockets; empty means sdk.DefaultSocketDir.
+	Dir      string
+	NodeName string
+
+	mu      sync.Mutex
+	plugins map[string]*plugin
+}
+
+type plugin struct {
+	client pb.PluginClient
+	conn   *grpc.ClientConn
+	// desc is nil until Describe answers, and again after a call fails, so
+	// a restarted plugin is described anew.
+	desc *pb.DescribeResponse
+	err  error
+}
+
+func (r *Registry) dir() string {
+	if r.Dir == "" {
+		return sdk.DefaultSocketDir
+	}
+	return r.Dir
+}
+
+// Close closes every connection.
+func (r *Registry) Close() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for name, p := range r.plugins {
+		_ = p.conn.Close()
+		delete(r.plugins, name)
+	}
+}
+
+// get returns the plugin's connection and description, describing it if
+// needed. It errs when there is no socket or the plugin does not answer.
+func (r *Registry) get(ctx context.Context, name string) (*plugin, *pb.DescribeResponse, error) {
+	path := sdk.SocketPath(r.dir(), name)
+	r.mu.Lock()
+	if r.plugins == nil {
+		r.plugins = map[string]*plugin{}
+	}
+	p := r.plugins[name]
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Type() != fs.ModeSocket {
+		if p != nil {
+			_ = p.conn.Close()
+			delete(r.plugins, name)
+		}
+		r.mu.Unlock()
+		return nil, nil, fmt.Errorf("no socket %s: the plugin does not run on this node", path)
+	}
+	if p == nil {
+		client, conn, err := sdk.Dial(path)
+		if err != nil {
+			r.mu.Unlock()
+			return nil, nil, fmt.Errorf("connecting to %s: %w", path, err)
+		}
+		p = &plugin{client: client, conn: conn}
+		r.plugins[name] = p
+	}
+	desc := p.desc
+	r.mu.Unlock()
+	if desc != nil {
+		return p, desc, nil
+	}
+
+	dctx, cancel := context.WithTimeout(ctx, describeTimeout)
+	defer cancel()
+	desc, err := p.client.Describe(dctx, &pb.DescribeRequest{})
+	count(name, "Describe", err)
+	switch {
+	case err != nil:
+		err = fmt.Errorf("describing plugin %s: %s", name, message(err))
+	case desc.GetApiVersion() != sdk.APIVersion:
+		err = fmt.Errorf("plugin %s speaks interface %q; this agent knows %s", name, desc.GetApiVersion(), sdk.APIVersion)
+	case desc.GetName() != name:
+		err = fmt.Errorf("the socket %s.sock serves a plugin named %q", name, desc.GetName())
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err != nil {
+		p.desc, p.err = nil, err
+		return nil, nil, err
+	}
+	p.desc, p.err = desc, nil
+	return p, desc, nil
+}
+
+// forget drops a plugin's description after a failed call.
+func (r *Registry) forget(name string, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if p := r.plugins[name]; p != nil {
+		p.desc, p.err = nil, err
+	}
+}
+
+func count(name, rpc string, err error) {
+	result := "ok"
+	if err != nil {
+		result = "error"
+	}
+	metrics.PluginCalls.WithLabelValues(name, rpc, result).Inc()
+}
+
+// message is a gRPC error's message without the code prefix.
+func message(err error) string {
+	if s, ok := status.FromError(err); ok {
+		return s.Message()
+	}
+	return err.Error()
+}
+
+// listed returns the Policy's entry for a plugin.
+func listed(pol *kur8iov1alpha1.Policy, name kur8iov1alpha1.PluginName) (kur8iov1alpha1.PluginPolicy, error) {
+	if pol != nil {
+		for _, p := range pol.Spec.Plugins {
+			if p.Name == name {
+				return p, nil
+			}
+		}
+	}
+	return kur8iov1alpha1.PluginPolicy{}, fmt.Errorf("plugin %s is not in the Policy's spec.plugins", name)
+}
+
+func params(p kur8iov1alpha1.PluginParams) map[string]string {
+	out := make(map[string]string, len(p))
+	for k, v := range p {
+		out[k] = string(v)
+	}
+	return out
+}
+
+// Probe calls a plugin probe and returns its result in the shape of a node
+// probe's: the plugin's values, then ok, error and latencyMs.
+func (r *Registry) Probe(ctx context.Context, pol *kur8iov1alpha1.Policy, src *kur8iov1alpha1.PluginSource) (map[string]any, error) {
+	name := string(src.Plugin)
+	if _, err := listed(pol, src.Plugin); err != nil {
+		return nil, err
+	}
+	p, desc, err := r.get(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.ContainsFunc(desc.GetProbes(), func(x *pb.ProbeInfo) bool { return x.GetName() == string(src.Probe) }) {
+		return nil, fmt.Errorf("plugin %s %s has no probe %s", name, desc.GetVersion(), src.Probe)
+	}
+	timeout := src.Timeout.Duration
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	start := time.Now()
+	resp, err := p.client.Probe(cctx, &pb.ProbeRequest{Probe: string(src.Probe), Params: params(src.Params), Node: r.NodeName})
+	count(name, "Probe", err)
+	if err != nil {
+		err = fmt.Errorf("plugin %s probe %s: %s", name, src.Probe, engine.Redact(message(err)))
+		r.forget(name, err)
+		return nil, err
+	}
+	res := resp.GetValues().AsMap()
+	res["ok"] = resp.GetOk()
+	res["error"] = engine.Redact(resp.GetError())
+	res["latencyMs"] = time.Since(start).Milliseconds()
+	return res, nil
+}
+
+// ErrNotAllowed is returned for an action the Policy does not list.
+var ErrNotAllowed = errors.New("not allowed")
+
+// Act runs a plugin action. It refuses an action the Policy does not list
+// and one without dry-run support.
+func (r *Registry) Act(ctx context.Context, pol *kur8iov1alpha1.Policy, a *kur8iov1alpha1.PluginAction,
+	target kur8iov1alpha1.Target, remediation, step string, dryRun bool) (string, error) {
+	name := string(a.Plugin)
+	entry, err := listed(pol, a.Plugin)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrNotAllowed, err)
+	}
+	if !slices.Contains(entry.Actions, a.Action) {
+		return "", fmt.Errorf("%w: the Policy does not list action %s of plugin %s", ErrNotAllowed, a.Action, name)
+	}
+	p, desc, err := r.get(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	i := slices.IndexFunc(desc.GetActions(), func(x *pb.ActionInfo) bool { return x.GetName() == string(a.Action) })
+	switch {
+	case i < 0:
+		return "", fmt.Errorf("plugin %s %s has no action %s", name, desc.GetVersion(), a.Action)
+	case !desc.GetActions()[i].GetDryRun():
+		return "", fmt.Errorf("%w: action %s of plugin %s does not support dry run", ErrNotAllowed, a.Action, name)
+	}
+	resp, err := p.client.Act(ctx, &pb.ActRequest{Action: string(a.Action), Params: params(a.Params), Node: r.NodeName,
+		Target:      &pb.Target{Kind: target.Kind, Namespace: target.Namespace, Name: target.Name},
+		Remediation: remediation, Step: step, DryRun: dryRun})
+	count(name, "Act", err)
+	if err != nil {
+		r.forget(name, nil)
+		return "", fmt.Errorf("plugin %s action %s: %s", name, a.Action, engine.Redact(message(err)))
+	}
+	return engine.Redact(resp.GetMessage()), nil
+}
+
+// Scan describes every socket in Dir and returns what it found, for the
+// Policy's status: one entry per plugin, sorted by name.
+func (r *Registry) Scan(ctx context.Context, pol *kur8iov1alpha1.Policy) []kur8iov1alpha1.PluginStatus {
+	entries, _ := os.ReadDir(r.dir())
+	var out []kur8iov1alpha1.PluginStatus
+	for _, e := range entries {
+		name, ok := strings.CutSuffix(e.Name(), ".sock")
+		if !ok || e.Type() != fs.ModeSocket {
+			continue
+		}
+		st := kur8iov1alpha1.PluginStatus{Name: kur8iov1alpha1.PluginName(name), Node: r.NodeName}
+		if _, err := listed(pol, st.Name); err != nil {
+			st.Error = err.Error()
+			out = append(out, st)
+			continue
+		}
+		_, desc, err := r.get(ctx, name)
+		if err != nil {
+			st.Error = cut(err.Error(), 1024)
+			out = append(out, st)
+			continue
+		}
+		st.Version, st.APIVersion = cut(desc.GetVersion(), 64), desc.GetApiVersion()
+		for _, x := range desc.GetProbes() {
+			st.Probes = append(st.Probes, kur8iov1alpha1.PluginCall(x.GetName()))
+		}
+		for _, x := range desc.GetActions() {
+			risk := kur8iov1alpha1.RiskHigh
+			if x.GetRisk() == pb.Risk_RISK_LOW {
+				risk = kur8iov1alpha1.RiskLow
+			}
+			st.Actions = append(st.Actions, kur8iov1alpha1.PluginActionStatus{
+				Name: kur8iov1alpha1.PluginCall(x.GetName()), Risk: risk, DryRun: x.GetDryRun()})
+		}
+		out = append(out, st)
+	}
+	return out
+}
+
+func cut(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
+}

@@ -45,12 +45,15 @@ import (
 	"github.com/mnorrsken/kur8io/internal/agent/distro"
 	"github.com/mnorrsken/kur8io/internal/agent/journal"
 	"github.com/mnorrsken/kur8io/internal/agent/nodeops"
+	"github.com/mnorrsken/kur8io/internal/agent/plugins"
 	"github.com/mnorrsken/kur8io/internal/agent/probe"
 	"github.com/mnorrsken/kur8io/internal/agent/store"
 	"github.com/mnorrsken/kur8io/internal/agent/systemd"
 	"github.com/mnorrsken/kur8io/internal/engine"
 	"github.com/mnorrsken/kur8io/internal/incident"
 	"github.com/mnorrsken/kur8io/internal/metrics"
+	"github.com/mnorrsken/kur8io/pkg/plugin/plugintest"
+	"github.com/mnorrsken/kur8io/pkg/plugin/sdk"
 )
 
 const (
@@ -105,6 +108,13 @@ func healthCheck(selector *metav1.LabelSelector) kur8iov1alpha1.Check {
 	}
 }
 
+func pluginCheck(plugin kur8iov1alpha1.PluginName) kur8iov1alpha1.Check {
+	return kur8iov1alpha1.Check{Name: "plugin-" + string(plugin), Spec: kur8iov1alpha1.CheckSpec{Domain: nodeDomain,
+		Source: kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourcePlugin,
+			Plugin: &kur8iov1alpha1.PluginSource{Plugin: plugin, Probe: "AgentHealth"}},
+		FaultWhen: "!result.ok"}}
+}
+
 func TestApplies(t *testing.T) {
 	node := &corev1.Node{Name: nodeName, Labels: map[string]string{roleLabel: "worker"}}
 	match := &metav1.LabelSelector{MatchLabels: map[string]string{roleLabel: "worker"}}
@@ -123,9 +133,13 @@ func TestApplies(t *testing.T) {
 		{"selector does not match", healthCheck(miss), node, false},
 		{"selector but no node yet", healthCheck(match), nil, false},
 		{"marked invalid by the controller", invalid, node, false},
+		{"plugin listed in the Policy", pluginCheck("cilium"), node, true},
+		{"plugin the Policy does not list", pluginCheck("flannel"), node, false},
 	}
+	pol := &kur8iov1alpha1.Policy{Name: kur8iov1alpha1.PolicyName,
+		Spec: kur8iov1alpha1.PolicySpec{Plugins: []kur8iov1alpha1.PluginPolicy{{Name: "cilium"}}}}
 	for _, tt := range tests {
-		if got := applies(&tt.check, tt.node); got != tt.want {
+		if got := applies(&tt.check, tt.node, pol); got != tt.want {
 			t.Errorf("%s: applies = %v, want %v", tt.name, got, tt.want)
 		}
 	}
@@ -806,5 +820,76 @@ func TestOfflineReportCutOff(t *testing.T) {
 	}
 	if n := len(st.Get().OfflineReports); n != 0 {
 		t.Fatalf("%d reports left", n)
+	}
+}
+
+// pluginCNI is the test plugin's name.
+const pluginCNI = "cni"
+
+// TestRunPluginCheck comes after TestRunCheck, which counts the global sync
+// metrics.
+func TestRunPluginCheck(t *testing.T) {
+	ctx := context.Background()
+	healthy := false
+	dir, _ := plugintest.Serve(t, &sdk.Plugin{Name: pluginCNI, Version: "v1", Probes: []sdk.Probe{{Name: "Health",
+		Run: func(context.Context, sdk.ProbeRequest) (sdk.Result, error) {
+			if healthy {
+				return sdk.Result{OK: true, Values: map[string]any{"peers": 2}}, nil
+			}
+			return sdk.Result{OK: false, Error: "agent down", Values: map[string]any{"peers": 2}}, nil
+		}}}})
+	eng, err := engine.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, jdir := openJournal(t)
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := &plugins.Registry{Dir: dir, NodeName: nodeName}
+	defer reg.Close()
+	r := &Runner{NodeName: nodeName, Store: st, Engine: eng, Journal: j, Clock: clocktesting.NewFakePassiveClock(t0),
+		Plugins: reg}
+	c := newClient(t)
+	r.SetClient(c)
+	chk := kur8iov1alpha1.Check{Name: "plugin-check", Spec: kur8iov1alpha1.CheckSpec{Domain: nodeDomain,
+		Source: kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourcePlugin,
+			Plugin: &kur8iov1alpha1.PluginSource{Plugin: pluginCNI, Probe: "Health"}},
+		FaultWhen: "!result.ok && result.peers > 1",
+		Evidence:  []kur8iov1alpha1.EvidenceRule{{Name: "error", Expression: "result.error"}}}}
+
+	// not listed in the Policy: an error, no incident
+	if err := st.SetPolicy(&kur8iov1alpha1.Policy{Name: kur8iov1alpha1.PolicyName}); err != nil {
+		t.Fatal(err)
+	}
+	r.RunCheck(ctx, &chk, nil)
+	var list kur8iov1alpha1.IncidentList
+	if err := c.List(ctx, &list); err != nil || len(list.Items) != 0 {
+		t.Fatalf("incidents = %v, %v", list.Items, err)
+	}
+	if got := readKinds(t, jdir); strings.Join(got, ",") != "probe-error" {
+		t.Fatalf("journal = %v", got)
+	}
+
+	// listed: the plugin's fault is an incident on this node
+	if err := st.SetPolicy(&kur8iov1alpha1.Policy{Name: kur8iov1alpha1.PolicyName, Spec: kur8iov1alpha1.PolicySpec{
+		Plugins: []kur8iov1alpha1.PluginPolicy{{Name: pluginCNI}}}}); err != nil {
+		t.Fatal(err)
+	}
+	r.RunCheck(ctx, &chk, nil)
+	if err := c.List(ctx, &list); err != nil || len(list.Items) != 1 {
+		t.Fatalf("incidents = %v, %v", list.Items, err)
+	}
+	inc := list.Items[0]
+	if inc.Spec.Target != (kur8iov1alpha1.Target{Kind: "Node", Name: nodeName}) || !inc.Status.FaultPresent ||
+		inc.Status.Evidence[0].Value != "agent down" {
+		t.Fatalf("incident = %+v", inc)
+	}
+
+	healthy = true
+	r.RunCheck(ctx, &chk, nil)
+	if err := c.Get(ctx, client.ObjectKeyFromObject(&inc), &inc); err != nil || inc.Status.FaultPresent {
+		t.Fatalf("the fault did not clear: %+v, %v", inc.Status, err)
 	}
 }

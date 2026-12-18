@@ -1,0 +1,77 @@
+{
+ "local": {
+  "name": "kur8io-cilium-dev-worker"
+ },
+ "nodes": [
+  {
+   "endpoint": {
+    "http": {
+     "lastProbed": "2026-12-18T09:11:11Z",
+     "latency": 3972750
+    },
+    "icmp": {
+     "lastProbed": "2026-12-18T09:11:11Z",
+     "latency": 818917
+    },
+    "ip": "10.244.0.138"
+   },
+   "health-endpoint": {
+    "primary-address": {
+     "http": {
+      "lastProbed": "2026-12-18T09:11:11Z",
+      "latency": 3972750
+     },
+     "icmp": {
+      "lastProbed": "2026-12-18T09:11:11Z",
+      "latency": 818917
+     },
+     "ip": "10.244.0.138"
+    },
+    "secondary-addresses": []
+   },
+   "host": {
+    "primary-address": {
+     "http": {
+      "lastProbed": "2026-12-18T09:10:46Z",
+      "latency": 414333
+     },
+     "icmp": {
+      "lastProbed": "2026-12-18T09:10:46Z",
+      "latency": 222250
+     },
+     "ip": "172.18.0.2"
+    },
+    "secondary-addresses": []
+   },
+   "name": "kur8io-cilium-dev-control-plane"
+  },
+  {
+   "endpoint": {
+    "ip": "10.244.1.206"
+   },
+   "health-endpoint": {
+    "primary-address": {
+     "ip": "10.244.1.206"
+    },
+    "secondary-addresses": []
+   },
+   "host": {
+    "primary-address": {
+     "http": {
+      "lastProbed": "2026-12-18T09:11:35Z",
+      "latency": 1240250
+     },
+     "icmp": {
+      "lastProbed": "2026-12-18T09:11:35Z",
+      "latency": 222542
+     },
+     "ip": "172.18.0.3"
+    },
+    "secondary-addresses": []
+   },
+   "name": "kur8io-cilium-dev-worker"
+  }
+ ],
+ "probeInterval": "1m36.566274746s",
+ "timestamp": "2026-12-18T09:10:46Z"
+}

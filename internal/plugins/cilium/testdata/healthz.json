@@ -1,0 +1,73 @@
+{
+ "cilium": {
+  "msg": "1.20.6 (v1.20.6-377d3a6a)",
+  "state": "Ok"
+ },
+ "kubernetes": {
+  "k8s-api-versions": [
+   "networking.k8s.io/v1::NetworkPolicy",
+   "cilium/v2::CiliumNetworkPolicy",
+   "cilium/v2::CiliumClusterwideNetworkPolicy",
+   "cilium/v2::CiliumCIDRGroup",
+   "core/v1::Pods",
+   "cilium/v2::CiliumEndpoint",
+   "cilium/v2::CiliumNode"
+  ],
+  "msg": "1.37 (v1.37.0) [linux/arm64]",
+  "state": "Ok"
+ },
+ "kvstore": {
+  "state": "Disabled"
+ },
+ "cni-file": {
+  "msg": "successfully wrote CNI configuration file to /host/etc/cni/net.d/05-cilium.conflist",
+  "state": "Ok"
+ },
+ "cluster": {
+  "ciliumHealth": {
+   "state": "Ok"
+  },
+  "nodes": null,
+  "self": "kur8io-cilium-dev-worker"
+ },
+ "ipam": {
+  "allocations": {
+   "10.244.1.206": "health",
+   "10.244.1.214": "router"
+  },
+  "ipv4": [
+   "10.244.1.206",
+   "10.244.1.214"
+  ],
+  "ipv6": null,
+  "status": "IPv4: 2/254 allocated from 10.244.1.0/24, "
+ },
+ "controllers": [
+  {
+   "configuration": {
+    "error-retry": true,
+    "interval": "2m0s"
+   },
+   "name": "endpoint-periodic-regeneration",
+   "status": {
+    "last-failure-timestamp": "0001-01-01T00:00:00.000Z",
+    "last-success-timestamp": "2026-12-18T09:10:44.810Z",
+    "success-count": 1
+   },
+   "uuid": "b28fbb01-7ed7-4a8a-b758-81e3a91abbaf"
+  },
+  {
+   "configuration": {
+    "error-retry": true,
+    "error-retry-base": "2s",
+    "interval": "1s"
+   },
+   "name": "endpoint-3343-regeneration-recovery",
+   "status": {
+    "last-failure-timestamp": "0001-01-01T00:00:00.000Z",
+    "last-success-timestamp": "0001-01-01T00:00:00.000Z"
+   },
+   "uuid": "dbb34c3a-fa13-4ac3-81ff-a871d8e62c29"
+  }
+ ]
+}

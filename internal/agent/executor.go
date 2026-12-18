@@ -32,6 +32,7 @@ import (
 	"github.com/mnorrsken/kur8io/internal/actions"
 	"github.com/mnorrsken/kur8io/internal/agent/journal"
 	"github.com/mnorrsken/kur8io/internal/agent/nodeops"
+	"github.com/mnorrsken/kur8io/internal/agent/plugins"
 	"github.com/mnorrsken/kur8io/internal/metrics"
 )
 
@@ -39,8 +40,7 @@ import (
 const maxStepMessage = 1024
 
 // Executor runs the node-side steps (RestartSystemdUnit, FreeMemory,
-// RebootNode) of the Remediations
-// for its node. The controller has already passed the safety gate and set
+// RebootNode, ..., and plugin actions) of the Remediations for its node. The controller has already passed the safety gate and set
 // the step to Running; the executor runs it and sets Succeeded or Failed.
 //
 // Every action is written to the journal before it runs and after it ends.
@@ -51,12 +51,14 @@ type Executor struct {
 	client.Client
 	NodeName string
 	Ops      *nodeops.Ops
+	Plugins  *plugins.Registry
 	Journal  *journal.Journal
 	Clock    clock.PassiveClock
 	Recorder events.EventRecorder
 }
 
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=checks;runbooks;policies,verbs=get;list;watch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=policies/status,verbs=get;patch
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=remediations,verbs=get;list;watch
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=remediations/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=incidents,verbs=get;list;watch;create
@@ -149,7 +151,7 @@ func (x *Executor) runStep(ctx context.Context, rem *kur8iov1alpha1.Remediation,
 	entry := journal.Entry{Remediation: rem.Name, RemediationUID: string(rem.UID), Step: string(s.Name),
 		Action: string(spec.Action.Type), Unit: unitOf(spec.Action), DryRun: rem.Spec.DryRun}
 	if rem.Spec.DryRun {
-		msg, err := x.Ops.Run(ctx, spec.Action, true)
+		msg, err := x.run(ctx, rem, s, spec, true)
 		entry.Kind, entry.Message, entry.Time = journal.KindActionEnd, msg, now
 		if err != nil {
 			entry.Error = err.Error()
@@ -167,7 +169,7 @@ func (x *Executor) runStep(ctx context.Context, rem *kur8iov1alpha1.Remediation,
 		x.end(s, now, spec, false, fmt.Errorf("not run: the journal cannot be written: %w", err), "")
 		return nil
 	}
-	msg, runErr := x.Ops.Run(ctx, spec.Action, false)
+	msg, runErr := x.run(ctx, rem, s, spec, false)
 	end := x.Clock.Now()
 	entry.Kind, entry.Time, entry.Message = journal.KindActionEnd, end, msg
 	if runErr != nil {
@@ -188,6 +190,24 @@ func (x *Executor) runStep(ctx context.Context, rem *kur8iov1alpha1.Remediation,
 		x.Recorder.Eventf(rem, nil, typ, reason, string(spec.Action.Type), "node %s: %s", x.NodeName, note)
 	}
 	return nil
+}
+
+// run runs one node-side action: a plugin's through the plugin, the others
+// through the node operations. A plugin action runs only if the Policy, read
+// right now, lists it.
+func (x *Executor) run(ctx context.Context, rem *kur8iov1alpha1.Remediation, s *kur8iov1alpha1.StepStatus,
+	spec *kur8iov1alpha1.Step, dryRun bool) (string, error) {
+	if spec.Action.Type != kur8iov1alpha1.ActionPlugin {
+		return x.Ops.Run(ctx, spec.Action, dryRun)
+	}
+	if x.Plugins == nil || spec.Action.Plugin == nil {
+		return "", errors.New("this agent calls no plugins")
+	}
+	var pol kur8iov1alpha1.Policy
+	if err := x.Get(ctx, client.ObjectKey{Name: kur8iov1alpha1.PolicyName}, &pol); err != nil {
+		return "", fmt.Errorf("reading the Policy: %w", err)
+	}
+	return x.Plugins.Act(ctx, &pol, spec.Action.Plugin, rem.Spec.Target, rem.Name, string(s.Name), dryRun)
 }
 
 // unitOf is the unit a RestartSystemdUnit action names, for the journal.

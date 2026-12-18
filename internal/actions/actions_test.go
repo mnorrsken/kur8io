@@ -92,6 +92,12 @@ func restartPod(onNode *bool) kur8iov1alpha1.Action {
 	}
 }
 
+const (
+	kindPod      = "Pod"
+	deletedB     = "deleted pod b; 0 left to restart"
+	noController = "has no controller"
+)
+
 func restartTarget() kur8iov1alpha1.Action {
 	a := restartPod(nil)
 	a.RestartPod.TargetOnly = true
@@ -122,7 +128,7 @@ func TestRestartPod(t *testing.T) {
 			pods:   []*corev1.Pod{pod("a", node1, rs), pod("b", node1, rs), pod("c", node2, rs)},
 			action: restartPod(nil),
 			node:   node1,
-			rounds: []string{"deleted pod a; 1 left to restart", "deleted pod b; 0 left to restart", allRestarted},
+			rounds: []string{"deleted pod a; 1 left to restart", deletedB, allRestarted},
 			kept:   []string{"c"},
 		},
 		{
@@ -153,7 +159,7 @@ func TestRestartPod(t *testing.T) {
 			pods:    []*corev1.Pod{pod("a", node1, nil)},
 			action:  restartPod(nil),
 			node:    node1,
-			wantErr: "has no controller",
+			wantErr: noController,
 		},
 		{
 			name:    "fails when nothing matches",
@@ -167,8 +173,8 @@ func TestRestartPod(t *testing.T) {
 			pods:   []*corev1.Pod{pod("a", node1, rs), pod("b", node1, rs)},
 			action: restartTarget(),
 			node:   node1,
-			target: kur8iov1alpha1.Target{Kind: "Pod", Namespace: ns, Name: "b"},
-			rounds: []string{"deleted pod b; 0 left to restart", allRestarted},
+			target: kur8iov1alpha1.Target{Kind: kindPod, Namespace: ns, Name: "b"},
+			rounds: []string{deletedB, allRestarted},
 			kept:   []string{"a"},
 		},
 		{
@@ -176,7 +182,7 @@ func TestRestartPod(t *testing.T) {
 			pods:    []*corev1.Pod{pod("a", node1, rs), pod("z", node1, rs, func(p *corev1.Pod) { p.Labels = nil })},
 			action:  restartTarget(),
 			node:    node1,
-			target:  kur8iov1alpha1.Target{Kind: "Pod", Namespace: ns, Name: "z"},
+			target:  kur8iov1alpha1.Target{Kind: kindPod, Namespace: ns, Name: "z"},
 			wantErr: "no pod matches",
 			kept:    []string{"a", "z"},
 		},
@@ -185,6 +191,29 @@ func TestRestartPod(t *testing.T) {
 			pods:    []*corev1.Pod{pod("a", node1, rs)},
 			action:  restartTarget(),
 			node:    node1,
+			target:  kur8iov1alpha1.Target{Kind: "Node", Name: node1},
+			wantErr: "needs a Pod target",
+		},
+		{
+			name:   "without parameters restarts the target pod, in any namespace",
+			pods:   []*corev1.Pod{pod("a", node1, rs), pod("b", node1, rs, func(p *corev1.Pod) { p.Labels = nil })},
+			action: kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRestartPod},
+			node:   node1,
+			target: kur8iov1alpha1.Target{Kind: kindPod, Namespace: ns, Name: "b"},
+			rounds: []string{deletedB, allRestarted},
+			kept:   []string{"a"},
+		},
+		{
+			name:    "without parameters refuses a target pod without a controller",
+			pods:    []*corev1.Pod{pod("a", node1, nil)},
+			action:  kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRestartPod},
+			target:  kur8iov1alpha1.Target{Kind: kindPod, Namespace: ns, Name: "a"},
+			wantErr: noController,
+			kept:    []string{"a"},
+		},
+		{
+			name:    "without parameters needs a Pod target",
+			action:  kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRestartPod},
 			target:  kur8iov1alpha1.Target{Kind: "Node", Name: node1},
 			wantErr: "needs a Pod target",
 		},

@@ -42,6 +42,7 @@ import (
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/actions"
 	"github.com/mnorrsken/kur8io/internal/engine"
+	"github.com/mnorrsken/kur8io/internal/incident"
 	"github.com/mnorrsken/kur8io/internal/metrics"
 	"github.com/mnorrsken/kur8io/internal/safety"
 )
@@ -397,7 +398,15 @@ func (r *RemediationReconciler) preconditions(ctx context.Context, ru *run, spec
 	if err != nil {
 		return false, "", fmt.Errorf("converting target: %w", err)
 	}
-	vars := map[string]any{"incident": inc, "target": target}
+	others, err := r.nodeIncidents(ctx, ru.inc)
+	if err != nil {
+		return false, "", err
+	}
+	obj, err := r.targetObject(ctx, ru.rem.Spec.Target)
+	if err != nil {
+		return false, "", err
+	}
+	vars := map[string]any{"incident": inc, "target": target, "targetObject": obj, "nodeIncidents": others}
 	for i, expr := range spec.Preconditions {
 		ok, err := r.Engine.EvalBool(ctx, engine.KindPrecondition, string(expr), vars)
 		if err != nil {
@@ -408,6 +417,50 @@ func (r *RemediationReconciler) preconditions(ctx context.Context, ru *run, spec
 		}
 	}
 	return true, "", nil
+}
+
+// targetObject reads the incident's target for preconditions: the live Pod
+// or Node, uncached. Other kinds, and a target that is gone, give an empty
+// map.
+func (r *RemediationReconciler) targetObject(ctx context.Context, t kur8iov1alpha1.Target) (map[string]any, error) {
+	var obj client.Object
+	switch t.Kind {
+	case kindPod:
+		obj = &corev1.Pod{}
+	case kindNode:
+		obj = &corev1.Node{}
+	default:
+		return map[string]any{}, nil
+	}
+	err := r.APIReader.Get(ctx, client.ObjectKey{Namespace: t.Namespace, Name: t.Name}, obj)
+	switch {
+	case apierrors.IsNotFound(err):
+		return map[string]any{}, nil
+	case err != nil:
+		return nil, fmt.Errorf("reading %s %s/%s: %w", t.Kind, t.Namespace, t.Name, err)
+	}
+	return runtime.DefaultUnstructuredConverter.ToUnstructured(obj)
+}
+
+// nodeIncidents lists the other incidents on inc's node whose fault is
+// present, for preconditions such as "the node's CNI is healthy".
+func (r *RemediationReconciler) nodeIncidents(ctx context.Context, inc *kur8iov1alpha1.Incident) ([]any, error) {
+	out := []any{}
+	if inc.Spec.NodeName == "" {
+		return out, nil
+	}
+	var list kur8iov1alpha1.IncidentList
+	if err := r.List(ctx, &list, client.MatchingLabels{incident.LabelNode: inc.Spec.NodeName}); err != nil {
+		return nil, fmt.Errorf("listing the incidents of node %s: %w", inc.Spec.NodeName, err)
+	}
+	for _, o := range list.Items {
+		if o.Name == inc.Name || !o.Status.FaultPresent || o.Spec.NodeName != inc.Spec.NodeName {
+			continue
+		}
+		out = append(out, map[string]any{"name": o.Name, "checkRef": o.Spec.CheckRef,
+			"domain": string(o.Spec.Domain), "phase": string(o.Status.Phase)})
+	}
+	return out, nil
 }
 
 // continueStep runs or waits on a Running step. done is true when the step
@@ -630,7 +683,7 @@ func (r *RemediationReconciler) controlPlanePod(ctx context.Context, rem *kur8io
 	a kur8iov1alpha1.Action, obj *metav1.ObjectMeta) bool {
 	switch a.Type {
 	case kur8iov1alpha1.ActionRestartPod:
-		if r.Actions == nil || a.RestartPod == nil {
+		if r.Actions == nil {
 			return true
 		}
 		pods, err := r.Actions.RestartPodTargets(ctx, actions.Request{Action: a, Target: rem.Spec.Target, NodeName: rem.Spec.NodeName})

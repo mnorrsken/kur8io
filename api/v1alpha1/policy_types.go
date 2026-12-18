@@ -173,6 +173,76 @@ type PolicySpec struct {
 	// notification says where Undiagnosed incidents are announced.
 	// +optional
 	Notification Notification `json:"notification,omitzero"`
+	// plugins the node agents may call. A plugin's socket that is not
+	// listed is ignored, and only the listed actions of a plugin can run.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=32
+	Plugins []PluginPolicy `json:"plugins,omitempty"`
+}
+
+// PluginPolicy lets the node agents call one plugin.
+type PluginPolicy struct {
+	// name of the plugin.
+	// +required
+	Name PluginName `json:"name"`
+	// actions of the plugin that runbooks may run. Its probes need no
+	// listing: they only read.
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=32
+	Actions []PluginCall `json:"actions,omitempty"`
+}
+
+// PluginStatus is what a node agent found on its node for one plugin.
+type PluginStatus struct {
+	// name of the plugin.
+	// +required
+	Name PluginName `json:"name"`
+	// node the agent runs on.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	Node string `json:"node"`
+	// version the plugin reports.
+	// +optional
+	// +kubebuilder:validation:MaxLength=64
+	Version string `json:"version,omitempty"`
+	// apiVersion of the plugin interface the plugin speaks.
+	// +optional
+	// +kubebuilder:validation:MaxLength=32
+	APIVersion string `json:"apiVersion,omitempty"`
+	// probes the plugin offers.
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=32
+	Probes []PluginCall `json:"probes,omitempty"`
+	// actions the plugin offers.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=32
+	Actions []PluginActionStatus `json:"actions,omitempty"`
+	// error says why the agent does not use the plugin, such as an
+	// interface version it does not know or a plugin not in spec.plugins.
+	// +optional
+	// +kubebuilder:validation:MaxLength=1024
+	Error string `json:"error,omitempty"`
+}
+
+// PluginActionStatus is one action a plugin offers.
+type PluginActionStatus struct {
+	// name of the action.
+	// +required
+	Name PluginCall `json:"name"`
+	// risk the plugin declares: the least risk of a step that runs it.
+	// +required
+	Risk Risk `json:"risk"`
+	// dryRun is true when the action supports dry run. The agent refuses
+	// an action without it.
+	// +optional
+	DryRun bool `json:"dryRun,omitempty"`
 }
 
 // PolicyStatus defines the observed state of Policy.
@@ -194,6 +264,14 @@ type PolicyStatus struct {
 	// +kubebuilder:validation:MaxItems=65
 	// +optional
 	Domains []DomainStatus `json:"domains,omitempty"`
+	// plugins lists what each node agent found, one entry per plugin and
+	// node. Each agent writes its own node's entries.
+	// +listType=map
+	// +listMapKey=name
+	// +listMapKey=node
+	// +kubebuilder:validation:MaxItems=4096
+	// +optional
+	Plugins []PluginStatus `json:"plugins,omitempty"`
 }
 
 // DomainStatus is the soak of one domain.

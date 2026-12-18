@@ -21,6 +21,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -37,6 +38,7 @@ import (
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/agent/journal"
 	"github.com/mnorrsken/kur8io/internal/agent/nodeops"
+	"github.com/mnorrsken/kur8io/internal/agent/plugins"
 	"github.com/mnorrsken/kur8io/internal/agent/probe"
 	"github.com/mnorrsken/kur8io/internal/agent/store"
 	"github.com/mnorrsken/kur8io/internal/engine"
@@ -69,7 +71,9 @@ type Runner struct {
 	Engine   *engine.Engine
 	Env      *probe.Env
 	// Ops runs node actions offline.
-	Ops     *nodeops.Ops
+	Ops *nodeops.Ops
+	// Plugins calls the plugin probes of checks with a Plugin source.
+	Plugins *plugins.Registry
 	Journal *journal.Journal
 	Clock   clock.PassiveClock
 
@@ -135,7 +139,7 @@ func (r *Runner) tick(ctx context.Context) {
 	}
 	var due []kur8iov1alpha1.Check
 	for _, c := range snap.Checks {
-		if !applies(&c, snap.Node) || r.running[c.Name] {
+		if !applies(&c, snap.Node, snap.Policy) || r.running[c.Name] {
 			continue
 		}
 		interval := c.Spec.Interval.Duration
@@ -164,13 +168,29 @@ func (r *Runner) tick(ctx context.Context) {
 }
 
 // applies reports whether a check runs on this node: it is not marked
-// invalid by the controller, and its node selector matches.
-func applies(c *kur8iov1alpha1.Check, node *corev1.Node) bool {
+// invalid by the controller, its node selector matches, and a plugin it
+// calls is listed in the Policy. A plugin the admin has not listed is not
+// an error here: the cluster may run another CNI, and the check's Plugins
+// condition says why it does not run.
+func applies(c *kur8iov1alpha1.Check, node *corev1.Node, pol *kur8iov1alpha1.Policy) bool {
 	if cond := meta.FindStatusCondition(c.Status.Conditions, kur8iov1alpha1.ConditionReady); cond != nil &&
 		cond.Status == metav1.ConditionFalse {
 		return false
 	}
-	sel := c.Spec.Source.Node.NodeSelector
+	var sel *metav1.LabelSelector
+	switch src := c.Spec.Source; {
+	case src.Node != nil:
+		sel = src.Node.NodeSelector
+	case src.Plugin != nil:
+		if pol == nil || !slices.ContainsFunc(pol.Spec.Plugins, func(p kur8iov1alpha1.PluginPolicy) bool {
+			return p.Name == src.Plugin.Plugin
+		}) {
+			return false
+		}
+		sel = src.Plugin.NodeSelector
+	default:
+		return false
+	}
 	if sel == nil {
 		return true
 	}
@@ -187,11 +207,29 @@ func (r *Runner) RunCheck(ctx context.Context, c *kur8iov1alpha1.Check, node *co
 	// During an upgrade the new Checks reach the API before the new agents
 	// run. A probe this agent does not have says nothing about the node: it
 	// is an error, like an expression that cannot be evaluated, not a fault.
-	if p := c.Spec.Source.Node.Probe; !probe.Known(p) {
-		r.checkError(log, c.Name, fmt.Errorf("unknown probe %q: the agent is older than the check", p))
+	var res probe.Result
+	switch src := c.Spec.Source; {
+	case src.Plugin != nil:
+		// A plugin that is missing or fails says nothing about the node
+		// either.
+		if r.Plugins == nil {
+			r.checkError(log, c.Name, fmt.Errorf("this agent calls no plugins"))
+			return
+		}
+		out, err := r.Plugins.Probe(ctx, r.Store.Get().Policy, src.Plugin)
+		if err != nil {
+			r.checkError(log, c.Name, err)
+			return
+		}
+		res = probe.Result(out)
+	case src.Node != nil && !probe.Known(src.Node.Probe):
+		r.checkError(log, c.Name, fmt.Errorf("unknown probe %q: the agent is older than the check", src.Node.Probe))
+		return
+	case src.Node != nil:
+		res = probe.Run(probe.WithCheck(ctx, c.Name), r.Env, src.Node)
+	default:
 		return
 	}
-	res := probe.Run(probe.WithCheck(ctx, c.Name), r.Env, c.Spec.Source.Node)
 	nodeVar := map[string]any{"metadata": map[string]any{"name": r.NodeName}}
 	if node != nil {
 		if u, err := runtime.DefaultUnstructuredConverter.ToUnstructured(node); err == nil {

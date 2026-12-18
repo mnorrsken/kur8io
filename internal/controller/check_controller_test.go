@@ -48,11 +48,14 @@ func ready(conds []metav1.Condition) *metav1.Condition {
 }
 
 const (
-	stateKey  = "state"
-	stateBad  = "bad"
-	stateGood = "good"
-	kindCM    = "ConfigMap"
-	kubeDNS   = "kube-dns"
+	stateKey = "state"
+	// probeAgentHealth is the Cilium plugin's probe.
+	probeAgentHealth = "AgentHealth"
+	faultNotOK       = "!result.ok"
+	stateBad         = "bad"
+	stateGood        = "good"
+	kindCM           = "ConfigMap"
+	kubeDNS          = "kube-dns"
 )
 
 var _ = Describe("Check Controller", func() {
@@ -319,6 +322,86 @@ var _ = Describe("Check Controller", func() {
 		DeferCleanup(k8sClient.Delete, ctx, &list.Items[0])
 		Expect(list.Items[0].Spec.Target.Name).To(Equal("kube-scheduler"))
 		Expect(list.Items[0].Spec.NodeName).To(Equal(cpPeer))
+	})
+
+	It("counts the Events about one object toward one incident on it, with involvedObject", func() {
+		ns := &corev1.Namespace{Name: "check-events"}
+		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
+		event := func(name, pod string, ago time.Duration) {
+			at := metav1.NewTime(clk.Now().Add(-ago))
+			Expect(k8sClient.Create(ctx, &corev1.Event{Name: name, Namespace: ns.Name,
+				InvolvedObject: corev1.ObjectReference{APIVersion: "v1", Kind: kindPod, Namespace: ns.Name, Name: pod},
+				Reason:         "FailedCreatePodSandBox", Message: "failed to setup network for sandbox " + name,
+				Source:         corev1.EventSource{Component: "kubelet", Host: "w1"},
+				FirstTimestamp: at, LastTimestamp: at, Count: 1, Type: corev1.EventTypeWarning})).To(Succeed())
+		}
+		// web-1: an old try and a recent one. web-2: only an old one.
+		event("web-1.a", "web-1", 20*time.Minute)
+		event("web-1.b", "web-1", time.Minute)
+		event("web-2.a", "web-2", 20*time.Minute)
+
+		c := &kur8iov1alpha1.Check{
+			Name: "sandbox-events",
+			Spec: kur8iov1alpha1.CheckSpec{
+				Domain: testDomain,
+				Source: kur8iov1alpha1.CheckSource{
+					Type: kur8iov1alpha1.SourceKubernetes,
+					Kubernetes: &kur8iov1alpha1.KubernetesSource{APIVersion: "v1", Kind: "Event", Namespace: ns.Name,
+						FieldSelector: "reason=FailedCreatePodSandBox", InvolvedObject: true},
+				},
+				FaultWhen: "now - timestamp(object.lastTimestamp) < duration('5m')",
+			},
+		}
+		Expect(k8sClient.Create(ctx, c)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, c)
+
+		reconcileCheck(c.Name)
+		Expect(getCheck(c.Name).Status.LastResult).To(Equal(kur8iov1alpha1.CheckFault))
+		var list kur8iov1alpha1.IncidentList
+		Eventually(func() int {
+			Expect(k8sClient.List(ctx, &list, client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
+			return len(list.Items)
+		}).Should(Equal(1))
+		DeferCleanup(k8sClient.Delete, ctx, &list.Items[0])
+		Expect(list.Items[0].Spec.Target).To(Equal(kur8iov1alpha1.Target{Kind: kindPod, Namespace: ns.Name, Name: "web-1"}))
+		Expect(list.Items[0].Spec.NodeName).To(Equal("w1"))
+	})
+
+	It("says whether a node agent found a check's plugin probe", func() {
+		c := &kur8iov1alpha1.Check{
+			Name: "plugin-probe",
+			Spec: kur8iov1alpha1.CheckSpec{
+				Domain: testDomain,
+				Source: kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourcePlugin,
+					Plugin: &kur8iov1alpha1.PluginSource{Plugin: pluginCilium, Probe: probeAgentHealth}},
+				FaultWhen: faultNotOK,
+			},
+		}
+		Expect(k8sClient.Create(ctx, c)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, c)
+		pluginsCond := func() *metav1.Condition {
+			reconcileCheck(c.Name)
+			return meta.FindStatusCondition(getCheck(c.Name).Status.Conditions, kur8iov1alpha1.ConditionPlugins)
+		}
+
+		pol := &kur8iov1alpha1.Policy{Name: kur8iov1alpha1.PolicyName}
+		Expect(k8sClient.Create(ctx, pol)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, pol)
+		cond := pluginsCond()
+		Expect(cond).NotTo(BeNil())
+		Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+		Expect(cond.Message).To(ContainSubstring("spec.plugins"))
+		// A plugin is not needed to be Ready: its DaemonSet may start later.
+		Expect(ready(getCheck(c.Name).Status.Conditions).Status).To(Equal(metav1.ConditionTrue))
+
+		pol.Spec.Plugins = []kur8iov1alpha1.PluginPolicy{{Name: "cilium"}}
+		Expect(k8sClient.Update(ctx, pol)).To(Succeed())
+		Expect(pluginsCond().Message).To(ContainSubstring("no node agent has found"))
+
+		pol.Status.Plugins = []kur8iov1alpha1.PluginStatus{{Name: "cilium", Node: "w1", Version: "v0.3.0",
+			APIVersion: "v1alpha1", Probes: []kur8iov1alpha1.PluginCall{probeAgentHealth}}}
+		Expect(k8sClient.Status().Update(ctx, pol)).To(Succeed())
+		Expect(pluginsCond().Status).To(Equal(metav1.ConditionTrue))
 	})
 
 	It("aggregates: one incident for all matching objects, on the target it names", func() {

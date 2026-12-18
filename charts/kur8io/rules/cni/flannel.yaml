@@ -1,0 +1,107 @@
+# Built-in rules for Flannel, as a DaemonSet (kube-flannel) or built into
+# k3s.
+#
+# cni-flannel-not-ready: a kube-flannel pod runs but is not ready. Restart
+# it, low risk.
+#
+# cni-flannel-backend: the Flannel plugin (plugins.flannel.enabled, and
+# "flannel" in the Policy's spec.plugins) finds the node's Flannel broken:
+# no subnet file, the backend's interface missing or down, or no route to
+# another node's pods. The runbooks in node-network.yaml restart what runs
+# Flannel on that node (its pod, or k3s). An MTU that differs from Flannel's
+# is reported but never repaired: it needs a human to pick the MTU.
+#
+# Fault tests: test/fault/cni_plugins_test.go (k3s lab: flannel.1 taken
+# down; kind with Flannel is not used, kind runs kindnet).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: cni-flannel-not-ready
+spec:
+  domain: cni
+  interval: 30s
+  for: 3m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Pod
+      namespace: kube-flannel
+      labelSelector:
+        matchLabels:
+          app: flannel
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) &&
+    object.status.phase == 'Running' &&
+    has(object.status.containerStatuses) &&
+    object.status.containerStatuses.all(c, has(c.state.running)) &&
+    has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type == 'Ready' && c.status == 'False')
+  evidence:
+    - name: node
+      expression: "has(object.spec.nodeName) ? object.spec.nodeName : ''"
+    - name: restarts
+      expression: "has(object.status.containerStatuses) ? object.status.containerStatuses.map(c, c.restartCount).sum() : 0"
+    - name: ready-message
+      expression: "has(object.status.conditions) ? object.status.conditions.filter(c, c.type == 'Ready').map(c, has(c.message) ? c.message : '').join('; ') : ''"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: cni-restart-flannel-not-ready
+spec:
+  domain: cni
+  diagnosis:
+    name: flannel-pod-not-ready
+    checks: [cni-flannel-not-ready]
+  risk: low
+  steps:
+    - name: restart-pod
+      action:
+        type: RestartPod
+        restartPod:
+          namespace: kube-flannel
+          labelSelector:
+            matchLabels:
+              app: flannel
+          targetOnly: true
+      timeout: 2m
+  verification:
+    delay: 30s
+    retries: 3
+  cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: cni-flannel-backend
+spec:
+  domain: cni
+  interval: 30s
+  # Flannel adds a new node's route within seconds of the node's pod range
+  # being set; two minutes is not a node joining.
+  for: 2m
+  source:
+    type: Plugin
+    plugin:
+      plugin: flannel
+      probe: Backend
+  faultWhen: "!result.ok"
+  evidence:
+    - name: error
+      expression: result.error
+    - name: backend
+      expression: result.backend
+    - name: interface
+      expression: result.interface
+    - name: missing-routes
+      expression: "result.missingRoutes.join(', ')"
+    - name: mtu-mismatch
+      expression: result.mtuMismatch
+    - name: kubelet-version
+      expression: "has(node.status) ? node.status.nodeInfo.kubeletVersion : ''"
+    - name: control-plane
+      expression: "has(node.metadata.labels) && 'node-role.kubernetes.io/control-plane' in node.metadata.labels"
+    # The node runs Flannel: the runbooks in node-network.yaml need it.
+    - name: flannel
+      expression: "true"

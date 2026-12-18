@@ -1,0 +1,237 @@
+# Built-in rules for Cilium.
+#
+# cni-cilium-not-ready: a cilium agent pod runs but is not ready. Restart
+# it, low risk: the node's existing pods keep their network (the datapath
+# is in the kernel), new pods wait until it is back.
+#
+# cni-cilium-operator-not-ready: the operator hands out pod ranges and
+# cleans up identities for the whole cluster. A restart is high risk and
+# needs approval.
+#
+# The others need the Cilium plugin (plugins.cilium.enabled, and "cilium"
+# in the Policy's spec.plugins), which asks the node's Cilium agent over its
+# socket:
+#
+# cni-cilium-agent-health: the agent does not answer, or its state or its
+# Kubernetes connection is not Ok, while its pod may still look ready (the
+# readiness probe asks the same API, but only every few seconds and with
+# failureThreshold). Restart the node's cilium pod, low risk.
+#
+# cni-cilium-ipam-exhausted: the node's pod range is nearly used up. Detect
+# only: the fix is a larger range or fewer pods.
+#
+# cni-cilium-node-connectivity: cilium-health cannot reach another node or
+# its pods. Detect only: the cause can be anywhere between the nodes
+# (firewall, routing, MTU), so it is Undiagnosed and a human is told.
+#
+# Fault tests: test/fault/cni_plugins_test.go (kind with Cilium, make
+# test-fault-cilium; k3s lab with Cilium).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: cni-cilium-not-ready
+spec:
+  domain: cni
+  interval: 30s
+  # Cilium's agent takes a minute or two to start on a busy node.
+  for: 4m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Pod
+      namespace: kube-system
+      labelSelector:
+        matchLabels:
+          k8s-app: cilium
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) &&
+    object.status.phase == 'Running' &&
+    has(object.status.containerStatuses) &&
+    object.status.containerStatuses.all(c, has(c.state.running)) &&
+    has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type == 'Ready' && c.status == 'False')
+  evidence:
+    - name: node
+      expression: "has(object.spec.nodeName) ? object.spec.nodeName : ''"
+    - name: restarts
+      expression: "has(object.status.containerStatuses) ? object.status.containerStatuses.map(c, c.restartCount).sum() : 0"
+    - name: ready-message
+      expression: "has(object.status.conditions) ? object.status.conditions.filter(c, c.type == 'Ready').map(c, has(c.message) ? c.message : '').join('; ') : ''"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: cni-restart-cilium-not-ready
+spec:
+  domain: cni
+  diagnosis:
+    name: cilium-pod-not-ready
+    checks: [cni-cilium-not-ready]
+  risk: low
+  steps:
+    - name: restart-pod
+      action:
+        type: RestartPod
+        restartPod:
+          namespace: kube-system
+          labelSelector:
+            matchLabels:
+              k8s-app: cilium
+          targetOnly: true
+      timeout: 3m
+  verification:
+    delay: 1m
+    retries: 3
+  cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: cni-cilium-operator-not-ready
+spec:
+  domain: cni
+  interval: 30s
+  for: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Pod
+      namespace: kube-system
+      labelSelector:
+        matchLabels:
+          io.cilium/app: operator
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) &&
+    object.status.phase == 'Running' &&
+    has(object.status.containerStatuses) &&
+    object.status.containerStatuses.all(c, has(c.state.running)) &&
+    has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type == 'Ready' && c.status == 'False')
+  evidence:
+    - name: node
+      expression: "has(object.spec.nodeName) ? object.spec.nodeName : ''"
+    - name: restarts
+      expression: "has(object.status.containerStatuses) ? object.status.containerStatuses.map(c, c.restartCount).sum() : 0"
+    - name: ready-message
+      expression: "has(object.status.conditions) ? object.status.conditions.filter(c, c.type == 'Ready').map(c, has(c.message) ? c.message : '').join('; ') : ''"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: cni-restart-cilium-operator
+spec:
+  domain: cni
+  diagnosis:
+    name: cilium-operator-not-ready
+    checks: [cni-cilium-operator-not-ready]
+  risk: high
+  steps:
+    - name: restart-pod
+      action:
+        type: RestartPod
+        restartPod:
+          namespace: kube-system
+          labelSelector:
+            matchLabels:
+              io.cilium/app: operator
+          onIncidentNode: false
+          targetOnly: true
+      timeout: 3m
+  verification:
+    delay: 1m
+    retries: 3
+  cooldown: 1h
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: cni-cilium-agent-health
+spec:
+  domain: cni
+  interval: 30s
+  for: 2m
+  source:
+    type: Plugin
+    plugin:
+      plugin: cilium
+      probe: AgentHealth
+  faultWhen: "!result.ok"
+  evidence:
+    - name: error
+      expression: result.error
+    - name: state
+      expression: result.state
+    - name: kubernetes-state
+      expression: result.kubernetesState
+    - name: failing-controllers
+      expression: "result.failingControllerNames.join(', ')"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: cni-restart-cilium-agent
+spec:
+  domain: cni
+  diagnosis:
+    name: cilium-agent-unhealthy
+    checks: [cni-cilium-agent-health]
+  risk: low
+  steps:
+    - name: restart-pod
+      action:
+        type: RestartPod
+        restartPod:
+          namespace: kube-system
+          labelSelector:
+            matchLabels:
+              k8s-app: cilium
+      timeout: 3m
+  verification:
+    delay: 1m
+    retries: 3
+  cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: cni-cilium-ipam-exhausted
+spec:
+  domain: cni
+  interval: 1m
+  for: 5m
+  source:
+    type: Plugin
+    plugin:
+      plugin: cilium
+      probe: AgentHealth
+  faultWhen: "result.ipamCapacity > 0 && result.ipamUsedPercent >= 95.0"
+  evidence:
+    - name: used
+      expression: result.ipamUsed
+    - name: capacity
+      expression: result.ipamCapacity
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: cni-cilium-node-connectivity
+spec:
+  domain: cni
+  interval: 1m
+  # cilium-health probes every one to two minutes.
+  for: 5m
+  source:
+    type: Plugin
+    plugin:
+      plugin: cilium
+      probe: NodeConnectivity
+  faultWhen: "result.reachable && !result.ok"
+  evidence:
+    - name: error
+      expression: result.error
+    - name: unreachable-nodes
+      expression: "result.unreachableNodeNames.join(', ')"
+    - name: unreachable-pods-on
+      expression: "result.unreachableEndpointNames.join(', ')"

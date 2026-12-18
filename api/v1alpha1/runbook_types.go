@@ -23,7 +23,7 @@ import (
 
 // ActionType is one of the typed action primitives. There is no primitive
 // that runs a free-form command.
-// +kubebuilder:validation:Enum=RestartPod;RolloutRestart;RestartSystemdUnit;Cordon;Drain;FreeMemory;RebootNode;RestartStaticPod;EtcdDefragment;ApproveKubeletServingCSR;RestartServicePods
+// +kubebuilder:validation:Enum=RestartPod;RolloutRestart;RestartSystemdUnit;Cordon;Drain;FreeMemory;RebootNode;RestartStaticPod;EtcdDefragment;ApproveKubeletServingCSR;RestartServicePods;ReleaseStaleIPs;Plugin
 type ActionType string
 
 const (
@@ -52,6 +52,13 @@ const (
 	// is a Service, or an APIService's spec.service. Their controller makes
 	// new ones.
 	ActionRestartServicePods ActionType = "RestartServicePods"
+	// ActionReleaseStaleIPs releases, through the node agent, the host-local
+	// IPAM allocations on the incident's node that belong to no pod sandbox
+	// and are older than 10 minutes.
+	ActionReleaseStaleIPs ActionType = "ReleaseStaleIPs"
+	// ActionPlugin runs an action of a plugin on the incident's node,
+	// through the node agent.
+	ActionPlugin ActionType = "Plugin"
 )
 
 // Action is one typed action and its parameters. Only the parameters of the
@@ -62,6 +69,7 @@ const (
 // +kubebuilder:validation:XValidation:rule="!has(self.drain) || self.type == 'Drain'",message="drain is only allowed for type Drain"
 // +kubebuilder:validation:XValidation:rule="!has(self.freeMemory) || self.type == 'FreeMemory'",message="freeMemory is only allowed for type FreeMemory"
 // +kubebuilder:validation:XValidation:rule="(self.type == 'RestartStaticPod') == has(self.restartStaticPod)",message="restartStaticPod is required for type RestartStaticPod and not allowed otherwise"
+// +kubebuilder:validation:XValidation:rule="(self.type == 'Plugin') == has(self.plugin)",message="plugin is required for type Plugin and not allowed otherwise"
 type Action struct {
 	// type of the action.
 	// +required
@@ -98,6 +106,25 @@ type Action struct {
 	// a static pod's mirror pod does not restart it.
 	// +optional
 	RestartStaticPod *RestartStaticPodAction `json:"restartStaticPod,omitempty"`
+	// plugin names a plugin action. The node agent calls it on the incident's
+	// node, only if the Policy's spec.plugins lists the plugin and the
+	// action, and only if the plugin supports dry run for it. The step's
+	// risk is the higher of the runbook's and the one the plugin declares.
+	// +optional
+	Plugin *PluginAction `json:"plugin,omitempty"`
+}
+
+// PluginAction is an action of a plugin and its parameters.
+type PluginAction struct {
+	// plugin to call.
+	// +required
+	Plugin PluginName `json:"plugin"`
+	// action of the plugin to run.
+	// +required
+	Action PluginCall `json:"action"`
+	// params for the action, as the plugin describes them.
+	// +optional
+	Params PluginParams `json:"params,omitempty"`
 }
 
 // StaticPodComponent is a control-plane component RestartStaticPod may
@@ -211,7 +238,10 @@ type Step struct {
 	Action Action `json:"action"`
 
 	// preconditions must all be true right before the step runs, or the
-	// remediation stops. They see `incident` and `target`.
+	// remediation stops. They see `incident`, `target`, `targetObject` (the
+	// live target if it is a Pod or Node, else an empty map) and
+	// `nodeIncidents` (the other incidents on the incident's node whose fault
+	// is present: name, checkRef, domain, phase).
 	// +optional
 	// +kubebuilder:validation:MaxItems=8
 	Preconditions []CELExpression `json:"preconditions,omitempty"`

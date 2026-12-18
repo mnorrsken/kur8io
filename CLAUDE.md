@@ -36,7 +36,7 @@ the page for the area you touch first. Cross-repo conventions are wiki skills
   incidents, matches rules, schedules remediations, enforces policy.
 - **Node agent**: DaemonSet on every node. Node-local probes and actions
   (kubelet, runtime, CNI config, systemd units).
-- **Plugins**: gRPC over a Unix socket (`v1alpha1`); built-ins use it too.
+- **Plugins**: gRPC over a Unix socket (`v1alpha1`), a DaemonSet each.
 - Controller and agent run on host networking, to survive broken pod networking.
 - Stages per incident, each an interface: detect, diagnose, remediate, verify.
 - Distribution adapters hide how components run (kubeadm, k3s, OpenShift).
@@ -81,14 +81,14 @@ bounded, redacted evidence bundle and a notification; then a human acts.
 - All five kinds are cluster-scoped. No `RunJob`: a Job runs any command.
 - No admission webhooks: CRD CEL validation, CEL compiled by the controller
   with errors in status. A ValidatingAdmissionPolicy is not a webhook.
-- Controller and agent talk only through API objects, never directly.
-- API down (5 min): the agent runs cached offline runbooks on its own node,
-  domain in `enforce`, control plane too; high risk (reboot) only as last
-  resort. Tools for a node hung on memory: free memory, reboot, watchdog.
+- Controller and agent talk only through API objects. API down (5 min): the
+  agent runs cached offline runbooks on its own node, domain in `enforce`,
+  control plane too; reboot only as last resort; also free memory, watchdog.
 - `enforce` after 7 days in `suggest`; fencing later (likely Medik8s).
   Approvals: kubelet serving CSRs (own names) and k3s cert renewal, high risk.
 - etcd: one member at a time, while quorum holds; `NOSPACE` is detect-only.
-- The controller probes CoreDNS by pod IP: one incident per pod, not per node.
+  CoreDNS: the controller probes each pod IP (one incident per pod).
+- CNI: stale host-local IPs are released automatically; MTU is detect-only.
 
 ## Open questions (do not decide these in code)
 

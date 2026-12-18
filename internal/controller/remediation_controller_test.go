@@ -32,6 +32,8 @@ import (
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/actions"
+	"github.com/mnorrsken/kur8io/internal/engine"
+	"github.com/mnorrsken/kur8io/internal/incident"
 	"github.com/mnorrsken/kur8io/internal/metrics"
 	"github.com/mnorrsken/kur8io/internal/safety"
 )
@@ -100,6 +102,45 @@ var _ = Describe("Remediation Controller", func() {
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rb), rb)).To(Succeed())
 		return rb.Status.Breakers
 	}
+
+	It("gives preconditions the other open incidents on the incident's node", func() {
+		const node = "w-preconditions"
+		onNode := func(name, nodeName string, fault bool) *kur8iov1alpha1.Incident {
+			GinkgoHelper()
+			inc := validIncident(name)
+			inc.Labels = map[string]string{incident.LabelNode: nodeName}
+			inc.Spec.CheckRef, inc.Spec.Domain, inc.Spec.NodeName = "check-"+name, domainCNI, nodeName
+			inc.Spec.Target = kur8iov1alpha1.Target{Kind: nodeKind, Name: nodeName}
+			create(ctx, inc)
+			inc.Status = kur8iov1alpha1.IncidentStatus{Phase: kur8iov1alpha1.IncidentDetected, FaultPresent: fault}
+			Expect(k8sClient.Status().Update(ctx, inc)).To(Succeed())
+			return inc
+		}
+		self := onNode("pre-self", node, true)
+		onNode("pre-cni", node, true)
+		onNode("pre-cni-gone", node, false)
+		onNode("pre-other-node", "w-elsewhere", true)
+
+		got, err := r.nodeIncidents(ctx, self)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(ConsistOf(map[string]any{"name": "pre-cni", keyCheckRef: "check-pre-cni", keyDomain: domainCNI,
+			"phase": string(kur8iov1alpha1.IncidentDetected)}))
+		ok, err := r.Engine.EvalBool(ctx, engine.KindPrecondition, "!nodeIncidents.exists(i, i.domain == 'cni')",
+			map[string]any{"incident": map[string]any{}, "target": map[string]any{}, "nodeIncidents": got})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeFalse())
+
+		// targetObject: the live Pod, or an empty map once it is gone.
+		pod := &corev1.Pod{Name: "pre-stuck", Namespace: metav1.NamespaceDefault,
+			Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "c", Image: "pause"}}}}
+		create(ctx, pod)
+		obj, err := r.targetObject(ctx, kur8iov1alpha1.Target{Kind: kindPod, Namespace: pod.Namespace, Name: pod.Name})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(obj).To(HaveKeyWithValue("metadata", HaveKeyWithValue("name", "pre-stuck")))
+		obj, err = r.targetObject(ctx, kur8iov1alpha1.Target{Kind: kindPod, Namespace: pod.Namespace, Name: "gone"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(obj).To(BeEmpty())
+	})
 
 	It("is Skipped in observe mode", func() {
 		rb := readyRunbook(ctx, "rem-observe", "rem-observe-check", nil)

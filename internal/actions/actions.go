@@ -103,7 +103,8 @@ func StepTimeout(s *kur8iov1alpha1.Step) time.Duration {
 func NodeSide(t kur8iov1alpha1.ActionType) bool {
 	switch t {
 	case kur8iov1alpha1.ActionRestartSystemdUnit, kur8iov1alpha1.ActionFreeMemory, kur8iov1alpha1.ActionRebootNode,
-		kur8iov1alpha1.ActionRestartStaticPod, kur8iov1alpha1.ActionEtcdDefragment:
+		kur8iov1alpha1.ActionRestartStaticPod, kur8iov1alpha1.ActionEtcdDefragment,
+		kur8iov1alpha1.ActionReleaseStaleIPs, kur8iov1alpha1.ActionPlugin:
 		return true
 	}
 	return false
@@ -114,9 +115,6 @@ func (e *Executor) Run(ctx context.Context, req Request) (Result, error) {
 	a := req.Action
 	switch a.Type {
 	case kur8iov1alpha1.ActionRestartPod:
-		if a.RestartPod == nil {
-			return Result{}, errors.New("restartPod parameters are missing")
-		}
 		return e.restartPod(ctx, req)
 	case kur8iov1alpha1.ActionRolloutRestart:
 		if a.RolloutRestart == nil {
@@ -132,7 +130,8 @@ func (e *Executor) Run(ctx context.Context, req Request) (Result, error) {
 	case kur8iov1alpha1.ActionDrain:
 		return e.drain(ctx, req)
 	case kur8iov1alpha1.ActionRestartSystemdUnit, kur8iov1alpha1.ActionFreeMemory, kur8iov1alpha1.ActionRebootNode,
-		kur8iov1alpha1.ActionRestartStaticPod, kur8iov1alpha1.ActionEtcdDefragment:
+		kur8iov1alpha1.ActionRestartStaticPod, kur8iov1alpha1.ActionEtcdDefragment,
+		kur8iov1alpha1.ActionReleaseStaleIPs, kur8iov1alpha1.ActionPlugin:
 		return Result{}, ErrNodeSide
 	default:
 		return Result{}, fmt.Errorf("unknown action %q", a.Type)
@@ -161,9 +160,26 @@ func prefix(dry bool) string {
 // RestartPodTargets returns the pods a RestartPod action in req acts on:
 // those in its namespace that its selector matches, on the incident's node
 // unless onIncidentNode is false, and only the incident's pod with
-// targetOnly.
+// targetOnly. Without parameters it is the incident's target, which must be
+// a Pod; none once that pod is gone.
 func (e *Executor) RestartPodTargets(ctx context.Context, req Request) ([]corev1.Pod, error) {
 	p := req.Action.RestartPod
+	if p == nil {
+		t := req.Target
+		if t.Kind != "Pod" {
+			return nil, fmt.Errorf("restartPod without parameters needs a Pod target; the incident's target is %s %s/%s",
+				t.Kind, t.Namespace, t.Name)
+		}
+		var pod corev1.Pod
+		err := e.Reader.Get(ctx, client.ObjectKey{Namespace: t.Namespace, Name: t.Name}, &pod)
+		switch {
+		case apierrors.IsNotFound(err):
+			return nil, nil
+		case err != nil:
+			return nil, fmt.Errorf("reading pod %s/%s: %w", t.Namespace, t.Name, err)
+		}
+		return []corev1.Pod{pod}, nil
+	}
 	onNode := p.OnIncidentNode == nil || *p.OnIncidentNode
 	if onNode && req.NodeName == "" {
 		return nil, errors.New("onIncidentNode is set but the incident has no node")

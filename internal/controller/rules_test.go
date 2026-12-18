@@ -23,6 +23,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -54,15 +55,34 @@ const (
 	upCheck      = "dns-upstream-failing"
 	// crashLoopCheck stands for the three crash-loop checks, which share
 	// their faultWhen.
-	crashLoopCheck   = "control-plane-crash-loop"
-	replicasCheck    = "dns-coredns-replicas-missing"
-	namespaceCheck   = "api-machinery-namespace-stuck-terminating"
-	plegCheck        = "node-kubelet-pleg-unhealthy"
-	unscheduledCheck = "control-plane-pods-not-scheduled"
-	csrCheck         = "node-kubelet-csr-pending"
-	webhookCheck     = "api-machinery-webhook-failing-closed"
-	apiServiceCheck  = "api-machinery-apiservice-unavailable"
-	certCheck        = "node-certificates-expiring"
+	crashLoopCheck       = "control-plane-crash-loop"
+	replicasCheck        = "dns-coredns-replicas-missing"
+	namespaceCheck       = "api-machinery-namespace-stuck-terminating"
+	plegCheck            = "node-kubelet-pleg-unhealthy"
+	unscheduledCheck     = "control-plane-pods-not-scheduled"
+	csrCheck             = "node-kubelet-csr-pending"
+	webhookCheck         = "api-machinery-webhook-failing-closed"
+	apiServiceCheck      = "api-machinery-apiservice-unavailable"
+	certCheck            = "node-certificates-expiring"
+	unavailableCheck     = "node-network-unavailable"
+	flannelCheck         = "cni-flannel-backend"
+	ciliumCheck          = "cni-cilium-agent-health"
+	connectCheck         = "cni-cilium-node-connectivity"
+	staleCheck           = "cni-host-local-stale"
+	exhaustedCheck       = "cni-host-local-exhausted"
+	sandboxCheck         = "cni-pod-sandbox-failing"
+	valueTrue            = "true"
+	keyKind              = "kind"
+	keyContainerStatuses = "containerStatuses"
+	keyRunning           = "running"
+	keyCheckRef          = "checkRef"
+	domainCNI            = "cni"
+	keyDomain            = "domain"
+	keyReachable         = "reachable"
+	keyNow               = "now"
+	k3sVersion           = "v1.37.3+k3s1"
+	// flannelNode marks a network test case's node as running Flannel.
+	flannelNode = "|flannel"
 	// controlPlaneDomain is the control-plane rules' domain.
 	controlPlaneDomain = "control-plane"
 )
@@ -185,8 +205,9 @@ var _ = Describe("Built-in rules", func() {
 			ruleCase++
 			domain := kur8iov1alpha1.Domain(testDomain)
 			switch check {
-			case networkCheck:
-				domain = "cni"
+			case networkCheck, unavailableCheck, flannelCheck, ciliumCheck, connectCheck, staleCheck, exhaustedCheck,
+				sandboxCheck:
+				domain = domainCNI
 			case apiCheck, leaderCheck:
 				domain = controlPlaneDomain
 			case etcdCheck, quotaCheck, nospaceCheck:
@@ -231,9 +252,18 @@ var _ = Describe("Built-in rules", func() {
 			case answerCheck:
 				// The CoreDNS check records whether the pod's port opened.
 				inc.Status.Evidence = append(inc.Status.Evidence, kur8iov1alpha1.EvidenceEntry{Name: "reachable", Value: runtime})
-			case networkCheck:
-				// The CNI check records the node's providerID instead.
-				inc.Status.Evidence = append(inc.Status.Evidence, kur8iov1alpha1.EvidenceEntry{Name: "provider", Value: runtime})
+			case networkCheck, unavailableCheck:
+				// The CNI checks record the node's providerID instead, and
+				// whether Flannel runs there.
+				provider, flannel := strings.CutSuffix(runtime, flannelNode)
+				inc.Status.Evidence = append(inc.Status.Evidence,
+					kur8iov1alpha1.EvidenceEntry{Name: "provider", Value: provider},
+					kur8iov1alpha1.EvidenceEntry{Name: "flannel", Value: strconv.FormatBool(flannel)})
+			case flannelCheck:
+				// The Flannel plugin's check records an MTU mismatch.
+				inc.Status.Evidence = append(inc.Status.Evidence,
+					kur8iov1alpha1.EvidenceEntry{Name: "mtu-mismatch", Value: runtime},
+					kur8iov1alpha1.EvidenceEntry{Name: "flannel", Value: valueTrue})
 			}
 			Expect(k8sClient.Status().Update(ctx, inc)).To(Succeed())
 
@@ -253,9 +283,25 @@ var _ = Describe("Built-in rules", func() {
 		},
 		Entry("kubelet, kubeadm worker", kubeletCheck, "v1.37.0", "false", "", "node-restart-kubelet"),
 		Entry("network, kind", networkCheck, "v1.37.0", "false", "kind://docker/kind/kind-worker", "cni-restart-kindnet"),
-		Entry("network, k3s agent", networkCheck, "v1.37.3+k3s1", "false", "k3s://k3s-agent", "cni-restart-k3s-agent"),
-		Entry("network, k3s server", networkCheck, "v1.37.3+k3s1", "true", "k3s://k3s-server", "cni-restart-k3s-server"),
-		Entry("network, other kubeadm: no runbook yet", networkCheck, "v1.37.0", "false", "", ""),
+		Entry("network, k3s agent", networkCheck, "v1.37.3+k3s1", "false", "k3s://k3s-agent"+flannelNode, "cni-restart-k3s-agent"),
+		Entry("network, k3s server", networkCheck, "v1.37.3+k3s1", "true", "k3s://k3s-server"+flannelNode, "cni-restart-k3s-server"),
+		Entry("network, k3s with Cilium: a human looks, the reboot is never first", networkCheck, "v1.37.3+k3s1", "false",
+			"k3s://k3s-agent", ""),
+		Entry("network, Flannel DaemonSet", networkCheck, "v1.37.0", "false", flannelNode, "cni-restart-flannel-pod"),
+		Entry("network, Cilium on kubeadm: a human looks", networkCheck, "v1.37.0", "false", "", ""),
+		Entry("network unavailable, kind", unavailableCheck, "v1.37.0", "false", "kind://docker/kind/kind-worker",
+			"cni-restart-kindnet"),
+		Entry("network unavailable, k3s agent", unavailableCheck, "v1.37.3+k3s1", "false", "k3s://a"+flannelNode,
+			"cni-restart-k3s-agent"),
+		Entry("Flannel backend, DaemonSet", flannelCheck, "v1.37.0", "false", "false", "cni-restart-flannel-pod"),
+		Entry("Flannel backend, k3s agent", flannelCheck, "v1.37.3+k3s1", "false", "false", "cni-restart-k3s-agent"),
+		Entry("Flannel backend, k3s server", flannelCheck, "v1.37.3+k3s1", "true", "false", "cni-restart-k3s-server"),
+		Entry("Flannel MTU mismatch: detect only", flannelCheck, "v1.37.3+k3s1", "false", "true", ""),
+		Entry("Cilium agent unhealthy", ciliumCheck, "v1.37.0", "false", "", "cni-restart-cilium-agent"),
+		Entry("Cilium nodes unreachable: detect only", connectCheck, "v1.37.0", "false", "", ""),
+		Entry("host-local stale allocations", staleCheck, "v1.37.0", "false", "", "cni-release-stale-ips"),
+		Entry("host-local range nearly full: detect only", exhaustedCheck, "v1.37.0", "false", "", ""),
+		Entry("pod stuck on sandbox creation", sandboxCheck, "", "", "", "cni-recreate-stuck-pod"),
 		Entry("kubelet, kubeadm control plane", kubeletCheck, "v1.37.0", "true", "", "node-restart-kubelet"),
 		Entry("kubelet, k3s agent", kubeletCheck, "v1.37.3+k3s1", "false", "", "node-restart-k3s-agent"),
 		Entry("kubelet, k3s server", kubeletCheck, "v1.37.3+k3s1", "true", "", "node-restart-k3s-server"),
@@ -340,7 +386,7 @@ var _ = Describe("Built-in rules", func() {
 					Expect(rb.Spec.Diagnosis.Checks).NotTo(ContainElement(check), "runbook %s", rb.Name)
 				}
 			}
-			vars := map[string]any{keyObject: object, "now": testT0}
+			vars := map[string]any{keyObject: object, keyNow: testT0}
 			got, err := newEngine().EvalBool(ctx, engine.KindCheckKubernetes, string(chk.Spec.FaultWhen), vars)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got).To(Equal(want))
@@ -386,6 +432,135 @@ var _ = Describe("Built-in rules", func() {
 		Entry("namespace: active", namespaceCheck, map[string]any{
 			keyMetadata: map[string]any{keyName: "team-a"}, podStatus: map[string]any{keyPhase: "Active"}}, false),
 	)
+
+	It("read the CNI plugins' results, numbers as doubles as they come over gRPC", func() {
+		checks, _ := loadRules()
+		byName := map[string]*kur8iov1alpha1.Check{}
+		for _, c := range checks {
+			byName[c.Name] = c
+		}
+		e := newEngine()
+		node := map[string]any{keyMetadata: map[string]any{keyName: "w1", "labels": map[string]any{}},
+			podStatus: map[string]any{keyNodeInfo: map[string]any{keyKubeletVersion: k3sVersion}}}
+		eval := func(name string, r map[string]any) (bool, map[string]string) {
+			chk := byName[name]
+			Expect(chk).NotTo(BeNil(), name)
+			vars := map[string]any{keyResult: r, keyNode: node}
+			got, err := e.EvalBool(ctx, engine.KindCheckNode, string(chk.Spec.FaultWhen), vars)
+			Expect(err).NotTo(HaveOccurred(), name)
+			ev := map[string]string{}
+			for _, rule := range chk.Spec.Evidence {
+				v, err := e.EvalEvidence(ctx, engine.KindCheckNode, string(rule.Expression), vars)
+				Expect(err).NotTo(HaveOccurred(), "%s: %s", name, rule.Name)
+				ev[string(rule.Name)] = v
+			}
+			return got, ev
+		}
+
+		flannel := map[string]any{"ok": false, keyError: "no route to the pods of w2", "backend": "vxlan",
+			"interface": "flannel.1", "missingRoutes": []any{"w2"}, "mtuMismatch": false}
+		fault, ev := eval(flannelCheck, flannel)
+		Expect(fault).To(BeTrue())
+		Expect(ev).To(HaveKeyWithValue("missing-routes", "w2"))
+		Expect(ev).To(HaveKeyWithValue("flannel", valueTrue))
+		Expect(ev).To(HaveKeyWithValue("mtu-mismatch", "false"))
+
+		cilium := map[string]any{"ok": true, keyError: "", stateKey: "Ok", "kubernetesState": "Ok",
+			"failingControllerNames": []any{}, "ipamUsed": 2.0, "ipamCapacity": 254.0, "ipamUsedPercent": 0.8}
+		fault, _ = eval(ciliumCheck, cilium)
+		Expect(fault).To(BeFalse())
+		fault, _ = eval("cni-cilium-ipam-exhausted", cilium)
+		Expect(fault).To(BeFalse())
+		cilium["ipamUsed"], cilium["ipamUsedPercent"] = 250.0, 98.4
+		fault, ev = eval("cni-cilium-ipam-exhausted", cilium)
+		Expect(fault).To(BeTrue())
+		Expect(ev).To(HaveKeyWithValue("used", "250"))
+
+		connect := map[string]any{"ok": false, keyError: "pods on w2: timeout", keyReachable: true,
+			"unreachableNodeNames": []any{}, "unreachableEndpointNames": []any{"w2"}}
+		fault, _ = eval(connectCheck, connect)
+		Expect(fault).To(BeTrue())
+		connect[keyReachable] = false
+		fault, _ = eval(connectCheck, connect)
+		Expect(fault).To(BeFalse(), "cilium-health down is the agent's fault, not connectivity")
+
+		// HostLocalIPAM is a built-in probe: Go ints.
+		ipam := map[string]any{"ok": true, keyError: "", "staleChecked": true, "stale": 0, "staleIPs": []any{},
+			"maxUsedPercent": 40.0, "fullest": "cbr0", "allocated": 101, "capacity": 253}
+		fault, _ = eval(staleCheck, ipam)
+		Expect(fault).To(BeFalse())
+		ipam["stale"], ipam["staleIPs"] = 2, []any{"10.42.1.7 (cbr0)", "10.42.1.9 (cbr0)"}
+		fault, ev = eval(staleCheck, ipam)
+		Expect(fault).To(BeTrue())
+		Expect(ev).To(HaveKeyWithValue("stale-ips", "10.42.1.7 (cbr0), 10.42.1.9 (cbr0)"))
+		ipam["staleChecked"] = false
+		fault, _ = eval(staleCheck, ipam)
+		Expect(fault).To(BeFalse(), "without the runtime nothing is known to be stale")
+		ipam["maxUsedPercent"] = 96.0
+		fault, _ = eval(exhaustedCheck, ipam)
+		Expect(fault).To(BeTrue())
+	})
+
+	It("sees a pod that failed sandbox creation in the last 5 minutes", func() {
+		checks, _ := loadRules()
+		var chk *kur8iov1alpha1.Check
+		for _, c := range checks {
+			if c.Name == sandboxCheck {
+				chk = c
+			}
+		}
+		Expect(chk).NotTo(BeNil())
+		e := newEngine()
+		event := func(last any, eventTime any) map[string]any {
+			return map[string]any{"reason": "FailedCreatePodSandBox", keyMessage: "failed to setup network for sandbox",
+				"involvedObject": map[string]any{keyKind: kindPod, keyNamespace: "default", keyName: "web-1"},
+				"source":         map[string]any{"component": "kubelet", "host": "w1"},
+				"lastTimestamp":  last, "eventTime": eventTime}
+		}
+		eval := func(obj map[string]any) bool {
+			got, err := e.EvalBool(ctx, engine.KindCheckKubernetes, string(chk.Spec.FaultWhen),
+				map[string]any{keyObject: obj, keyNow: testT0})
+			Expect(err).NotTo(HaveOccurred())
+			return got
+		}
+		Expect(eval(event(testT0.Add(-time.Minute).Format(time.RFC3339), nil))).To(BeTrue())
+		Expect(eval(event(testT0.Add(-10*time.Minute).Format(time.RFC3339), nil))).To(BeFalse())
+		Expect(eval(event(nil, testT0.Add(-time.Minute).Format(time.RFC3339Nano)))).To(BeTrue())
+
+		// The runbook recreates the pod only while it is stuck and the
+		// node's CNI is healthy.
+		_, runbooks := loadRules()
+		var pre []kur8iov1alpha1.CELExpression
+		for _, rb := range runbooks {
+			if rb.Name == "cni-recreate-stuck-pod" {
+				pre = rb.Spec.Steps[0].Preconditions
+			}
+		}
+		Expect(pre).To(HaveLen(2))
+		allTrue := func(pod map[string]any, others []any) bool {
+			vars := map[string]any{"incident": map[string]any{}, "target": map[string]any{}, "targetObject": pod,
+				"nodeIncidents": others}
+			for _, p := range pre {
+				ok, err := e.EvalBool(ctx, engine.KindPrecondition, string(p), vars)
+				Expect(err).NotTo(HaveOccurred(), string(p))
+				if !ok {
+					return false
+				}
+			}
+			return true
+		}
+		stuck := map[string]any{podStatus: map[string]any{keyPhase: "Pending", keyContainerStatuses: []any{
+			map[string]any{keyName: "web", stateKey: map[string]any{keyWaiting: map[string]any{keyReason: "ContainerCreating"}}}}}}
+		running := map[string]any{podStatus: map[string]any{keyPhase: "Running", keyContainerStatuses: []any{
+			map[string]any{keyName: "web", stateKey: map[string]any{keyRunning: map[string]any{}}}}}}
+		cniDown := []any{map[string]any{keyName: "x", keyCheckRef: "cni-cilium-agent-health", keyDomain: domainCNI}}
+		otherStuck := []any{map[string]any{keyName: "y", keyCheckRef: sandboxCheck, keyDomain: domainCNI}}
+		Expect(allTrue(stuck, nil)).To(BeTrue())
+		Expect(allTrue(stuck, otherStuck)).To(BeTrue())
+		Expect(allTrue(stuck, cniDown)).To(BeFalse())
+		Expect(allTrue(running, nil)).To(BeFalse())
+		Expect(allTrue(map[string]any{}, nil)).To(BeFalse(), "the pod is gone")
+	})
 
 	It("sees certificates that expire within 30 days", func() {
 		checks, _ := loadRules()
@@ -483,7 +658,7 @@ var _ = Describe("Built-in rules", func() {
 			}
 			Expect(chk).NotTo(BeNil())
 			Expect(chk.Spec.Source.Kubernetes.Aggregate).NotTo(BeNil())
-			vars := map[string]any{"objects": pods, "now": testT0}
+			vars := map[string]any{"objects": pods, keyNow: testT0}
 			got, err := newEngine().EvalBool(ctx, engine.KindCheckAggregate, string(chk.Spec.FaultWhen), vars)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got).To(Equal(want))

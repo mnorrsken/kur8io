@@ -42,6 +42,7 @@ import (
 	"github.com/mnorrsken/kur8io/internal/agent/distro"
 	"github.com/mnorrsken/kur8io/internal/agent/journal"
 	"github.com/mnorrsken/kur8io/internal/agent/nodeops"
+	"github.com/mnorrsken/kur8io/internal/agent/plugins"
 	"github.com/mnorrsken/kur8io/internal/agent/probe"
 	"github.com/mnorrsken/kur8io/internal/agent/store"
 	"github.com/mnorrsken/kur8io/internal/agent/systemd"
@@ -49,6 +50,7 @@ import (
 	"github.com/mnorrsken/kur8io/internal/apiserver"
 	"github.com/mnorrsken/kur8io/internal/engine"
 	"github.com/mnorrsken/kur8io/internal/version"
+	"github.com/mnorrsken/kur8io/pkg/plugin/sdk"
 )
 
 func main() {
@@ -151,6 +153,8 @@ func run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, ap
 	defer func() { _ = units.Close() }()
 	clk := clock.RealClock{}
 	ops := &nodeops.Ops{HostRoot: hostRoot, Distro: d, Units: units, OwnNamespace: os.Getenv("POD_NAMESPACE")}
+	plugs := &plugins.Registry{Dir: filepath.Join(hostRoot, sdk.DefaultSocketDir), NodeName: nodeName}
+	defer plugs.Close()
 	runner := &agent.Runner{
 		NodeName: nodeName,
 		Store:    st,
@@ -158,6 +162,7 @@ func run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, ap
 		Env: &probe.Env{HostRoot: hostRoot, Distro: d, Units: units, ServiceAddress: service,
 			Samples: probe.NewSamples()},
 		Ops:     ops,
+		Plugins: plugs,
 		Journal: j,
 		Clock:   clk,
 	}
@@ -171,7 +176,7 @@ func run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, ap
 		Store:    st,
 		Journal:  j,
 		Runner:   runner,
-		Executor: &agent.Executor{NodeName: nodeName, Ops: ops, Journal: j, Clock: clk},
+		Executor: &agent.Executor{NodeName: nodeName, Ops: ops, Plugins: plugs, Journal: j, Clock: clk},
 		Dialer:   dialer,
 	}
 

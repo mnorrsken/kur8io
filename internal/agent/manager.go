@@ -141,6 +141,13 @@ func (a *Agent) newManager() (manager.Manager, error) {
 		return nil, err
 	}
 
+	err = mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
+		return a.reportPlugins(ctx, mgr.GetClient())
+	}))
+	if err != nil {
+		return nil, err
+	}
+
 	// After the caches have synced, the runner may write to the API.
 	err = mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
 		a.Runner.SetClient(mgr.GetClient())

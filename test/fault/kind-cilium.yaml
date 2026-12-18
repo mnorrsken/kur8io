@@ -1,0 +1,11 @@
+# kind cluster for the Cilium fault tests (make test-fault-cilium): kind's
+# own CNI is off and Cilium is installed instead. kube-proxy stays, as on
+# the k3s lab with Cilium. Two workers, as in kind.yaml.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  disableDefaultCNI: true
+nodes:
+  - role: control-plane
+  - role: worker
+  - role: worker

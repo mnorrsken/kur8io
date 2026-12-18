@@ -32,8 +32,11 @@ import (
 
 // These specs run against the real API server in envtest, so they prove the
 // generated CRD schemas and CEL rules, not just the Go types.
+// pluginCilium is a plugin name used in the cases.
+const pluginCilium = "cilium"
+
 // sourceMessage is the CRD's message for a source that does not match its type.
-const sourceMessage = "set kubernetes for type Kubernetes, node for type Node, endpoints for type Endpoints and admission for type Admission"
+const sourceMessage = "set kubernetes for type Kubernetes, node for type Node, endpoints for type Endpoints, admission for type Admission and plugin for type Plugin"
 
 var _ = Describe("CRD validation", func() {
 	DescribeTable("rejects invalid objects on create",
@@ -49,7 +52,7 @@ var _ = Describe("CRD validation", func() {
 		}(), sourceMessage),
 		Entry("check: both sources", func() client.Object {
 			c := validCheck("bad-both")
-			c.Spec.Source.Kubernetes = &kur8iov1alpha1.KubernetesSource{APIVersion: "v1", Kind: "Pod"}
+			c.Spec.Source.Kubernetes = &kur8iov1alpha1.KubernetesSource{APIVersion: "v1", Kind: kindPod}
 			return c
 		}(), sourceMessage),
 		Entry("check: Endpoints source without endpoints", func() client.Object {
@@ -68,6 +71,30 @@ var _ = Describe("CRD validation", func() {
 			c.Spec.Source.Admission = &kur8iov1alpha1.AdmissionSource{Kinds: []kur8iov1alpha1.AdmissionKind{kur8iov1alpha1.AdmissionPod}}
 			return c
 		}(), sourceMessage),
+		Entry("check: Plugin source without plugin", func() client.Object {
+			c := validCheck("bad-plugin")
+			c.Spec.Source = kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourcePlugin}
+			return c
+		}(), sourceMessage),
+		Entry("check: Plugin source with a bad probe name", func() client.Object {
+			c := validCheck("bad-plugin-probe")
+			c.Spec.Source = kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourcePlugin,
+				Plugin: &kur8iov1alpha1.PluginSource{Plugin: pluginCilium, Probe: "agent health"}}
+			return c
+		}(), "spec.source.plugin.probe"),
+		Entry("check: Plugin source with a long parameter", func() client.Object {
+			c := validCheck("bad-plugin-param")
+			c.Spec.Source = kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourcePlugin,
+				Plugin: &kur8iov1alpha1.PluginSource{Plugin: pluginCilium, Probe: probeAgentHealth,
+					Params: kur8iov1alpha1.PluginParams{"x": kur8iov1alpha1.PluginParamValue(strings.Repeat("a", 1025))}}}
+			return c
+		}(), "spec.source.plugin.params.x"),
+		Entry("check: involvedObject on a kind that is not Event", func() client.Object {
+			c := validCheck("bad-involved")
+			c.Spec.Source = kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourceKubernetes,
+				Kubernetes: &kur8iov1alpha1.KubernetesSource{APIVersion: "v1", Kind: kindPod, InvolvedObject: true}}
+			return c
+		}(), "involvedObject needs apiVersion v1, kind Event and no aggregate"),
 		Entry("check: Admission source with a kind it cannot create", func() client.Object {
 			c := validCheck("bad-admission-kind")
 			c.Spec.Source = kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourceAdmission,
@@ -137,6 +164,23 @@ var _ = Describe("CRD validation", func() {
 			r.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionApproveKubeletServingCSR}
 			return r
 		}(), "a runbook with an ApproveKubeletServingCSR step must have risk high"),
+		Entry("runbook: Plugin step without its parameters", func() client.Object {
+			r := validRunbook("bad-plugin-step")
+			r.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionPlugin}
+			return r
+		}(), "plugin is required for type Plugin and not allowed otherwise"),
+		Entry("runbook: plugin parameters on another type", func() client.Object {
+			r := validRunbook("bad-plugin-other")
+			r.Spec.Steps[0].Action.Plugin = &kur8iov1alpha1.PluginAction{Plugin: pluginCilium, Action: "Fix"}
+			return r
+		}(), "plugin is required for type Plugin and not allowed otherwise"),
+		Entry("runbook: offline Plugin step", func() client.Object {
+			r := validRunbook("bad-plugin-offline")
+			r.Spec.Offline = true
+			r.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionPlugin,
+				Plugin: &kur8iov1alpha1.PluginAction{Plugin: pluginCilium, Action: "Fix"}}
+			return r
+		}(), "an offline runbook may only have node-side steps"),
 		Entry("runbook: RestartStaticPod without its parameters", func() client.Object {
 			r := validRunbook("bad-static-pod")
 			r.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRestartStaticPod}
@@ -213,6 +257,11 @@ var _ = Describe("CRD validation", func() {
 			p.Name = otherName
 			return p
 		}(), "the Policy must be named cluster"),
+		Entry("policy: bad plugin name", func() client.Object {
+			p := validPolicy()
+			p.Spec.Plugins = []kur8iov1alpha1.PluginPolicy{{Name: "Cilium_1"}}
+			return p
+		}(), "spec.plugins[0].name"),
 	)
 
 	It("applies defaults", func() {

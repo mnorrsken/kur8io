@@ -33,6 +33,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
 	"google.golang.org/grpc"
@@ -110,6 +111,8 @@ func (o *Ops) Run(ctx context.Context, a kur8iov1alpha1.Action, dryRun bool) (st
 		return o.RestartStaticPod(ctx, string(a.RestartStaticPod.Component), dryRun)
 	case kur8iov1alpha1.ActionEtcdDefragment:
 		return o.EtcdDefragment(ctx, dryRun)
+	case kur8iov1alpha1.ActionReleaseStaleIPs:
+		return o.ReleaseStaleIPs(ctx, time.Now(), dryRun)
 	}
 	return "", fmt.Errorf("%s is not a node action", a.Type)
 }

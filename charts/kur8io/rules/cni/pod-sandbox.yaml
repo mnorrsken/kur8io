@@ -1,0 +1,78 @@
+# Built-in rule: pods stuck on sandbox creation.
+#
+# The kubelet cannot set up a pod's network ("Failed to create pod sandbox:
+# ... failed to setup network for sandbox") and keeps retrying with
+# backoff. It makes a new Event for each try, since the sandbox ID is in
+# the message; involvedObject counts all of them toward one incident per
+# pod, on the node in the Event's source.host.
+#
+# Mostly the node's CNI is broken, and its own rules (Cilium, Flannel,
+# node network not ready) repair it; the pod then starts on the next retry.
+# But a pod can stay stuck after the CNI is back, when the backoff has grown
+# long or the CNI kept stale state for it. Recreate it then, low risk: only
+# a pod a controller owns (its controller makes a new one), only while no
+# other CNI incident is open on its node, and only while the pod is still
+# Pending with no container started (seen on kind: the pod started half a
+# minute after Cilium was back, while its Events stayed recent for 5 more
+# minutes). Otherwise the remediation stops and is tried again after the
+# cooldown.
+#
+# Fault test: test/fault/cni_plugins_test.go (kind with Cilium: the agent
+# frozen, a pod scheduled on its node).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: cni-pod-sandbox-failing
+spec:
+  domain: cni
+  interval: 1m
+  for: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Event
+      fieldSelector: reason=FailedCreatePodSandBox,involvedObject.kind=Pod
+      involvedObject: true
+  # Retried within the last 5 minutes. The kubelet sets lastTimestamp;
+  # eventTime is for events.k8s.io writers.
+  faultWhen: >-
+    now - (has(object.lastTimestamp) && object.lastTimestamp != null ?
+    timestamp(object.lastTimestamp) : timestamp(object.eventTime)) < duration('5m')
+  evidence:
+    - name: node
+      expression: "has(object.source.host) ? object.source.host : ''"
+    - name: message
+      expression: object.message
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: cni-recreate-stuck-pod
+spec:
+  domain: cni
+  diagnosis:
+    name: pod-stuck-on-sandbox
+    checks: [cni-pod-sandbox-failing]
+  risk: low
+  steps:
+    - name: recreate-pod
+      preconditions:
+        # The node's CNI is healthy: no open CNI incident on the node but
+        # those of other stuck pods.
+        - "!nodeIncidents.exists(i, i.domain == 'cni' && i.checkRef != 'cni-pod-sandbox-failing')"
+        # The pod is still stuck: the Events stay recent for minutes after
+        # the pod got its sandbox and started.
+        - >-
+          has(targetObject.status) && targetObject.status.phase == 'Pending' &&
+          !(has(targetObject.status.containerStatuses) &&
+          targetObject.status.containerStatuses.exists(c, has(c.state.running) || has(c.state.terminated)))
+      action:
+        type: RestartPod
+      timeout: 2m
+  # The check runs again on the old pod, which is gone once the restart is
+  # done. A replacement that is stuck too gets its own incident.
+  verification:
+    delay: 1m
+    retries: 2
+  cooldown: 15m

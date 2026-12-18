@@ -42,6 +42,7 @@ func TestKindnetConfigRemoved(t *testing.T) {
 // writes disappears. Kuratio must restart k3s-agent.
 func TestK3sFlannelConfigRemoved(t *testing.T) {
 	needTopology(t, topologyK3s)
+	needCNI(t, "flannel")
 	agent := k3sAgentNode(t)
 	waitNetworkRepaired(t, agent, "/var/lib/rancher/k3s/agent/etc/cni/net.d/10-flannel.conflist",
 		"cni-restart-k3s-agent")

@@ -145,6 +145,39 @@ agent:
   tolerations:
     - operator: Exists
   nodeSelector: {}
+  # Data directories of the host-local IPAM plugin (Flannel, the bridge
+  # plugin), mounted read-write: ReleaseStaleIPs removes the allocations of
+  # pods that are gone. kind's kindnet keeps them in /run/cni-ipam-state.
+  ipamDataDirs:
+    - /var/lib/cni/networks
+
+# CNI plugins: a DaemonSet each, on the host network, with its own
+# ServiceAccount. A plugin serves probes on /run/kur8io/plugins/<name>.sock
+# for the node agent. The agent calls only the plugins the Policy lists in
+# spec.plugins, so enable one here and list it there:
+#   spec:
+#     plugins:
+#       - name: cilium
+plugins:
+  flannel:
+    # Flannel as a DaemonSet or built into k3s. Reads Nodes (their pod
+    # ranges) and the node's /run/flannel, /sys and /proc.
+    enabled: false
+  cilium:
+    # Asks the Cilium agent over its sockets; needs no API access.
+    enabled: false
+    # Where Cilium keeps cilium.sock and health.sock on the node.
+    socketDir: /var/run/cilium
+  priorityClassName: system-node-critical
+  tolerations:
+    - operator: Exists
+  nodeSelector: {}
+  resources:
+    requests:
+      cpu: 5m
+      memory: 16Mi
+    limits:
+      memory: 64Mi
 
 # Built-in rules (Checks and Runbooks from the chart's rules/ folder). They
 # are installed in every case but act only in domains the Policy moves out of
