@@ -13,6 +13,10 @@
 ### Changed
 - The safety gate counts a control-plane node with a faulty `etcd` incident as unhealthy for quorum.
 
+### Fixed
+
+- **No false incidents during an upgrade.** The new Checks reach the API before the new agents run, and an agent counted a probe it does not have as a fault on its node (`control-plane-apiserver-not-ready` on every control-plane node, Undiagnosed). Now it journals and counts it as an error, like a check that cannot be evaluated, and writes no incident.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added

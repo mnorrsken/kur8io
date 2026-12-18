@@ -92,6 +92,19 @@ func (r Result) fail(err error) {
 	r["error"] = err.Error()
 }
 
+// Known reports whether this agent has the probe p. A Check from a newer
+// release can name a probe that an agent of an older one does not have.
+func Known(p kur8iov1alpha1.NodeProbe) bool {
+	switch p {
+	case kur8iov1alpha1.ProbeKubeletHealthz, kur8iov1alpha1.ProbeHTTP, kur8iov1alpha1.ProbeTCP,
+		kur8iov1alpha1.ProbeDNS, kur8iov1alpha1.ProbeSystemdUnit, kur8iov1alpha1.ProbeContainerRuntime,
+		kur8iov1alpha1.ProbeCNIConfig, kur8iov1alpha1.ProbeMemory, kur8iov1alpha1.ProbeAPIServerReadyz,
+		kur8iov1alpha1.ProbeEtcd, kur8iov1alpha1.ProbeServiceProxy:
+		return true
+	}
+	return false
+}
+
 // Run runs the probe a NodeSource names.
 func Run(ctx context.Context, env *Env, src *kur8iov1alpha1.NodeSource) Result {
 	timeout := src.Timeout.Duration

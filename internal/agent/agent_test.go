@@ -204,6 +204,19 @@ func TestRunCheck(t *testing.T) {
 		t.Fatalf("journal = %v", got)
 	}
 
+	// a probe from a newer release is an error, not a fault: no incident
+	newer := healthCheck(nil)
+	newer.Name = "newer"
+	newer.Spec.Source.Node.Probe = "FromTheFuture"
+	r.RunCheck(ctx, &newer, nil)
+	r.RunCheck(ctx, &newer, nil)
+	if got := readKinds(t, dir); strings.Join(got, ",") != "fault,sync-failed,synced,clear,probe-error,probe-error" {
+		t.Fatalf("journal = %v", got)
+	}
+	if err := c.List(ctx, &list); err != nil || len(list.Items) != 1 {
+		t.Fatalf("incidents = %v, %v", list.Items, err)
+	}
+
 	// the runs and syncs are counted
 	for _, m := range []struct {
 		c    prometheus.Collector
@@ -212,6 +225,7 @@ func TestRunCheck(t *testing.T) {
 		{metrics.AgentCheckRuns.WithLabelValues(chk.Name, "Fault"), 3},
 		{metrics.AgentCheckRuns.WithLabelValues(chk.Name, "Pass"), 1},
 		{metrics.AgentCheckRuns.WithLabelValues(bad.Name, "Error"), 2},
+		{metrics.AgentCheckRuns.WithLabelValues(newer.Name, "Error"), 2},
 		{metrics.AgentSyncs.WithLabelValues("failed"), 2},
 		{metrics.AgentSyncs.WithLabelValues("ok"), 2},
 	} {

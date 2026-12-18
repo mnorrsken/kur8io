@@ -293,3 +293,24 @@ func TestMemory(t *testing.T) {
 		t.Fatalf("CEL on the result = %v, %v", ok, err)
 	}
 }
+
+// Known must list every probe of the API's enum, or the agent would skip it.
+func TestKnown(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("..", "..", "..", "api", "v1alpha1", "check_types.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(string(src), "+kubebuilder:validation:Enum=KubeletHealthz")
+	if !ok {
+		t.Fatal("no NodeProbe enum marker in check_types.go")
+	}
+	line, _, _ := strings.Cut("KubeletHealthz"+rest, "\n")
+	for p := range strings.SplitSeq(line, ";") {
+		if !Known(kur8iov1alpha1.NodeProbe(p)) {
+			t.Errorf("Known(%q) = false", p)
+		}
+	}
+	if Known("FromTheFuture") {
+		t.Error("Known(FromTheFuture) = true")
+	}
+}

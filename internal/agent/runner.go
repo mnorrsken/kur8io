@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -183,6 +184,13 @@ func applies(c *kur8iov1alpha1.Check, node *corev1.Node) bool {
 // RunCheck probes once, evaluates the check and records the result.
 func (r *Runner) RunCheck(ctx context.Context, c *kur8iov1alpha1.Check, node *corev1.Node) {
 	log := logf.FromContext(ctx).WithValues("check", c.Name)
+	// During an upgrade the new Checks reach the API before the new agents
+	// run. A probe this agent does not have says nothing about the node: it
+	// is an error, like an expression that cannot be evaluated, not a fault.
+	if p := c.Spec.Source.Node.Probe; !probe.Known(p) {
+		r.checkError(log, c.Name, fmt.Errorf("unknown probe %q: the agent is older than the check", p))
+		return
+	}
 	res := probe.Run(ctx, r.Env, c.Spec.Source.Node)
 	nodeVar := map[string]any{"metadata": map[string]any{"name": r.NodeName}}
 	if node != nil {
@@ -198,10 +206,7 @@ func (r *Runner) RunCheck(ctx context.Context, c *kur8iov1alpha1.Check, node *co
 	}
 	o.Fault, o.Err = r.Engine.EvalBool(ctx, engine.KindCheckNode, string(c.Spec.FaultWhen), vars)
 	if o.Err != nil {
-		r.note(func() bool { was := r.failed[c.Name]; r.failed[c.Name] = true; return !was },
-			journal.Entry{Kind: journal.KindProbeError, Check: c.Name, Error: o.Err.Error()})
-		log.Error(o.Err, "Check could not be evaluated")
-		metrics.AgentCheckRuns.WithLabelValues(c.Name, string(kur8iov1alpha1.CheckError)).Inc()
+		r.checkError(log, c.Name, o.Err)
 		return
 	}
 	result := kur8iov1alpha1.CheckPass
@@ -258,6 +263,15 @@ func (r *Runner) RunCheck(ctx context.Context, c *kur8iov1alpha1.Check, node *co
 	r.reportOffline(ctx, cl)
 	r.note(func() bool { was := r.sync; r.sync = syncOK; return was != syncOK },
 		journal.Entry{Kind: journal.KindSynced, Check: c.Name})
+}
+
+// checkError records a run that has no result: journaled once, logged and
+// counted. No incident is written.
+func (r *Runner) checkError(log logr.Logger, check string, err error) {
+	r.note(func() bool { was := r.failed[check]; r.failed[check] = true; return !was },
+		journal.Entry{Kind: journal.KindProbeError, Check: check, Error: err.Error()})
+	log.Error(err, "Check could not be evaluated")
+	metrics.AgentCheckRuns.WithLabelValues(check, string(kur8iov1alpha1.CheckError)).Inc()
 }
 
 // note appends e to the journal when changed reports a change. changed runs
