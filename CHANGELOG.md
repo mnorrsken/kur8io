@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-18
+
+> The fault-injection tests (kind and the k3s lab) were **not run** for this
+> release, so the new CNI rules and plugins are tested only by unit and
+> envtest tests and one manual run on kind with Cilium.
+
 ### Added
 - **Plugin interface `v1alpha1`** — gRPC over a Unix socket in `/run/kur8io/plugins` (`proto/kur8io/plugin/v1alpha1`, Go SDK in `pkg/plugin/sdk`). A plugin runs as its own DaemonSet and offers probes and actions. New Check source `Plugin` and Runbook action `Plugin`; the node agent calls only plugins listed in the Policy's new `spec.plugins` (actions by name), and reports what it found on its node in `status.plugins`. A plugin action's risk is the higher of the runbook's and the plugin's; one no agent has declared counts as high. Checks and Runbooks that use a plugin get a `Plugins` condition. New metric `kur8io_plugin_calls_total`.
 - **Flannel and Cilium plugins** — `plugins.flannel.enabled` and `plugins.cilium.enabled` in the chart, one image for all. Flannel (DaemonSet or k3s): probe `Backend` (subnet file, the backend's interface, routes to the other nodes' pods, MTU). Cilium: probes `AgentHealth` (the agent's status over its socket, IPAM use) and `NodeConnectivity` (cilium-health). Checks that call a plugin, and Runbooks only for them, are installed only when that plugin is enabled.
