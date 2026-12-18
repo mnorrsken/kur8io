@@ -82,6 +82,34 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "kur8io.serviceAccountName" . }}
     namespace: {{ .Release.Namespace }}
+---
+# Admission-source checks create a Pod and a ConfigMap with dry run in this
+# namespace only; nothing is stored.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "kur8io.fullname" . }}-admission-probe
+  labels:
+    {{- include "kur8io.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "configmaps"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "kur8io.fullname" . }}-admission-probe
+  labels:
+    {{- include "kur8io.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "kur8io.fullname" . }}-admission-probe
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kur8io.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
 {{- if .Values.metrics.enabled }}
 ---
 # The metrics endpoint checks each scraper's token with a TokenReview and its

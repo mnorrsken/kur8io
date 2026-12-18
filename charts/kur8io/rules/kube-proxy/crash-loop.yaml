@@ -1,0 +1,52 @@
+# Built-in rule: kube-proxy is in a crash loop.
+#
+# A container is in a crash loop when the kubelet holds it back
+# (CrashLoopBackOff), or when it has restarted at least 3 times and last
+# ended in the last 5 minutes, whatever its state now: between two crashes
+# it is running for a moment, or ended and not yet held back, and neither
+# may clear the fault. A node reboot restarts every container once; that
+# fault ends 5 minutes after the reboot, before `for` (5m) runs out.
+#
+# Detect only: the kubelet already restarts the container, and a new pod
+# or another restart would crash the same way. The incident is Undiagnosed
+# and its evidence holds the exit code and the termination message.
+#
+# kubeadm and other clusters that run kube-proxy as a DaemonSet (label
+# k8s-app=kube-proxy). On k3s it runs inside k3s and k3s-agent.
+#
+# Fault test: test/fault/crash_loop_test.go (kind: kube-proxy's ConfigMap
+# gets a setting it does not know, then one pod is deleted).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: kube-proxy-crash-loop
+spec:
+  domain: kube-proxy
+  interval: 30s
+  for: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Pod
+      namespace: kube-system
+      labelSelector:
+        matchLabels:
+          k8s-app: kube-proxy
+  faultWhen: >-
+    has(object.status.containerStatuses) &&
+    object.status.containerStatuses.exists(c,
+      (has(c.state) && has(c.state.waiting) && has(c.state.waiting.reason) && c.state.waiting.reason == 'CrashLoopBackOff') ||
+      (c.restartCount >= 3 && has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) &&
+       now - timestamp(c.lastState.terminated.finishedAt) < duration('5m')))
+  evidence:
+    - name: restarts
+      expression: "object.status.containerStatuses.map(c, c.name + '=' + string(c.restartCount)).join(', ')"
+    - name: last-exit
+      expression: >-
+        object.status.containerStatuses.filter(c, has(c.lastState) && has(c.lastState.terminated))
+        .map(c, c.name + ': ' + (has(c.lastState.terminated.reason) ? c.lastState.terminated.reason : '') +
+        ' exit ' + string(c.lastState.terminated.exitCode) +
+        (has(c.lastState.terminated.message) ? ' ' + c.lastState.terminated.message : '')).join('; ')
+    - name: node
+      expression: "has(object.spec.nodeName) ? object.spec.nodeName : ''"

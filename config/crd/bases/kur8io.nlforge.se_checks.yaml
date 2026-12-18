@@ -92,8 +92,10 @@ spec:
               faultWhen:
                 description: |-
                   faultWhen is true when the fault is present. For a Kubernetes source it
-                  sees `object`, the API object. For a Node source it sees `result`, the
-                  probe result, and `node`, the Node object.
+                  sees `object`, the API object, and `now`; with aggregate, `objects`,
+                  all of them, and `now`. For a Node source it sees `result`, the probe
+                  result, and `node`, the Node object. For an Endpoints source it sees
+                  `result`.
                 maxLength: 2048
                 minLength: 1
                 type: string
@@ -117,6 +119,28 @@ spec:
               source:
                 description: source of the observation.
                 properties:
+                  admission:
+                    description: |-
+                      admission selects the kinds the controller creates with dry run. Each
+                      webhook call that fails is a target of its own: the webhook's Service,
+                      or its configuration when it is called by URL.
+                    properties:
+                      kinds:
+                        description: kinds to create.
+                        items:
+                          description: AdmissionKind is a kind an Admission source
+                            creates with dry run.
+                          enum:
+                          - Pod
+                          - ConfigMap
+                          type: string
+                        maxItems: 2
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-type: set
+                    required:
+                    - kinds
+                    type: object
                   endpoints:
                     description: |-
                       endpoints selects the Service whose endpoints the controller probes.
@@ -179,10 +203,50 @@ spec:
                       kubernetes selects the API objects to evaluate. Each matching object is
                       evaluated on its own and is the target of any incident.
                     properties:
+                      aggregate:
+                        description: |-
+                          aggregate evaluates faultWhen and the evidence once per run over every
+                          matching object, which they see as the list `objects`, instead of once
+                          per object. The incident's target is the object aggregate names: a
+                          fault that shows in many objects, such as Pods the scheduler never
+                          looked at, gets one incident instead of one per object.
+                        properties:
+                          apiVersion:
+                            description: apiVersion of the target, such as coordination.k8s.io/v1.
+                            maxLength: 253
+                            minLength: 1
+                            type: string
+                          kind:
+                            description: kind of the target, such as Node, Pod, DaemonSet
+                              or APIService.
+                            maxLength: 63
+                            minLength: 1
+                            type: string
+                          name:
+                            description: name of the target.
+                            maxLength: 253
+                            minLength: 1
+                            type: string
+                          namespace:
+                            description: namespace of the target. Empty for cluster-scoped
+                              targets.
+                            maxLength: 63
+                            type: string
+                        required:
+                        - apiVersion
+                        - kind
+                        - name
+                        type: object
                       apiVersion:
                         description: apiVersion of the objects, such as v1 or apiregistration.k8s.io/v1.
                         maxLength: 253
                         minLength: 1
+                        type: string
+                      fieldSelector:
+                        description: |-
+                          fieldSelector limits the objects by field, such as status.phase=Pending
+                          for Pods. Only the fields the API server supports for the kind work.
+                        maxLength: 1024
                         type: string
                       kind:
                         description: kind of the objects.
@@ -247,7 +311,7 @@ spec:
                           an incident belongs to, for runbooks with node-side steps, such as the
                           node of a Lease's holder. Empty uses the Node's own name or a Pod's
                           spec.nodeName; other kinds then have no node. An empty result means no
-                          node.
+                          node. With aggregate it sees objects instead of object.
                         maxLength: 2048
                         minLength: 1
                         type: string
@@ -338,6 +402,8 @@ spec:
                         - APIServerReadyz
                         - Etcd
                         - ServiceProxy
+                        - Certificates
+                        - APIServerFlowControl
                         type: string
                       timeout:
                         default: 5s
@@ -376,23 +442,27 @@ spec:
                   type:
                     description: |-
                       type is Kubernetes (the controller reads API objects), Node (the node
-                      agent runs a probe) or Endpoints (the controller probes a Service's
-                      endpoints).
+                      agent runs a probe), Endpoints (the controller probes a Service's
+                      endpoints) or Admission (the controller sends dry-run creates through
+                      the admission webhooks).
                     enum:
                     - Kubernetes
                     - Node
                     - Endpoints
+                    - Admission
                     type: string
                 required:
                 - type
                 type: object
                 x-kubernetes-validations:
-                - message: set kubernetes for type Kubernetes, node for type Node
-                    and endpoints for type Endpoints, and only that one
-                  rule: 'self.type == ''Kubernetes'' ? has(self.kubernetes) && !has(self.node)
-                    && !has(self.endpoints) : self.type == ''Node'' ? has(self.node)
-                    && !has(self.kubernetes) && !has(self.endpoints) : has(self.endpoints)
-                    && !has(self.kubernetes) && !has(self.node)'
+                - message: set kubernetes for type Kubernetes, node for type Node,
+                    endpoints for type Endpoints and admission for type Admission,
+                    and only that one
+                  rule: '[has(self.kubernetes), has(self.node), has(self.endpoints),
+                    has(self.admission)].filter(x, x).size() == 1 && (self.type ==
+                    ''Kubernetes'' ? has(self.kubernetes) : self.type == ''Node''
+                    ? has(self.node) : self.type == ''Endpoints'' ? has(self.endpoints)
+                    : has(self.admission))'
             required:
             - domain
             - faultWhen

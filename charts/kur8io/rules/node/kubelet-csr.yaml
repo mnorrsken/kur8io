@@ -1,0 +1,63 @@
+# Built-in rule: a kubelet's certificate request waits for approval.
+#
+# A kubelet renews its client certificate, and with serverTLSBootstrap asks
+# for its serving certificate, through a CertificateSigningRequest. The
+# controller-manager approves a node's client renewal by itself; nothing in
+# a kubeadm cluster approves serving certificates, so with serverTLSBootstrap
+# they wait until someone does, and the kubelet's TLS port has no
+# certificate the cluster trusts (kubectl logs and exec fail). A request
+# that waits 5 minutes is stuck. k3s issues the kubelet's certificates itself
+# and makes no such request.
+#
+# A kubelet serving request is approved after approval of the remediation
+# (high risk, in every mode), and only when its own node made it for its own
+# names (ApproveKubeletServingCSR checks the signer, the maker, the subject,
+# every DNS name and IP address against the Node, and the usages). Anything
+# else, such as a stuck client request, is Undiagnosed: a human looks.
+#
+# Fault test: test/fault/kubelet_csr_test.go (kind: a worker's kubelet
+# credentials make a serving request; one for its own names is approved, one
+# with a foreign name is refused).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: node-kubelet-csr-pending
+spec:
+  domain: node
+  interval: 1m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: certificates.k8s.io/v1
+      kind: CertificateSigningRequest
+      nodeName: "object.spec.username.startsWith('system:node:') ? object.spec.username.substring(12) : ''"
+  faultWhen: >-
+    object.spec.signerName in ['kubernetes.io/kubelet-serving', 'kubernetes.io/kube-apiserver-client-kubelet'] &&
+    !(has(object.status) && has(object.status.conditions)) &&
+    now - timestamp(object.metadata.creationTimestamp) > duration('5m')
+  evidence:
+    - name: signer
+      expression: object.spec.signerName
+    - name: requester
+      expression: object.spec.username
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: node-approve-kubelet-serving-csr
+spec:
+  domain: node
+  diagnosis:
+    name: kubelet-serving-csr-waiting
+    checks: [node-kubelet-csr-pending]
+    when: "evidence['signer'] == 'kubernetes.io/kubelet-serving' && evidence['requester'].startsWith('system:node:')"
+  risk: high
+  steps:
+    - name: approve
+      action:
+        type: ApproveKubeletServingCSR
+      timeout: 1m
+  verification:
+    delay: 10s
+    retries: 3
+  cooldown: 1m

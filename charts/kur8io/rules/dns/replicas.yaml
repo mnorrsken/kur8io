@@ -1,0 +1,44 @@
+# Built-in rule: CoreDNS runs fewer replicas than its Deployment asks for, or
+# none are asked for.
+#
+# Fewer available replicas than spec.replicas for 10 minutes means pods that
+# cannot be scheduled, cannot start or crash (see dns-coredns-crash-loop);
+# spec.replicas of 0 means someone or something scaled cluster DNS away.
+#
+# Detect only. Setting the replica count back changes desired state: the
+# Deployment belongs to k3s's deploy controller on k3s, and elsewhere often
+# to GitOps or an autoscaler, which would fight a change. The incident is
+# Undiagnosed with the counts as evidence.
+#
+# Fault test: test/fault/crash_loop_test.go (kind and the k3s lab: a
+# forwarding loop makes every CoreDNS pod crash).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: dns-coredns-replicas-missing
+spec:
+  domain: dns
+  interval: 30s
+  # Long enough for a rollout or a node drain.
+  for: 10m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: apps/v1
+      kind: Deployment
+      namespace: kube-system
+      labelSelector:
+        matchLabels:
+          k8s-app: kube-dns
+  faultWhen: >-
+    has(object.spec.replicas) && (object.spec.replicas == 0 ||
+    (has(object.status.availableReplicas) ? object.status.availableReplicas : 0) < object.spec.replicas)
+  evidence:
+    - name: wanted
+      expression: "string(object.spec.replicas)"
+    - name: available
+      expression: "string(has(object.status.availableReplicas) ? object.status.availableReplicas : 0)"
+    - name: conditions
+      expression: >-
+        has(object.status.conditions) ? object.status.conditions.filter(c, c.status != 'True')
+        .map(c, c.type + ': ' + (has(c.message) ? c.message : '')).join('; ') : ''

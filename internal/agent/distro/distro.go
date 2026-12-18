@@ -55,6 +55,10 @@ type Distribution struct {
 	// Etcd is the node's own etcd member, if the distribution runs one on
 	// control-plane nodes.
 	Etcd Etcd
+	// CertDirs hold the node's certificates for the Certificates probe. Only
+	// the folders themselves are read, not their subfolders, and only the
+	// .crt and .pem files in them.
+	CertDirs []string
 }
 
 // Etcd is where the node's own etcd member listens and the client
@@ -94,6 +98,10 @@ var all = map[string]Distribution{
 			Key:        "/etc/kubernetes/pki/etcd/healthcheck-client.key",
 			MemberFile: "/etc/kubernetes/pki/etcd/server.crt",
 		},
+		// The control plane's certificates, and the kubelet's. The
+		// kubeconfigs in /etc/kubernetes embed certificates made with
+		// those in pki, so they are not read (they also hold keys).
+		CertDirs: []string{"/etc/kubernetes/pki", "/etc/kubernetes/pki/etcd", "/var/lib/kubelet/pki"},
 	},
 	K3s: {
 		Name:       K3s,
@@ -115,6 +123,10 @@ var all = map[string]Distribution{
 			Cert:       "/var/lib/rancher/k3s/server/tls/etcd/client.crt",
 			Key:        "/var/lib/rancher/k3s/server/tls/etcd/client.key",
 		},
+		// A server's certificates, and every node's kubelet and kube-proxy
+		// certificates.
+		CertDirs: []string{"/var/lib/rancher/k3s/server/tls", "/var/lib/rancher/k3s/server/tls/etcd",
+			"/var/lib/rancher/k3s/agent"},
 	},
 }
 

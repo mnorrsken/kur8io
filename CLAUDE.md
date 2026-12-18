@@ -63,8 +63,7 @@ the page for the area you touch first. Cross-repo conventions are wiki skills
   after repeated failed verifications and escalates.
 - **Ownership:** never patch resources managed by GitOps or another operator.
   Prefer actions that do not change desired state (restarts).
-- **Pause:** a maintenance window or pause annotation stops all actions.
-- **Dry run** for every action. **Verify** after every action.
+- **Pause** (window, annotation) stops all; **dry run**, **verify** every action.
 - **Audit:** Events, incident history, Prometheus metrics, agent journal.
 - **Least privilege:** no cluster-admin; one ServiceAccount and RBAC per
   domain plugin.
@@ -72,12 +71,12 @@ the page for the area you touch first. Cross-repo conventions are wiki skills
   deletion or lowering redundancy on a degraded storage backend.
 - **The operator must not depend on what it repairs.** It must detect and act
   with the CNI down and with one API server down.
-- **No rule merges without a fault-injection test** (kind and k3s).
+- **No rule merges without a fault-injection test** (kind, k3s; run pre-release).
 
 `Undiagnosed` (no match, two disagree, verification fails, keeps reopening):
 bounded, redacted evidence bundle and a notification; then a human acts.
 
-## Decisions (2026-12-14 to 17; the full list is on wiki `Kuratio`)
+## Decisions (2026-12-14 to 18; the full list is on wiki `Kuratio`)
 
 - All five kinds are cluster-scoped. No `RunJob`: a Job runs any command.
 - No admission webhooks: CRD CEL validation, CEL compiled by the controller
@@ -86,7 +85,8 @@ bounded, redacted evidence bundle and a notification; then a human acts.
 - API down (5 min): the agent runs cached offline runbooks on its own node,
   domain in `enforce`, control plane too; high risk (reboot) only as last
   resort. Tools for a node hung on memory: free memory, reboot, watchdog.
-- `enforce` only after 7 days in `suggest`; fencing later (likely Medik8s).
+- `enforce` after 7 days in `suggest`; fencing later (likely Medik8s).
+  Approvals: kubelet serving CSRs (own names) and k3s cert renewal, high risk.
 - etcd: one member at a time, while quorum holds; `NOSPACE` is detect-only.
 - The controller probes CoreDNS by pod IP: one incident per pod, not per node.
 

@@ -21,7 +21,9 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -74,6 +76,33 @@ func TestCollectKubernetesTarget(t *testing.T) {
 	inc.Spec.Target.Kind = "StatefulSet"
 	b = (&Collector{Reader: c}).Collect(context.Background(), inc, time.Now())
 	if b.Target != "" || len(b.Errors) == 0 || !strings.Contains(b.Errors[0], "does not say which API group") {
+		t.Fatalf("bundle = %+v", b)
+	}
+}
+
+func TestCollectAggregateTarget(t *testing.T) {
+	s := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(s)
+	_ = coordinationv1.AddToScheme(s)
+	_ = kur8iov1alpha1.AddToScheme(s)
+	target := kur8iov1alpha1.Target{Kind: "Lease", Namespace: metav1.NamespaceSystem, Name: "kube-scheduler"}
+	chk := &kur8iov1alpha1.Check{
+		Name: "pods-not-scheduled",
+		Spec: kur8iov1alpha1.CheckSpec{Domain: "control-plane", Source: kur8iov1alpha1.CheckSource{
+			Type: kur8iov1alpha1.SourceKubernetes,
+			Kubernetes: &kur8iov1alpha1.KubernetesSource{APIVersion: "v1", Kind: "Pod",
+				Aggregate: &kur8iov1alpha1.AggregateTarget{APIVersion: "coordination.k8s.io/v1", Target: target}}}},
+	}
+	holder := "cp1_x"
+	lease := &coordinationv1.Lease{Name: target.Name, Namespace: target.Namespace,
+		Spec: coordinationv1.LeaseSpec{HolderIdentity: &holder}}
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(chk, lease).
+		WithIndex(&corev1.Event{}, "involvedObject.kind", func(o client.Object) []string { return []string{o.(*corev1.Event).InvolvedObject.Kind} }).
+		WithIndex(&corev1.Event{}, "involvedObject.name", func(o client.Object) []string { return []string{o.(*corev1.Event).InvolvedObject.Name} }).
+		Build()
+	inc := &kur8iov1alpha1.Incident{Spec: kur8iov1alpha1.IncidentSpec{Domain: "control-plane", CheckRef: chk.Name, Target: target}}
+	b := (&Collector{Reader: c}).Collect(context.Background(), inc, time.Now())
+	if len(b.Errors) > 0 || !strings.Contains(b.Target, `"apiVersion":"coordination.k8s.io/v1"`) {
 		t.Fatalf("bundle = %+v", b)
 	}
 }

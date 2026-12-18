@@ -1,0 +1,51 @@
+# Built-in rule: the etcd member's disk is too slow.
+#
+# etcd writes every change to its WAL with fsync before it answers, and
+# commits its backend in batches. When the 99th percentile of WAL fsyncs is
+# over 64 ms (etcd's bucket of 128 ms or more), or of backend commits over
+# 128 ms, for 10 minutes, the member falls behind: heartbeats are late,
+# leaders change, and the API server's writes slow down or time out.
+# etcd's own advice is under 10 ms and 25 ms. The thresholds sit well above
+# what Raspberry Pis with SSDs show (snosr, December 2026: about 4 ms
+# normally, 23 ms and 31 ms in the worst 5 minutes of a week), so a fault
+# means a disk that is failing or shared with something heavy.
+#
+# The numbers come from the member's histograms: the change since this
+# check's last run, a minute. A minute with fewer than 5 fsyncs says
+# nothing; etcd renews leases every few seconds, so that is rare.
+#
+# Detect only: what fixes a slow disk (move etcd to its own disk, stop the
+# noisy neighbour, replace the disk) is a human's call. A restart would make
+# it worse.
+#
+# Fault test: test/fault/etcd_disk_test.go (kind and the k3s lab: etcd's
+# writes limited to 10 a second with the cgroup io.max of its process).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: etcd-slow-disk
+spec:
+  domain: etcd
+  interval: 1m
+  for: 10m
+  source:
+    type: Node
+    node:
+      probe: Etcd
+      timeout: 5s
+      nodeSelector:
+        matchExpressions:
+          - key: node-role.kubernetes.io/control-plane
+            operator: Exists
+  faultWhen: >-
+    result.ok && result.sampled && result.walFsyncs >= 5 &&
+    (result.walFsyncP99Ms > 64.0 || result.backendCommitP99Ms > 128.0)
+  evidence:
+    - name: wal-fsync-p99-ms
+      expression: "string(int(result.walFsyncP99Ms))"
+    - name: backend-commit-p99-ms
+      expression: "string(int(result.backendCommitP99Ms))"
+    - name: wal-fsyncs
+      expression: "string(result.walFsyncs)"
+    - name: kubelet-version
+      expression: "has(node.status) ? node.status.nodeInfo.kubeletVersion : ''"

@@ -101,6 +101,8 @@ type RemediationReconciler struct {
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;delete
 // +kubebuilder:rbac:groups="",resources=pods/eviction,verbs=create
 // +kubebuilder:rbac:groups=apps,resources=deployments;daemonsets;statefulsets,verbs=get;list;watch;patch
+// +kubebuilder:rbac:groups=certificates.k8s.io,resources=certificatesigningrequests/approval,verbs=update
+// +kubebuilder:rbac:groups=certificates.k8s.io,resources=signers,resourceNames=kubernetes.io/kubelet-serving,verbs=approve
 
 // Reconcile advances one Remediation.
 func (r *RemediationReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -632,6 +634,15 @@ func (r *RemediationReconciler) controlPlanePod(ctx context.Context, rem *kur8io
 			return true
 		}
 		pods, err := r.Actions.RestartPodTargets(ctx, actions.Request{Action: a, Target: rem.Spec.Target, NodeName: rem.Spec.NodeName})
+		if err != nil {
+			return true
+		}
+		return slices.ContainsFunc(pods, func(p corev1.Pod) bool { return actions.ControlPlaneComponent(p.Namespace, p.Labels) })
+	case kur8iov1alpha1.ActionRestartServicePods:
+		if r.Actions == nil {
+			return true
+		}
+		pods, err := r.Actions.ServicePods(ctx, rem.Spec.Target)
 		if err != nil {
 			return true
 		}

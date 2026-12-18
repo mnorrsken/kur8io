@@ -27,6 +27,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -48,6 +49,17 @@ const (
 	// eventsToRead bounds the Events listed before the newest are picked.
 	eventsToRead = 500
 )
+
+// wellKnown are the target kinds whose group the bundle knows without the
+// check: those of Node checks, of Endpoints checks (Pods) and of Admission
+// checks (Services and webhook configurations).
+var wellKnown = map[string]schema.GroupVersion{
+	"Node":                           corev1.SchemeGroupVersion,
+	"Pod":                            corev1.SchemeGroupVersion,
+	"Service":                        corev1.SchemeGroupVersion,
+	"ValidatingWebhookConfiguration": admissionregistrationv1.SchemeGroupVersion,
+	"MutatingWebhookConfiguration":   admissionregistrationv1.SchemeGroupVersion,
+}
 
 // Collector reads what a bundle needs. Reader should be uncached (the API
 // reader): Events and arbitrary target kinds are not in the cache.
@@ -100,15 +112,21 @@ func (c *Collector) Collect(ctx context.Context, inc *kur8iov1alpha1.Incident, n
 // come from node checks, other kinds from the check's Kubernetes source.
 func (c *Collector) targetKind(ctx context.Context, inc *kur8iov1alpha1.Incident) (schema.GroupVersionKind, error) {
 	kind := inc.Spec.Target.Kind
-	// Pods are also the targets of Endpoints-source checks.
-	if kind == "Node" || kind == "Pod" {
-		return corev1.SchemeGroupVersion.WithKind(kind), nil
+	if gv, ok := wellKnown[kind]; ok {
+		return gv.WithKind(kind), nil
 	}
 	var chk kur8iov1alpha1.Check
 	if err := c.Reader.Get(ctx, client.ObjectKey{Name: inc.Spec.CheckRef}, &chk); err != nil {
 		return schema.GroupVersionKind{}, fmt.Errorf("reading check %s: %w", inc.Spec.CheckRef, err)
 	}
 	src := chk.Spec.Source.Kubernetes
+	if src != nil && src.Aggregate != nil && src.Aggregate.Kind == kind {
+		gv, err := schema.ParseGroupVersion(src.Aggregate.APIVersion)
+		if err != nil {
+			return schema.GroupVersionKind{}, err
+		}
+		return gv.WithKind(kind), nil
+	}
 	if src == nil || src.Kind != kind {
 		return schema.GroupVersionKind{}, fmt.Errorf("check %s does not say which API group %s is in", chk.Name, kind)
 	}

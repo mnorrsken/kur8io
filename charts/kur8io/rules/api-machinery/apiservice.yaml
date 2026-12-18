@@ -1,0 +1,60 @@
+# Built-in rule: an aggregated API is unavailable.
+#
+# An APIService with spec.service sends its group to a Service in the
+# cluster (metrics-server is the usual one). When it is not Available,
+# discovery of that group fails: kubectl prints errors, the namespace
+# controller cannot finish deleting namespaces (it must list every
+# resource), and the garbage collector and quota controllers stall on it.
+#
+# When the Service has pods but they do not answer (FailedDiscoveryCheck), the
+# pods are restarted one at a time. Missing endpoints or a missing Service
+# are Undiagnosed: a new pod cannot help. APIServices the API server serves
+# itself (no spec.service) are not checked.
+#
+# Fault test: test/fault/webhook_test.go (kind and the k3s lab: a test
+# aggregated API whose process is frozen).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: api-machinery-apiservice-unavailable
+spec:
+  domain: api-machinery
+  interval: 30s
+  for: 2m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: apiregistration.k8s.io/v1
+      kind: APIService
+  faultWhen: >-
+    has(object.spec.service) &&
+    has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type == 'Available' && c.status == 'False')
+  evidence:
+    - name: service
+      expression: "object.spec.service.namespace + '/' + object.spec.service.name"
+    - name: reason
+      expression: "object.status.conditions.filter(c, c.type == 'Available').map(c, has(c.reason) ? c.reason : '').join('')"
+    - name: message
+      expression: "object.status.conditions.filter(c, c.type == 'Available').map(c, has(c.message) ? c.message : '').join('')"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: api-machinery-restart-apiservice-pods
+spec:
+  domain: api-machinery
+  diagnosis:
+    name: aggregated-api-not-answering
+    checks: [api-machinery-apiservice-unavailable]
+    when: "evidence['reason'] == 'FailedDiscoveryCheck'"
+  risk: low
+  steps:
+    - name: restart-pods
+      action:
+        type: RestartServicePods
+      timeout: 5m
+  verification:
+    delay: 1m
+    retries: 3
+  cooldown: 30m

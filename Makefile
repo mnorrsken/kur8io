@@ -103,22 +103,25 @@ test-e2e: setup-test-e2e manifests generate fmt vet ## Run the e2e tests. Expect
 
 FAULT_CLUSTER ?= kur8io-fault
 FAULT_IMG ?= kur8io:fault
+FAULT_SERVER_IMG ?= kur8io-fault-server:dev
 
 .PHONY: test-fault
 test-fault: ## Run the fault-injection tests on a fresh kind cluster, kept afterwards for debugging.
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER) >/dev/null 2>&1 || true
 	$(KIND) create cluster --name $(FAULT_CLUSTER) --config test/fault/kind.yaml
 	$(CONTAINER_TOOL) build -t $(FAULT_IMG) .
-	$(KIND) load docker-image $(FAULT_IMG) --name $(FAULT_CLUSTER)
-	KIND_CLUSTER=$(FAULT_CLUSTER) IMG=$(FAULT_IMG) go test -tags=fault ./test/fault/ -v -count=1 -timeout 45m
+	$(CONTAINER_TOOL) build -f test/fault/testserver/Dockerfile -t $(FAULT_SERVER_IMG) .
+	$(KIND) load docker-image $(FAULT_IMG) $(FAULT_SERVER_IMG) --name $(FAULT_CLUSTER)
+	KIND_CLUSTER=$(FAULT_CLUSTER) IMG=$(FAULT_IMG) FAULT_SERVER_IMG=$(FAULT_SERVER_IMG) go test -tags=fault ./test/fault/ -v -count=1 -timeout 45m
 
 .PHONY: test-fault-ha
 test-fault-ha: ## Run the fault-injection tests that need three control planes, on a fresh kind cluster.
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-ha >/dev/null 2>&1 || true
 	$(KIND) create cluster --name $(FAULT_CLUSTER)-ha --config test/fault/kind-ha.yaml
 	$(CONTAINER_TOOL) build -t $(FAULT_IMG) .
-	$(KIND) load docker-image $(FAULT_IMG) --name $(FAULT_CLUSTER)-ha
-	KIND_CLUSTER=$(FAULT_CLUSTER)-ha FAULT_TOPOLOGY=ha IMG=$(FAULT_IMG) go test -tags=fault ./test/fault/ -v -count=1 -timeout 45m
+	$(CONTAINER_TOOL) build -f test/fault/testserver/Dockerfile -t $(FAULT_SERVER_IMG) .
+	$(KIND) load docker-image $(FAULT_IMG) $(FAULT_SERVER_IMG) --name $(FAULT_CLUSTER)-ha
+	KIND_CLUSTER=$(FAULT_CLUSTER)-ha FAULT_TOPOLOGY=ha IMG=$(FAULT_IMG) FAULT_SERVER_IMG=$(FAULT_SERVER_IMG) go test -tags=fault ./test/fault/ -v -count=1 -timeout 45m
 
 K3S_LAB_SERVER ?= 10.14.20.20
 K3S_LAB_HOSTS ?= 10.14.20.20 10.14.20.21
@@ -127,10 +130,11 @@ K3S_LAB_USER ?= ubuntu
 .PHONY: test-fault-k3s
 test-fault-k3s: ## Run the k3s fault tests on the lab VMs. Reset them first: bin/ansible-run cluster k3s-lab --tags reset (ansible workspace).
 	$(CONTAINER_TOOL) build --platform linux/amd64 -t $(FAULT_IMG) .
+	$(CONTAINER_TOOL) build --platform linux/amd64 -f test/fault/testserver/Dockerfile -t $(FAULT_SERVER_IMG) .
 	for h in $(K3S_LAB_HOSTS); do \
-		$(CONTAINER_TOOL) save $(FAULT_IMG) | ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new $(K3S_LAB_USER)@$$h sudo k3s ctr images import - || exit 1; \
+		$(CONTAINER_TOOL) save $(FAULT_IMG) $(FAULT_SERVER_IMG) | ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new $(K3S_LAB_USER)@$$h sudo k3s ctr images import - || exit 1; \
 	done
-	FAULT_TOPOLOGY=k3s K3S_LAB_SERVER=$(K3S_LAB_SERVER) K3S_LAB_USER=$(K3S_LAB_USER) IMG=$(FAULT_IMG) \
+	FAULT_TOPOLOGY=k3s K3S_LAB_SERVER=$(K3S_LAB_SERVER) K3S_LAB_USER=$(K3S_LAB_USER) IMG=$(FAULT_IMG) FAULT_SERVER_IMG=$(FAULT_SERVER_IMG) \
 		go test -tags=fault ./test/fault/ -v -count=1 -timeout 60m
 
 .PHONY: cleanup-test-fault

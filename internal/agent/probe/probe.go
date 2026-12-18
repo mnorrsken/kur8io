@@ -82,6 +82,9 @@ type Env struct {
 	// DirectEndpoints lists the API servers the agent reaches without the
 	// Service, for the ServiceProxy probe.
 	DirectEndpoints func() []string
+	// Samples keeps counters between runs, for the probes that report
+	// rates (APIServerFlowControl, Etcd). Nil means no rates.
+	Samples *Samples
 }
 
 // Result of one probe.
@@ -99,7 +102,8 @@ func Known(p kur8iov1alpha1.NodeProbe) bool {
 	case kur8iov1alpha1.ProbeKubeletHealthz, kur8iov1alpha1.ProbeHTTP, kur8iov1alpha1.ProbeTCP,
 		kur8iov1alpha1.ProbeDNS, kur8iov1alpha1.ProbeSystemdUnit, kur8iov1alpha1.ProbeContainerRuntime,
 		kur8iov1alpha1.ProbeCNIConfig, kur8iov1alpha1.ProbeMemory, kur8iov1alpha1.ProbeAPIServerReadyz,
-		kur8iov1alpha1.ProbeEtcd, kur8iov1alpha1.ProbeServiceProxy:
+		kur8iov1alpha1.ProbeEtcd, kur8iov1alpha1.ProbeServiceProxy, kur8iov1alpha1.ProbeCertificates,
+		kur8iov1alpha1.ProbeAPIServerFlowControl:
 		return true
 	}
 	return false
@@ -146,6 +150,10 @@ func Run(ctx context.Context, env *Env, src *kur8iov1alpha1.NodeSource) Result {
 		etcd(ctx, env, r)
 	case kur8iov1alpha1.ProbeServiceProxy:
 		serviceProxy(ctx, env, r)
+	case kur8iov1alpha1.ProbeCertificates:
+		certificates(env, time.Now(), r)
+	case kur8iov1alpha1.ProbeAPIServerFlowControl:
+		apiServerFlowControl(ctx, env, time.Now(), r)
 	default:
 		r.fail(fmt.Errorf("unknown probe %q", src.Probe))
 	}

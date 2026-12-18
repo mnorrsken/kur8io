@@ -169,6 +169,24 @@ spec:
               mountPath: /host/etc/kubernetes/pki/etcd
               {{- end }}
               readOnly: true
+            # The node's certificates, for the Certificates probe. These
+            # folders also hold keys; the probe opens only .crt and .pem
+            # files and parses only their certificates.
+            {{- if eq .Values.agent.distribution "k3s" }}
+            - name: k3s-server-tls
+              mountPath: /host/var/lib/rancher/k3s/server/tls
+              readOnly: true
+            - name: k3s-agent
+              mountPath: /host/var/lib/rancher/k3s/agent
+              readOnly: true
+            {{- else }}
+            - name: kubernetes-pki
+              mountPath: /host/etc/kubernetes/pki
+              readOnly: true
+            - name: kubelet-pki
+              mountPath: /host/var/lib/kubelet/pki
+              readOnly: true
+            {{- end }}
             # FreeMemory finds pods' cgroups here and kills them through
             # cgroup.kill (cgroup v2).
             - name: cgroup
@@ -199,6 +217,25 @@ spec:
             path: /etc/kubernetes/pki/etcd
             {{- end }}
             type: DirectoryOrCreate
+        {{- if eq .Values.agent.distribution "k3s" }}
+        - name: k3s-server-tls
+          hostPath:
+            path: /var/lib/rancher/k3s/server/tls
+            type: DirectoryOrCreate
+        - name: k3s-agent
+          hostPath:
+            path: /var/lib/rancher/k3s/agent
+            type: DirectoryOrCreate
+        {{- else }}
+        - name: kubernetes-pki
+          hostPath:
+            path: /etc/kubernetes/pki
+            type: DirectoryOrCreate
+        - name: kubelet-pki
+          hostPath:
+            path: /var/lib/kubelet/pki
+            type: DirectoryOrCreate
+        {{- end }}
         - name: cgroup
           hostPath:
             path: /sys/fs/cgroup

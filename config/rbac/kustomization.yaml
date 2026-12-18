@@ -11,6 +11,8 @@ resources:
 - leader_election_role_binding.yaml
 - notification_role.yaml
 - notification_role_binding.yaml
+- admission_probe_role.yaml
+- admission_probe_role_binding.yaml
 # The following RBAC configurations are used to protect
 # the metrics endpoint with authn/authz. These configurations
 # ensure that only authorized users and service accounts

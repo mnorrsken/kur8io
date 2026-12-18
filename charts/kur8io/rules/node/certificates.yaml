@@ -1,0 +1,93 @@
+# Built-in rule: a certificate on the node expires within 30 days.
+#
+# The agent reads the node's certificates: on kubeadm the control plane's
+# (/etc/kubernetes/pki, with etcd's) and the kubelet's (/var/lib/kubelet/pki);
+# on k3s a server's (server/tls) and every node's kubelet and kube-proxy
+# certificates (agent). An expired API server, etcd or front-proxy
+# certificate stops the control plane; an expired kubelet certificate makes
+# the node NotReady.
+#
+# On k3s, k3s renews the certificates that expire within 90 days when it
+# starts, so a restart of k3s (server) or k3s-agent renews them. High risk in
+# both cases: a restart of k3s takes the node's control plane down for a
+# while, and of k3s-agent all the node's pod networking blips. Always
+# approved by a human.
+#
+# kubeadm is detect only: kubeadm certs renew changes files the cluster's
+# owner manages, and the static pods must restart after it, one control
+# plane at a time.
+#
+# Fault test: test/fault/certificates_test.go (kind: a short-lived
+# certificate put in /etc/kubernetes/pki, detect only; the k3s lab: k3s
+# issues the agent's certificates with a short life, and the restart renews
+# them).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: node-certificates-expiring
+spec:
+  domain: node
+  # Certificates change rarely, but verification waits for the next run.
+  interval: 10m
+  source:
+    type: Node
+    node:
+      probe: Certificates
+  faultWhen: "result.minDaysLeft < 30.0"
+  evidence:
+    - name: soonest
+      expression: result.soonest
+    - name: days-left
+      expression: "string(int(result.minDaysLeft))"
+    - name: expiring
+      expression: "result.certificates.filter(c, c.daysLeft < 30.0).map(c, c.path + ' (' + c.notAfter + ')').join(', ')"
+    - name: kubelet-version
+      expression: "has(node.status) ? node.status.nodeInfo.kubeletVersion : ''"
+    - name: control-plane
+      expression: "has(node.metadata.labels) && 'node-role.kubernetes.io/control-plane' in node.metadata.labels"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: node-renew-k3s-agent-certificates
+spec:
+  domain: node
+  diagnosis:
+    name: k3s-agent-certificates-expiring
+    checks: [node-certificates-expiring]
+    when: "evidence['kubelet-version'].contains('+k3s') && evidence['control-plane'] != 'true'"
+  risk: high
+  steps:
+    - name: restart-k3s-agent
+      action:
+        type: RestartSystemdUnit
+        restartSystemdUnit:
+          unit: k3s-agent.service
+      timeout: 2m
+  verification:
+    delay: 1m
+    retries: 3
+  cooldown: 24h
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: node-renew-k3s-server-certificates
+spec:
+  domain: node
+  diagnosis:
+    name: k3s-server-certificates-expiring
+    checks: [node-certificates-expiring]
+    when: "evidence['kubelet-version'].contains('+k3s') && evidence['control-plane'] == 'true'"
+  risk: high
+  steps:
+    - name: restart-k3s
+      action:
+        type: RestartSystemdUnit
+        restartSystemdUnit:
+          unit: k3s.service
+      timeout: 3m
+  verification:
+    delay: 2m
+    retries: 3
+  cooldown: 24h

@@ -317,6 +317,8 @@ spec:
                           - RebootNode
                           - RestartStaticPod
                           - EtcdDefragment
+                          - ApproveKubeletServingCSR
+                          - RestartServicePods
                           type: string
                       required:
                       - type
@@ -406,6 +408,9 @@ spec:
                 'Drain']))
             - message: a runbook with a RebootNode step must have risk high
               rule: self.risk == 'high' || self.steps.all(s, s.action.type != 'RebootNode')
+            - message: a runbook with an ApproveKubeletServingCSR step must have risk
+                high
+              rule: self.risk == 'high' || self.steps.all(s, s.action.type != 'ApproveKubeletServingCSR')
             - message: 'an offline runbook may only have node-side steps: RestartSystemdUnit,
                 RestartStaticPod, FreeMemory and RebootNode (not EtcdDefragment: offline,
                 nothing keeps the members to one at a time)'

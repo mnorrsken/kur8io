@@ -56,6 +56,13 @@ const (
 	// KindCheckEndpoints is faultWhen or an evidence rule of a Check with an
 	// Endpoints source. Variables: result, the probe result of one endpoint.
 	KindCheckEndpoints
+	// KindCheckAggregate is faultWhen, an evidence rule or nodeName of a
+	// Check with a Kubernetes source that aggregates. Variables: objects
+	// (every matching object), now.
+	KindCheckAggregate
+	// KindCheckAdmission is faultWhen or an evidence rule of a Check with an
+	// Admission source. Variables: result, one failed webhook call.
+	KindCheckAdmission
 )
 
 func (k Kind) String() string {
@@ -70,6 +77,10 @@ func (k Kind) String() string {
 		return "precondition"
 	case KindCheckEndpoints:
 		return "check (Endpoints source)"
+	case KindCheckAggregate:
+		return "check (Kubernetes source, aggregate)"
+	case KindCheckAdmission:
+		return "check (Admission source)"
 	}
 	return fmt.Sprintf("Kind(%d)", int(k))
 }
@@ -83,6 +94,8 @@ var kindVariables = map[Kind][]cel.EnvOption{
 	},
 	KindPrecondition:   {cel.Variable("incident", cel.DynType), cel.Variable("target", cel.DynType)},
 	KindCheckEndpoints: {cel.Variable("result", cel.DynType)},
+	KindCheckAggregate: {cel.Variable("objects", cel.ListType(cel.DynType)), cel.Variable("now", cel.TimestampType)},
+	KindCheckAdmission: {cel.Variable("result", cel.DynType)},
 }
 
 const (
@@ -216,6 +229,10 @@ func (k Kind) label() string {
 		return "precondition"
 	case KindCheckEndpoints:
 		return "check_endpoints"
+	case KindCheckAggregate:
+		return "check_aggregate"
+	case KindCheckAdmission:
+		return "check_admission"
 	}
 	return "unknown"
 }

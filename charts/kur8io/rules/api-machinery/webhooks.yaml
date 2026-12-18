@@ -1,0 +1,64 @@
+# Built-in rule: an admission webhook that cannot be called blocks creates.
+#
+# A webhook with failurePolicy Fail that the API server cannot reach (its
+# pods hang, its Service has no endpoints, its certificate expired) makes
+# every create it matches fail, in every namespace it matches: often all Pod
+# creates, so nothing can be scheduled or replaced. The controller creates a
+# Pod and a ConfigMap with dry run in its own namespace every minute; the
+# webhooks see them as real creates, nothing is stored. A webhook that
+# answers, even with a denial, works. Webhooks that leave the controller's
+# namespace out (namespaceSelector) are not seen.
+#
+# When the webhook's Service has pods but the call fails (timeout, refused,
+# a broken TLS answer), its pods are restarted one at a time. A Service
+# without endpoints, or a webhook called by URL, is Undiagnosed: a new pod
+# cannot help. Turning the webhook to fail open is never done: it changes
+# the webhook's configuration, which belongs to its owner.
+#
+# Fault test: test/fault/webhook_test.go (kind and the k3s lab: a test
+# webhook that fails closed, whose process is frozen).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: api-machinery-webhook-failing-closed
+spec:
+  domain: api-machinery
+  interval: 1m
+  for: 2m
+  source:
+    type: Admission
+    admission:
+      kinds: [Pod, ConfigMap]
+  faultWhen: "!result.ok"
+  evidence:
+    - name: webhook
+      expression: result.webhook
+    - name: configuration
+      expression: "result.configuration == '' ? '' : result.configurationKind + '/' + result.configuration"
+    - name: service
+      expression: result.service
+    - name: kind
+      expression: result.kind
+    - name: error
+      expression: result.error
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: api-machinery-restart-webhook-pods
+spec:
+  domain: api-machinery
+  diagnosis:
+    name: webhook-pods-not-answering
+    checks: [api-machinery-webhook-failing-closed]
+    when: "evidence['service'] != '' && !evidence['error'].contains('no endpoints available')"
+  risk: low
+  steps:
+    - name: restart-pods
+      action:
+        type: RestartServicePods
+      timeout: 5m
+  verification:
+    delay: 1m
+    retries: 3
+  cooldown: 30m

@@ -51,45 +51,7 @@ const maxFailedChecks = 10
 // ok means 200.
 func apiServerReadyz(ctx context.Context, env *Env, r Result) {
 	r["statusCode"], r["failedChecks"] = int64(0), []string{}
-	base := env.APIServerURL
-	if base == "" {
-		if len(env.Distro.APIEndpoints) == 0 {
-			r["url"] = ""
-			r.fail(errors.New("the distribution has no local API server endpoint"))
-			return
-		}
-		base = "https://" + env.Distro.APIEndpoints[0]
-	}
-	url := strings.TrimSuffix(base, "/") + "/readyz?verbose"
-	r["url"] = url
-	dir := env.ServiceAccountDir
-	if dir == "" {
-		dir = DefaultServiceAccountDir
-	}
-	ca, err := os.ReadFile(filepath.Join(dir, "ca.crt"))
-	if err != nil {
-		r.fail(fmt.Errorf("reading the cluster CA: %w", err))
-		return
-	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(ca) {
-		r.fail(errors.New("the cluster CA holds no certificate"))
-		return
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		r.fail(err)
-		return
-	}
-	if tok, err := os.ReadFile(filepath.Join(dir, "token")); err == nil {
-		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(tok)))
-	}
-	client := &http.Client{Transport: &http.Transport{
-		Proxy:             nil,
-		DisableKeepAlives: true,
-		TLSClientConfig:   &tls.Config{RootCAs: pool, ServerName: "kubernetes", MinVersion: tls.VersionTLS12},
-	}}
-	resp, err := client.Do(req)
+	resp, err := apiServerGet(ctx, env, "/readyz?verbose", r)
 	if err != nil {
 		r.fail(err)
 		return
@@ -105,6 +67,47 @@ func apiServerReadyz(ctx context.Context, env *Env, r Result) {
 		}
 		r.fail(errors.New(msg))
 	}
+}
+
+// apiServerGet sends a GET for path to the node's own API server, trusting
+// the cluster CA, naming the server "kubernetes" (in every API server
+// certificate) and sending the agent's token. It sets r["url"].
+func apiServerGet(ctx context.Context, env *Env, path string, r Result) (*http.Response, error) {
+	base := env.APIServerURL
+	if base == "" {
+		if len(env.Distro.APIEndpoints) == 0 {
+			r["url"] = ""
+			return nil, errors.New("the distribution has no local API server endpoint")
+		}
+		base = "https://" + env.Distro.APIEndpoints[0]
+	}
+	url := strings.TrimSuffix(base, "/") + path
+	r["url"] = url
+	dir := env.ServiceAccountDir
+	if dir == "" {
+		dir = DefaultServiceAccountDir
+	}
+	ca, err := os.ReadFile(filepath.Join(dir, "ca.crt"))
+	if err != nil {
+		return nil, fmt.Errorf("reading the cluster CA: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(ca) {
+		return nil, errors.New("the cluster CA holds no certificate")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	if tok, err := os.ReadFile(filepath.Join(dir, "token")); err == nil {
+		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(tok)))
+	}
+	client := &http.Client{Transport: &http.Transport{
+		Proxy:             nil,
+		DisableKeepAlives: true,
+		TLSClientConfig:   &tls.Config{RootCAs: pool, ServerName: "kubernetes", MinVersion: tls.VersionTLS12},
+	}}
+	return client.Do(req)
 }
 
 // failedChecks reads the "[-]name failed: ..." lines of a verbose health

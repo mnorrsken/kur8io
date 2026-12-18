@@ -6,9 +6,11 @@ and DNS. It works from built-in rules and needs nothing outside the cluster.
 Application workloads are out of scope.
 
 > **Status: pre-alpha.** The API (`kur8io.nlforge.se/v1alpha1`) and the
-> controller and node agent are in place, with one built-in rule (kubelet not
-> answering). Every domain starts in `observe`, so a new install changes
-> nothing in the cluster.
+> controller and node agent are in place, with built-in rules for the control
+> plane, etcd, kubelet, container runtime, CNI, kube-proxy, DNS and the API
+> machinery (milestone 1; Cilium has no runbook yet). Many of them only detect
+> and leave the repair to a human. Every domain starts in `observe`, so a new
+> install changes nothing in the cluster.
 
 ## Principles
 
@@ -60,6 +62,23 @@ Application workloads are out of scope.
   the Service. A pod that takes a TCP connection on port 53 but does not
   answer is deleted, so its Deployment makes a new one. A pod it cannot reach
   at all, and an upstream DNS that fails, go to a human.
+- **Some faults are only reported.** Crash loops of control-plane pods,
+  kube-proxy and CoreDNS, CoreDNS with too few replicas, pods the scheduler
+  never looked at, a namespace stuck in `Terminating`, an API server that
+  throttles with 429, a slow etcd disk, and kubeadm certificates that expire
+  within 30 days become Undiagnosed incidents. Kuratio never scales CoreDNS and never
+  removes finalizers.
+- **Webhooks are checked with dry runs.** Every minute the controller creates
+  a Pod and a ConfigMap with dry run in its own namespace (nothing is stored).
+  A webhook the API server cannot call is a fault, and so is an aggregated
+  APIService that is unavailable. The pods of its Service are restarted one
+  at a time, unless the Service has no endpoints. Kuratio never turns a
+  webhook to fail open.
+- **Approvals are narrow.** A kubelet serving CSR that waits 5 minutes is
+  approved only after a human approves the remediation, and only when the node
+  asked for its own names. On k3s, expiring certificates are renewed by
+  restarting k3s-agent or k3s, also only with approval. kubeadm certificates
+  are detect only.
 
 ## API
 

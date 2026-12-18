@@ -15,7 +15,8 @@ limitations under the License.
 */
 
 // Package actions runs the typed remediation actions that act through the
-// Kubernetes API: RestartPod, RolloutRestart, Cordon and Drain. Each one has a
+// Kubernetes API: RestartPod, RestartServicePods, RolloutRestart, Cordon,
+// Drain and ApproveKubeletServingCSR. Each one has a
 // dry run that sends the same writes with server-side dry run, so admission
 // and RBAC are checked but nothing changes. RestartSystemdUnit runs on the
 // node and belongs to the node agent.
@@ -122,6 +123,10 @@ func (e *Executor) Run(ctx context.Context, req Request) (Result, error) {
 			return Result{}, errors.New("rolloutRestart parameters are missing")
 		}
 		return e.rolloutRestart(ctx, req)
+	case kur8iov1alpha1.ActionRestartServicePods:
+		return e.restartServicePods(ctx, req)
+	case kur8iov1alpha1.ActionApproveKubeletServingCSR:
+		return e.approveKubeletServingCSR(ctx, req)
 	case kur8iov1alpha1.ActionCordon:
 		return e.cordon(ctx, req)
 	case kur8iov1alpha1.ActionDrain:
@@ -209,6 +214,11 @@ func (e *Executor) restartPod(ctx context.Context, req Request) (Result, error) 
 	if err != nil {
 		return Result{}, err
 	}
+	return e.restartPods(ctx, req, pods)
+}
+
+// restartPods deletes pods, one per round, as restartPod describes.
+func (e *Executor) restartPods(ctx context.Context, req Request, pods []corev1.Pod) (Result, error) {
 	var old []*corev1.Pod
 	terminating := ""
 	for i := range pods {

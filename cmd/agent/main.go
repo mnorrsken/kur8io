@@ -155,10 +155,11 @@ func run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, ap
 		NodeName: nodeName,
 		Store:    st,
 		Engine:   eng,
-		Env:      &probe.Env{HostRoot: hostRoot, Distro: d, Units: units, ServiceAddress: service},
-		Ops:      ops,
-		Journal:  j,
-		Clock:    clk,
+		Env: &probe.Env{HostRoot: hostRoot, Distro: d, Units: units, ServiceAddress: service,
+			Samples: probe.NewSamples()},
+		Ops:     ops,
+		Journal: j,
+		Clock:   clk,
 	}
 	if dialer != nil {
 		runner.Env.DirectEndpoints = dialer.Direct

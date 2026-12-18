@@ -1,0 +1,46 @@
+# Built-in rule: the API server turns requests away (429).
+#
+# API Priority and Fairness gives each priority level a share of the API
+# server's concurrency and queues the rest; when a level's queues are full
+# or a request waits too long, the request gets 429. A few now and then are
+# normal under load; more than 10 a minute for 5 minutes means clients that
+# hammer the API (a controller in a loop, a big list in a tight retry) or an
+# API server too small for the cluster. Clients then retry, which adds load.
+#
+# The agent on each control-plane node reads its own API server's /metrics
+# and counts the rejections since its last run, by priority level.
+#
+# Detect only: the fix is to find and stop the noisy client, or to change
+# the FlowSchemas and PriorityLevelConfigurations, which belong to the
+# cluster's owner. The evidence names the busiest priority level.
+#
+# Fault test: test/fault/flowcontrol_test.go (kind and the k3s lab: a
+# priority level with the fewest seats, no borrowing and no queue, and a
+# burst of requests from one ServiceAccount).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: control-plane-apiserver-throttling
+spec:
+  domain: control-plane
+  interval: 1m
+  for: 5m
+  source:
+    type: Node
+    node:
+      probe: APIServerFlowControl
+      timeout: 10s
+      nodeSelector:
+        matchExpressions:
+          - key: node-role.kubernetes.io/control-plane
+            operator: Exists
+  faultWhen: "result.ok && result.sampled && result.rejectedPerMinute > 10.0"
+  evidence:
+    - name: rejected-per-minute
+      expression: "string(int(result.rejectedPerMinute))"
+    - name: busiest-level
+      expression: result.busiestLevel
+    - name: by-level
+      expression: "result.rejectedByLevel.map(k, k + '=' + string(int(result.rejectedByLevel[k]))).join(', ')"
+    - name: kubelet-version
+      expression: "has(node.status) ? node.status.nodeInfo.kubeletVersion : ''"

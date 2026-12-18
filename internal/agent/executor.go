@@ -64,6 +64,7 @@ type Executor struct {
 // +kubebuilder:rbac:groups="",resources=nodes,verbs=get;list;watch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 // +kubebuilder:rbac:groups=discovery.k8s.io,resources=endpointslices,verbs=get;list;watch
+// +kubebuilder:rbac:urls=/metrics,verbs=get
 
 // Reconcile runs the node-side step of one Remediation, if it has one
 // running.

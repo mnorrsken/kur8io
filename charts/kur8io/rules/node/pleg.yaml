@@ -1,0 +1,44 @@
+# Built-in rule: the kubelet reports its pod lifecycle event generator (PLEG)
+# as not healthy.
+#
+# The PLEG lists the containers through the container runtime every second.
+# When a list has not finished for 3 minutes, the kubelet marks the node not
+# ready with "PLEG is not healthy". The usual cause is a container runtime
+# that hangs, or one too slow to list its containers, so the fix is the same
+# as for node-container-runtime: restart the runtime (containerd, CRI-O, or
+# k3s / k3s-agent, which run the kubelet and containerd together). Those
+# runbooks list this check too, and their cooldown is shared with it.
+#
+# The check reads the Node's Ready condition through the API, so it needs
+# the API; offline, node-container-runtime sees the hung runtime first.
+#
+# Fault test: test/fault/pleg_test.go (kind and the k3s lab: containerd is
+# frozen, with the runtime and kubelet checks paused on that node so only
+# this rule acts).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: node-kubelet-pleg-unhealthy
+spec:
+  domain: node
+  interval: 30s
+  # The kubelet already waited 3 minutes.
+  for: 1m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Node
+  faultWhen: >-
+    has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type == 'Ready' && c.status != 'True' &&
+      has(c.message) && c.message.contains('PLEG is not healthy'))
+  evidence:
+    - name: ready-message
+      expression: "object.status.conditions.filter(c, c.type == 'Ready').map(c, has(c.message) ? c.message : '').join('; ')"
+    - name: runtime
+      expression: "has(object.status.nodeInfo) ? object.status.nodeInfo.containerRuntimeVersion : ''"
+    - name: kubelet-version
+      expression: "has(object.status.nodeInfo) ? object.status.nodeInfo.kubeletVersion : ''"
+    - name: control-plane
+      expression: "has(object.metadata.labels) && 'node-role.kubernetes.io/control-plane' in object.metadata.labels"

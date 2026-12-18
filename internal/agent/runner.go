@@ -191,7 +191,7 @@ func (r *Runner) RunCheck(ctx context.Context, c *kur8iov1alpha1.Check, node *co
 		r.checkError(log, c.Name, fmt.Errorf("unknown probe %q: the agent is older than the check", p))
 		return
 	}
-	res := probe.Run(ctx, r.Env, c.Spec.Source.Node)
+	res := probe.Run(probe.WithCheck(ctx, c.Name), r.Env, c.Spec.Source.Node)
 	nodeVar := map[string]any{"metadata": map[string]any{"name": r.NodeName}}
 	if node != nil {
 		if u, err := runtime.DefaultUnstructuredConverter.ToUnstructured(node); err == nil {

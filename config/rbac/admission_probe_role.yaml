@@ -1,0 +1,17 @@
+# Admission-source checks create a Pod and a ConfigMap with dry run in this
+# namespace only; nothing is stored.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
+    app.kubernetes.io/name: kur8io
+    app.kubernetes.io/managed-by: kustomize
+  name: admission-probe-role
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  - configmaps
+  verbs:
+  - create

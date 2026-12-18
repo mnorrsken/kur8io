@@ -32,6 +32,9 @@ import (
 
 // These specs run against the real API server in envtest, so they prove the
 // generated CRD schemas and CEL rules, not just the Go types.
+// sourceMessage is the CRD's message for a source that does not match its type.
+const sourceMessage = "set kubernetes for type Kubernetes, node for type Node, endpoints for type Endpoints and admission for type Admission"
+
 var _ = Describe("CRD validation", func() {
 	DescribeTable("rejects invalid objects on create",
 		func(obj client.Object, wantMessage string) {
@@ -43,17 +46,34 @@ var _ = Describe("CRD validation", func() {
 			c := validCheck("bad-source")
 			c.Spec.Source.Node = nil
 			return c
-		}(), "set kubernetes for type Kubernetes, node for type Node and endpoints for type Endpoints"),
+		}(), sourceMessage),
 		Entry("check: both sources", func() client.Object {
 			c := validCheck("bad-both")
 			c.Spec.Source.Kubernetes = &kur8iov1alpha1.KubernetesSource{APIVersion: "v1", Kind: "Pod"}
 			return c
-		}(), "set kubernetes for type Kubernetes, node for type Node and endpoints for type Endpoints"),
+		}(), sourceMessage),
 		Entry("check: Endpoints source without endpoints", func() client.Object {
 			c := validCheck("bad-endpoints")
 			c.Spec.Source = kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourceEndpoints}
 			return c
-		}(), "set kubernetes for type Kubernetes, node for type Node and endpoints for type Endpoints"),
+		}(), sourceMessage),
+		Entry("check: Admission source without admission", func() client.Object {
+			c := validCheck("bad-admission")
+			c.Spec.Source = kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourceAdmission}
+			return c
+		}(), sourceMessage),
+		Entry("check: Admission source with a Node source too", func() client.Object {
+			c := validCheck("bad-admission-both")
+			c.Spec.Source.Type = kur8iov1alpha1.SourceAdmission
+			c.Spec.Source.Admission = &kur8iov1alpha1.AdmissionSource{Kinds: []kur8iov1alpha1.AdmissionKind{kur8iov1alpha1.AdmissionPod}}
+			return c
+		}(), sourceMessage),
+		Entry("check: Admission source with a kind it cannot create", func() client.Object {
+			c := validCheck("bad-admission-kind")
+			c.Spec.Source = kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourceAdmission,
+				Admission: &kur8iov1alpha1.AdmissionSource{Kinds: []kur8iov1alpha1.AdmissionKind{"Secret"}}}
+			return c
+		}(), "Unsupported value"),
 		Entry("check: DNS endpoint probe without names", func() client.Object {
 			c := validCheck("bad-endpoint-names")
 			c.Spec.Source = kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourceEndpoints,
@@ -112,6 +132,11 @@ var _ = Describe("CRD validation", func() {
 			r.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRebootNode}
 			return r
 		}(), "a runbook with a RebootNode step must have risk high"),
+		Entry("runbook: ApproveKubeletServingCSR with risk low", func() client.Object {
+			r := validRunbook("bad-csr-risk")
+			r.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionApproveKubeletServingCSR}
+			return r
+		}(), "a runbook with an ApproveKubeletServingCSR step must have risk high"),
 		Entry("runbook: RestartStaticPod without its parameters", func() client.Object {
 			r := validRunbook("bad-static-pod")
 			r.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRestartStaticPod}

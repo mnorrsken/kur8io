@@ -43,6 +43,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -71,6 +72,8 @@ var env struct {
 	// ControlPlanes are the control-plane node names, in kind's order.
 	ControlPlanes []string
 	Client        client.Client
+	// Config is the client's, for tests that call the API as someone else.
+	Config *rest.Config
 }
 
 func TestMain(m *testing.M) {
@@ -111,6 +114,7 @@ func setup() error {
 	s := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(s)
 	_ = kur8iov1alpha1.AddToScheme(s)
+	env.Config = cfg
 	env.Client, err = client.New(cfg, client.Options{Scheme: s})
 	if err != nil {
 		return err
@@ -145,6 +149,7 @@ func setup() error {
 			{Name: "control-plane", Mode: kur8iov1alpha1.ModeEnforce},
 			{Name: "etcd", Mode: kur8iov1alpha1.ModeEnforce},
 			{Name: "kube-proxy", Mode: kur8iov1alpha1.ModeEnforce},
+			{Name: "api-machinery", Mode: kur8iov1alpha1.ModeEnforce},
 		}
 		// The suite tests the rules, not the soak or the hourly cap: it
 		// starts more remediations in an hour than the default allows.

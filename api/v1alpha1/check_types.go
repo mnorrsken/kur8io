@@ -22,7 +22,7 @@ import (
 )
 
 // SourceType says who runs a check.
-// +kubebuilder:validation:Enum=Kubernetes;Node;Endpoints
+// +kubebuilder:validation:Enum=Kubernetes;Node;Endpoints;Admission
 type SourceType string
 
 const (
@@ -34,6 +34,19 @@ const (
 	// endpoint of a Service directly, by its own address, not through the
 	// Service's ClusterIP and kube-proxy.
 	SourceEndpoints SourceType = "Endpoints"
+	// SourceAdmission checks run in the controller: it creates small
+	// objects with dry run in its own namespace, so the admission webhooks
+	// see them and nothing is stored.
+	SourceAdmission SourceType = "Admission"
+)
+
+// AdmissionKind is a kind an Admission source creates with dry run.
+// +kubebuilder:validation:Enum=Pod;ConfigMap
+type AdmissionKind string
+
+const (
+	AdmissionPod       AdmissionKind = "Pod"
+	AdmissionConfigMap AdmissionKind = "ConfigMap"
 )
 
 // EndpointProbe is a probe the controller runs against one endpoint.
@@ -47,7 +60,7 @@ const (
 )
 
 // NodeProbe is a typed probe the node agent runs on the host network.
-// +kubebuilder:validation:Enum=KubeletHealthz;ContainerRuntime;CNIConfig;SystemdUnit;HTTP;TCP;DNS;Memory;APIServerReadyz;Etcd;ServiceProxy
+// +kubebuilder:validation:Enum=KubeletHealthz;ContainerRuntime;CNIConfig;SystemdUnit;HTTP;TCP;DNS;Memory;APIServerReadyz;Etcd;ServiceProxy;Certificates;APIServerFlowControl
 type NodeProbe string
 
 const (
@@ -68,14 +81,21 @@ const (
 	// ProbeServiceProxy connects to the kubernetes Service's ClusterIP from
 	// the node, and to the API servers directly.
 	ProbeServiceProxy NodeProbe = "ServiceProxy"
+	// ProbeCertificates reads the expiry of the node's certificates: the
+	// control plane's, etcd's and the kubelet's.
+	ProbeCertificates NodeProbe = "Certificates"
+	// ProbeAPIServerFlowControl reads the node's own API server's /metrics:
+	// the requests API Priority and Fairness rejected since the last run.
+	ProbeAPIServerFlowControl NodeProbe = "APIServerFlowControl"
 )
 
 // CheckSource says what a check observes.
-// +kubebuilder:validation:XValidation:rule="self.type == 'Kubernetes' ? has(self.kubernetes) && !has(self.node) && !has(self.endpoints) : self.type == 'Node' ? has(self.node) && !has(self.kubernetes) && !has(self.endpoints) : has(self.endpoints) && !has(self.kubernetes) && !has(self.node)",message="set kubernetes for type Kubernetes, node for type Node and endpoints for type Endpoints, and only that one"
+// +kubebuilder:validation:XValidation:rule="[has(self.kubernetes), has(self.node), has(self.endpoints), has(self.admission)].filter(x, x).size() == 1 && (self.type == 'Kubernetes' ? has(self.kubernetes) : self.type == 'Node' ? has(self.node) : self.type == 'Endpoints' ? has(self.endpoints) : has(self.admission))",message="set kubernetes for type Kubernetes, node for type Node, endpoints for type Endpoints and admission for type Admission, and only that one"
 type CheckSource struct {
 	// type is Kubernetes (the controller reads API objects), Node (the node
-	// agent runs a probe) or Endpoints (the controller probes a Service's
-	// endpoints).
+	// agent runs a probe), Endpoints (the controller probes a Service's
+	// endpoints) or Admission (the controller sends dry-run creates through
+	// the admission webhooks).
 	// +required
 	Type SourceType `json:"type"`
 
@@ -94,6 +114,41 @@ type CheckSource struct {
 	// incident.
 	// +optional
 	Endpoints *EndpointsSource `json:"endpoints,omitempty"`
+
+	// admission selects the kinds the controller creates with dry run. Each
+	// webhook call that fails is a target of its own: the webhook's Service,
+	// or its configuration when it is called by URL.
+	// +optional
+	Admission *AdmissionSource `json:"admission,omitempty"`
+}
+
+// AdmissionSource makes the controller create one small object of each kind,
+// with dry run, in its own namespace, on every run. The API server sends
+// them through the admission webhooks as it would a real create, and stores
+// nothing. A webhook that cannot be called (no endpoints, a timeout, a TLS
+// error) fails the create when its failurePolicy is Fail: such a webhook
+// blocks every create it matches, in every namespace it matches. Webhooks
+// whose namespaceSelector leaves out the controller's namespace are not
+// seen. A webhook that answers, even with a denial, works.
+//
+// The result of each failed call is `result` in CEL:
+//
+//	kind               string  the kind that was created, such as Pod
+//	webhook            string  the webhook's name
+//	configuration      string  its configuration's name, empty if not found
+//	configurationKind  string  ValidatingWebhookConfiguration or
+//	                           MutatingWebhookConfiguration
+//	service            string  namespace/name of its Service, empty when it
+//	                           is called by URL
+//	ok                 bool    false
+//	error              string  the API server's error
+type AdmissionSource struct {
+	// kinds to create.
+	// +required
+	// +listType=set
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=2
+	Kinds []AdmissionKind `json:"kinds"`
 }
 
 // EndpointsSource is a Service whose ready endpoints the controller probes
@@ -181,9 +236,34 @@ type KubernetesSource struct {
 	// an incident belongs to, for runbooks with node-side steps, such as the
 	// node of a Lease's holder. Empty uses the Node's own name or a Pod's
 	// spec.nodeName; other kinds then have no node. An empty result means no
-	// node.
+	// node. With aggregate it sees objects instead of object.
 	// +optional
 	NodeName CELExpression `json:"nodeName,omitempty"`
+
+	// fieldSelector limits the objects by field, such as status.phase=Pending
+	// for Pods. Only the fields the API server supports for the kind work.
+	// +optional
+	// +kubebuilder:validation:MaxLength=1024
+	FieldSelector string `json:"fieldSelector,omitempty"`
+
+	// aggregate evaluates faultWhen and the evidence once per run over every
+	// matching object, which they see as the list `objects`, instead of once
+	// per object. The incident's target is the object aggregate names: a
+	// fault that shows in many objects, such as Pods the scheduler never
+	// looked at, gets one incident instead of one per object.
+	// +optional
+	Aggregate *AggregateTarget `json:"aggregate,omitempty"`
+}
+
+// AggregateTarget is the target of an aggregating check's incident.
+type AggregateTarget struct {
+	// apiVersion of the target, such as coordination.k8s.io/v1.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	APIVersion string `json:"apiVersion"`
+
+	Target `json:",inline"`
 }
 
 // NodeSource is a node probe and its parameters. Only the parameters of the
@@ -276,8 +356,10 @@ type CheckSpec struct {
 	For metav1.Duration `json:"for,omitzero"`
 
 	// faultWhen is true when the fault is present. For a Kubernetes source it
-	// sees `object`, the API object. For a Node source it sees `result`, the
-	// probe result, and `node`, the Node object.
+	// sees `object`, the API object, and `now`; with aggregate, `objects`,
+	// all of them, and `now`. For a Node source it sees `result`, the probe
+	// result, and `node`, the Node object. For an Endpoints source it sees
+	// `result`.
 	// +required
 	FaultWhen CELExpression `json:"faultWhen"`
 

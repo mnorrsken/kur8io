@@ -26,6 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/tools/events"
@@ -49,9 +50,9 @@ const DefaultMaxObjects = 5000
 // EventEvaluationFailed is emitted when faultWhen fails on some objects.
 const EventEvaluationFailed = "EvaluationFailed"
 
-// CheckReconciler validates Checks and runs those with a Kubernetes or an
-// Endpoints source on their interval. Checks with a Node source are run by
-// the node agent.
+// CheckReconciler validates Checks and runs those with a Kubernetes, an
+// Endpoints or an Admission source on their interval. Checks with a Node
+// source are run by the node agent.
 type CheckReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
@@ -66,6 +67,12 @@ type CheckReconciler struct {
 	// ProbeEndpoint runs the probe of an Endpoints-source check on one
 	// endpoint. Nil uses endpointprobe.
 	ProbeEndpoint func(ctx context.Context, address string, udp bool, src *kur8iov1alpha1.EndpointsSource) map[string]any
+	// Namespace is the controller's own, where Admission-source checks
+	// create their objects with dry run.
+	Namespace string
+	// Admit creates an object with dry run for an Admission-source check.
+	// Nil uses the client.
+	Admit func(ctx context.Context, obj client.Object) error
 }
 
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=checks,verbs=get;list;watch
@@ -103,8 +110,7 @@ func (r *CheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	chk.Status.ObservedGeneration = chk.Generation
 
 	var result ctrl.Result
-	controllerRun := chk.Spec.Source.Type == kur8iov1alpha1.SourceKubernetes ||
-		chk.Spec.Source.Type == kur8iov1alpha1.SourceEndpoints
+	controllerRun := chk.Spec.Source.Type != kur8iov1alpha1.SourceNode
 	if len(problems) == 0 && controllerRun {
 		now := r.Clock.Now()
 		interval := chk.Spec.Interval.Duration
@@ -117,9 +123,12 @@ func (r *CheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		}
 		var res kur8iov1alpha1.CheckResult
 		var err error
-		if chk.Spec.Source.Type == kur8iov1alpha1.SourceEndpoints {
+		switch chk.Spec.Source.Type {
+		case kur8iov1alpha1.SourceEndpoints:
 			res, err = r.runEndpoints(ctx, &chk, now)
-		} else {
+		case kur8iov1alpha1.SourceAdmission:
+			res, err = r.runAdmission(ctx, &chk, now)
+		default:
 			res, err = r.run(ctx, &chk, gvk, now)
 		}
 		if err != nil {
@@ -161,8 +170,13 @@ func (r *CheckReconciler) resolve(src *kur8iov1alpha1.KubernetesSource) (schema.
 // validateCheck returns what is wrong with a check that the CRD schema cannot
 // check: CEL expressions that do not compile for the check's source.
 func validateCheck(e *engine.Engine, spec *kur8iov1alpha1.CheckSpec) []string {
-	kind := exprKind(spec.Source.Type)
+	kind := exprKind(&spec.Source)
 	var problems []string
+	if k := spec.Source.Kubernetes; k != nil && k.FieldSelector != "" {
+		if _, err := fields.ParseSelector(k.FieldSelector); err != nil {
+			problems = append(problems, problemf("source.kubernetes.fieldSelector: %v", err))
+		}
+	}
 	if err := e.Compile(kind, string(spec.FaultWhen)); err != nil {
 		problems = append(problems, problemf("faultWhen: %v", err))
 	}
@@ -179,12 +193,17 @@ func validateCheck(e *engine.Engine, spec *kur8iov1alpha1.CheckSpec) []string {
 	return problems
 }
 
-func exprKind(t kur8iov1alpha1.SourceType) engine.Kind {
-	switch t {
+func exprKind(src *kur8iov1alpha1.CheckSource) engine.Kind {
+	switch src.Type {
 	case kur8iov1alpha1.SourceNode:
 		return engine.KindCheckNode
 	case kur8iov1alpha1.SourceEndpoints:
 		return engine.KindCheckEndpoints
+	case kur8iov1alpha1.SourceAdmission:
+		return engine.KindCheckAdmission
+	}
+	if src.Kubernetes != nil && src.Kubernetes.Aggregate != nil {
+		return engine.KindCheckAggregate
 	}
 	return engine.KindCheckKubernetes
 }
@@ -213,6 +232,13 @@ func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gv
 		}
 		opts = append(opts, client.MatchingLabelsSelector{Selector: sel})
 	}
+	if src.FieldSelector != "" {
+		sel, err := fields.ParseSelector(src.FieldSelector)
+		if err != nil {
+			return kur8iov1alpha1.CheckError, fmt.Errorf("source.kubernetes.fieldSelector: %w", err)
+		}
+		opts = append(opts, client.MatchingFieldsSelector{Selector: sel})
+	}
 	if err := r.APIReader.List(ctx, list, opts...); err != nil {
 		return kur8iov1alpha1.CheckError, fmt.Errorf("listing %s: %w", gvk, err)
 	}
@@ -225,17 +251,28 @@ func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gv
 	}
 
 	obs := make([]incident.Observation, 0, len(list.Items))
+	if src.Aggregate != nil {
+		objects := make([]any, len(list.Items))
+		for i := range list.Items {
+			objects[i] = list.Items[i].Object
+		}
+		o := incident.Observation{Target: src.Aggregate.Target}
+		judge(ctx, r.Engine, chk, engine.KindCheckAggregate, map[string]any{"objects": objects, "now": now}, &o)
+		obs = append(obs, o)
+	} else {
+		for i := range list.Items {
+			obs = append(obs, evaluate(ctx, r.Engine, chk, &list.Items[i], now))
+		}
+	}
 	var firstErr error
 	errCount := 0
-	for i := range list.Items {
-		o := evaluate(ctx, r.Engine, chk, &list.Items[i], now)
+	for _, o := range obs {
 		if o.Err != nil {
 			errCount++
 			if firstErr == nil {
 				firstErr = o.Err
 			}
 		}
-		obs = append(obs, o)
 	}
 	if err := incident.Apply(ctx, r.Client, now, chk, obs, complete); err != nil {
 		return kur8iov1alpha1.CheckError, err
@@ -266,27 +303,33 @@ func evaluate(ctx context.Context, e *engine.Engine, chk *kur8iov1alpha1.Check,
 	case kindPod:
 		o.NodeName, _, _ = unstructured.NestedString(obj.Object, "spec", "nodeName")
 	}
-	vars := map[string]any{"object": obj.Object, "now": now}
-	o.Fault, o.Err = e.EvalBool(ctx, engine.KindCheckKubernetes, string(chk.Spec.FaultWhen), vars)
+	judge(ctx, e, chk, engine.KindCheckKubernetes, map[string]any{"object": obj.Object, "now": now}, &o)
+	return o
+}
+
+// judge runs faultWhen on vars and, if there is a fault, nodeName and the
+// evidence rules, into o.
+func judge(ctx context.Context, e *engine.Engine, chk *kur8iov1alpha1.Check, kind engine.Kind,
+	vars map[string]any, o *incident.Observation) {
+	o.Fault, o.Err = e.EvalBool(ctx, kind, string(chk.Spec.FaultWhen), vars)
 	if o.Err != nil || !o.Fault {
-		return o
+		return
 	}
-	if expr := chk.Spec.Source.Kubernetes.NodeName; expr != "" {
-		name, err := e.EvalEvidence(ctx, engine.KindCheckKubernetes, string(expr), vars)
+	if k := chk.Spec.Source.Kubernetes; k != nil && k.NodeName != "" {
+		name, err := e.EvalEvidence(ctx, kind, string(k.NodeName), vars)
 		if err != nil {
 			o.Err = fmt.Errorf("nodeName: %w", err)
-			return o
+			return
 		}
 		o.NodeName = name
 	}
 	for _, ev := range chk.Spec.Evidence {
-		val, err := e.EvalEvidence(ctx, engine.KindCheckKubernetes, string(ev.Expression), vars)
+		val, err := e.EvalEvidence(ctx, kind, string(ev.Expression), vars)
 		if err != nil {
 			val = engine.Truncate("<error: " + err.Error() + ">")
 		}
 		o.Evidence = append(o.Evidence, kur8iov1alpha1.EvidenceEntry{Name: ev.Name, Value: val})
 	}
-	return o
 }
 
 // summarize is Fault if any target is faulty, else Error if any failed to

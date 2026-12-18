@@ -219,6 +219,7 @@ func main() {
 		Engine:     eng,
 		Clock:      clk,
 		Recorder:   recorder,
+		Namespace:  namespace,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "check")
 		os.Exit(1)

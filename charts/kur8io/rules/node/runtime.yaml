@@ -47,7 +47,7 @@ spec:
   domain: node
   diagnosis:
     name: containerd-unresponsive
-    checks: [node-container-runtime]
+    checks: [node-container-runtime, node-kubelet-pleg-unhealthy]
     when: "!('kubelet-version' in evidence && evidence['kubelet-version'].contains('+k3s')) && 'runtime' in evidence && evidence['runtime'].startsWith('containerd://')"
   risk: low
   steps:
@@ -74,7 +74,7 @@ spec:
   domain: node
   diagnosis:
     name: crio-unresponsive
-    checks: [node-container-runtime]
+    checks: [node-container-runtime, node-kubelet-pleg-unhealthy]
     when: "!('kubelet-version' in evidence && evidence['kubelet-version'].contains('+k3s')) && 'runtime' in evidence && evidence['runtime'].startsWith('cri-o://')"
   risk: low
   steps:

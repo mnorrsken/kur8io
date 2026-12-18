@@ -1,0 +1,38 @@
+# Built-in rule: a namespace stays in Terminating.
+#
+# The namespace controller deletes everything in a namespace before the
+# namespace goes. It stays when objects keep finalizers that nobody removes
+# (their controller is gone), when it cannot list a resource (an aggregated
+# APIService is down; see api-machinery-apiservice-unavailable), or when a
+# delete keeps failing. Its conditions say which.
+#
+# Detect only: removing finalizers is never automatic. The incident is
+# Undiagnosed with the conditions and the remaining finalizers as evidence.
+#
+# Fault test: test/fault/api_machinery_test.go (kind and the k3s lab: a
+# ConfigMap with a finalizer nobody removes).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: api-machinery-namespace-stuck-terminating
+spec:
+  domain: api-machinery
+  interval: 1m
+  for: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Namespace
+  # A namespace with little in it goes within seconds; 5 minutes, then the
+  # 5 of for, leaves room for one with many objects.
+  faultWhen: >-
+    has(object.metadata.deletionTimestamp) &&
+    now - timestamp(object.metadata.deletionTimestamp) > duration('5m')
+  evidence:
+    - name: conditions
+      expression: >-
+        has(object.status.conditions) ? object.status.conditions.filter(c, c.status == 'True')
+        .map(c, c.type + ': ' + (has(c.message) ? c.message : '')).join('; ') : ''
+    - name: deleted
+      expression: object.metadata.deletionTimestamp

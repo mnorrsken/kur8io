@@ -321,6 +321,85 @@ var _ = Describe("Check Controller", func() {
 		Expect(list.Items[0].Spec.NodeName).To(Equal(cpPeer))
 	})
 
+	It("aggregates: one incident for all matching objects, on the target it names", func() {
+		ns := &corev1.Namespace{Name: "check-aggregate"}
+		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
+		for _, cm := range []struct{ name, state string }{{"a", stateBad}, {"b", stateBad}, {"c", stateGood}, {"skip", stateBad}} {
+			Expect(k8sClient.Create(ctx, &corev1.ConfigMap{Name: cm.name, Namespace: ns.Name,
+				Data: map[string]string{stateKey: cm.state}})).To(Succeed())
+		}
+		target := kur8iov1alpha1.Target{Kind: "Lease", Namespace: ns.Name, Name: "owner"}
+		c := &kur8iov1alpha1.Check{
+			Name: "configmaps-aggregate",
+			Spec: kur8iov1alpha1.CheckSpec{
+				Domain: testDomain,
+				Source: kur8iov1alpha1.CheckSource{
+					Type: kur8iov1alpha1.SourceKubernetes,
+					Kubernetes: &kur8iov1alpha1.KubernetesSource{APIVersion: "v1", Kind: kindCM, Namespace: ns.Name,
+						FieldSelector: "metadata.name!=skip",
+						Aggregate:     &kur8iov1alpha1.AggregateTarget{APIVersion: "coordination.k8s.io/v1", Target: target}},
+				},
+				FaultWhen: "objects.exists(o, o.?data.?state.orValue('') == 'bad')",
+				Evidence: []kur8iov1alpha1.EvidenceRule{{Name: "bad",
+					Expression: "string(objects.filter(o, o.?data.?state.orValue('') == 'bad').size())"}},
+			},
+		}
+		Expect(k8sClient.Create(ctx, c)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, c)
+
+		reconcileCheck(c.Name)
+		got := getCheck(c.Name)
+		Expect(ready(got.Status.Conditions).Status).To(Equal(metav1.ConditionTrue))
+		Expect(got.Status.LastResult).To(Equal(kur8iov1alpha1.CheckFault))
+		var list kur8iov1alpha1.IncidentList
+		Eventually(func() int {
+			Expect(k8sClient.List(ctx, &list, client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
+			return len(list.Items)
+		}).Should(Equal(1))
+		inc := list.Items[0]
+		DeferCleanup(k8sClient.Delete, ctx, &inc)
+		Expect(inc.Spec.Target).To(Equal(target))
+		// The field selector leaves skip out.
+		Expect(inc.Status.Evidence).To(ConsistOf(kur8iov1alpha1.EvidenceEntry{Name: "bad", Value: "2"}))
+
+		By("with every object fixed, the one incident clears")
+		for _, name := range []string{"a", "b"} {
+			cm := &corev1.ConfigMap{}
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: ns.Name, Name: name}, cm)).To(Succeed())
+			cm.Data[stateKey] = stateGood
+			Expect(k8sClient.Update(ctx, cm)).To(Succeed())
+		}
+		clk.SetTime(clk.Now().Add(time.Minute))
+		reconcileCheck(c.Name)
+		Expect(getCheck(c.Name).Status.LastResult).To(Equal(kur8iov1alpha1.CheckPass))
+		Eventually(func() bool {
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(&inc), &inc)).To(Succeed())
+			return inc.Status.FaultPresent
+		}).Should(BeFalse())
+	})
+
+	It("reports a field selector that does not parse, and object in an aggregate", func() {
+		c := &kur8iov1alpha1.Check{
+			Name: "bad-aggregate",
+			Spec: kur8iov1alpha1.CheckSpec{
+				Domain: testDomain,
+				Source: kur8iov1alpha1.CheckSource{
+					Type: kur8iov1alpha1.SourceKubernetes,
+					Kubernetes: &kur8iov1alpha1.KubernetesSource{APIVersion: "v1", Kind: kindCM, FieldSelector: "a=b=c",
+						Aggregate: &kur8iov1alpha1.AggregateTarget{APIVersion: "v1", Kind: "Namespace",
+							Name: metav1.NamespaceDefault}},
+				},
+				FaultWhen: "object.ok",
+			},
+		}
+		Expect(k8sClient.Create(ctx, c)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, c)
+		reconcileCheck(c.Name)
+		msg := ready(getCheck(c.Name).Status.Conditions).Message
+		Expect(msg).To(ContainSubstring("source.kubernetes.fieldSelector"))
+		Expect(msg).To(ContainSubstring("undeclared reference to 'object'"))
+	})
+
 	It("reports a nodeName expression that does not compile", func() {
 		c := &kur8iov1alpha1.Check{
 			Name: "bad-node-name",
