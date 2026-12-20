@@ -30,6 +30,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
@@ -340,6 +341,18 @@ func TestHostLocalStaleIPs(t *testing.T) {
 		t.Skipf("needs host-local IPAM (kindnet or Flannel); this cluster runs %s", env.CNI)
 	}
 	defer dump(t)
+	// A pod on the pod network, so host-local has made its folder and
+	// holds one real allocation (a worker may run host-network pods only).
+	real := stuckDeployment(ctx, t, "hostlocal-real", node)
+	if err := wait.PollUntilContextTimeout(ctx, 5*time.Second, 3*time.Minute, true,
+		func(ctx context.Context) (bool, error) {
+			var pods corev1.PodList
+			err := env.Client.List(ctx, &pods, client.InNamespace(real.Namespace),
+				client.MatchingLabels(real.Spec.Selector.MatchLabels))
+			return err == nil && len(pods.Items) == 1 && pods.Items[0].Status.PodIP != "", nil
+		}); err != nil {
+		t.Fatalf("pod %s got no IP on %s: %v", real.Name, node, err)
+	}
 	before := nodeExec(t, node, "ls", dir)
 	ip := freeAddress(t, node, dir)
 	stale := dir + "/" + ip

@@ -116,7 +116,7 @@ test-fault: ## Run the fault-injection tests on a fresh kind cluster, kept after
 	$(CONTAINER_TOOL) build -t $(FAULT_IMG) .
 	$(CONTAINER_TOOL) build -f test/fault/testserver/Dockerfile -t $(FAULT_SERVER_IMG) .
 	$(KIND) load docker-image $(FAULT_IMG) $(FAULT_SERVER_IMG) --name $(FAULT_CLUSTER)
-	KIND_CLUSTER=$(FAULT_CLUSTER) IMG=$(FAULT_IMG) FAULT_SERVER_IMG=$(FAULT_SERVER_IMG) go test -tags=fault ./test/fault/ -v -count=1 -timeout 45m
+	KIND_CLUSTER=$(FAULT_CLUSTER) IMG=$(FAULT_IMG) FAULT_SERVER_IMG=$(FAULT_SERVER_IMG) go test -tags=fault ./test/fault/ -v -count=1 -timeout 60m
 
 .PHONY: test-fault-ha
 test-fault-ha: ## Run the fault-injection tests that need three control planes, on a fresh kind cluster.
@@ -125,7 +125,7 @@ test-fault-ha: ## Run the fault-injection tests that need three control planes, 
 	$(CONTAINER_TOOL) build -t $(FAULT_IMG) .
 	$(CONTAINER_TOOL) build -f test/fault/testserver/Dockerfile -t $(FAULT_SERVER_IMG) .
 	$(KIND) load docker-image $(FAULT_IMG) $(FAULT_SERVER_IMG) --name $(FAULT_CLUSTER)-ha
-	KIND_CLUSTER=$(FAULT_CLUSTER)-ha FAULT_TOPOLOGY=ha IMG=$(FAULT_IMG) FAULT_SERVER_IMG=$(FAULT_SERVER_IMG) go test -tags=fault ./test/fault/ -v -count=1 -timeout 45m
+	KIND_CLUSTER=$(FAULT_CLUSTER)-ha FAULT_TOPOLOGY=ha IMG=$(FAULT_IMG) FAULT_SERVER_IMG=$(FAULT_SERVER_IMG) go test -tags=fault ./test/fault/ -v -count=1 -timeout 60m
 
 CILIUM_VERSION ?= 1.20.6
 
@@ -145,7 +145,7 @@ test-fault-cilium: ## Run the Cilium fault tests on a fresh kind cluster with Ci
 	$(CONTAINER_TOOL) build -f test/fault/testserver/Dockerfile -t $(FAULT_SERVER_IMG) .
 	$(KIND) load docker-image $(FAULT_IMG) $(FAULT_SERVER_IMG) --name $(FAULT_CLUSTER)-cilium
 	KIND_CLUSTER=$(FAULT_CLUSTER)-cilium FAULT_TOPOLOGY=cilium IMG=$(FAULT_IMG) FAULT_SERVER_IMG=$(FAULT_SERVER_IMG) \
-		go test -tags=fault ./test/fault/ -v -count=1 -timeout 45m
+		go test -tags=fault ./test/fault/ -v -count=1 -timeout 60m
 
 K3S_LAB_SERVER ?= 10.14.20.20
 K3S_LAB_HOSTS ?= 10.14.20.20 10.14.20.21
