@@ -1,0 +1,50 @@
+# Built-in rule: a volume whose filesystem failed.
+#
+# The agent reads the node's mount table and looks at the kubelet's volume
+# mounts (pods' volumes and CSI staging mounts). One has failed when:
+#
+# - the kubelet mounted it read-write and its filesystem is now read-only:
+#   the kernel remounted it after an I/O or metadata error. btrfs does
+#   this, and ext4 with errors=remount-ro (the usual default) did before
+#   Linux 6.6. Volumes mounted read-only on purpose are left out.
+# - it is ext4 (or ext2, ext3) and has counted errors since its last fsck.
+#   Since Linux 6.6 ext4 with errors=remount-ro shuts down after an error
+#   instead: writes fail with EIO while the mount table still says
+#   read-write, so the error counter is what shows it.
+#
+# The pod keeps running and looks healthy while its writes fail. Not seen:
+# an XFS filesystem that shut down (it stays read-write and keeps no
+# counter the agent can read).
+#
+# Detect only (milestone 2, step 3): the cause is the disk or the storage
+# backend, and the way back (fsck, a new attach, a restore) can lose data.
+# Restarting the pod would mount the same damaged filesystem, or fail to.
+# The incident is the node's; the evidence names the pods (by UID) and
+# volumes (a CSI volume by its PersistentVolume). It stays open until fsck
+# clears the counter.
+#
+# Fault test: test/fault/storage_test.go (kind: a local volume on an ext4
+# loop device, then ext4's abort mount option, which goes through ext4's
+# error handler; on kind's 6.x kernel that shuts the filesystem down and
+# counts the error).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: storage-volume-filesystem-error
+spec:
+  domain: storage
+  interval: 1m
+  source:
+    type: Node
+    node:
+      probe: VolumeMounts
+  faultWhen: "result.failedCount > 0"
+  evidence:
+    - name: count
+      expression: "string(result.failedCount)"
+    - name: volumes
+      expression: >-
+        result.failed.map(m, (m.podUID != '' ? 'pod ' + m.podUID + ' volume ' + m.volume : 'staging') +
+        ' (' + m.fsType + ' on ' + m.source + ', ' +
+        (m.reason == 'errors' ? 'errors: ' + string(m.errors) + ', the first at ' + m.firstError : m.reason) +
+        ')').join(', ')

@@ -64,7 +64,7 @@ const (
 )
 
 // NodeProbe is a typed probe the node agent runs on the host network.
-// +kubebuilder:validation:Enum=KubeletHealthz;ContainerRuntime;CNIConfig;SystemdUnit;HTTP;TCP;DNS;Memory;APIServerReadyz;Etcd;ServiceProxy;Certificates;APIServerFlowControl;HostLocalIPAM
+// +kubebuilder:validation:Enum=KubeletHealthz;ContainerRuntime;CNIConfig;SystemdUnit;HTTP;TCP;DNS;Memory;APIServerReadyz;Etcd;ServiceProxy;Certificates;APIServerFlowControl;HostLocalIPAM;VolumeMounts
 type NodeProbe string
 
 const (
@@ -95,6 +95,10 @@ const (
 	// plugin (Flannel, kindnet, bridge) on the node: how full each range
 	// is, and which allocations belong to no pod sandbox.
 	ProbeHostLocalIPAM NodeProbe = "HostLocalIPAM"
+	// ProbeVolumeMounts reads the node's mount table: the kubelet's volume
+	// mounts whose filesystem failed (now read-only under a read-write
+	// mount, or ext4 with errors counted since its last fsck).
+	ProbeVolumeMounts NodeProbe = "VolumeMounts"
 )
 
 // CheckSource says what a check observes.

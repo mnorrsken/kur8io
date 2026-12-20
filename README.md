@@ -118,8 +118,9 @@ Application workloads are out of scope.
   minutes for a provisioner that gives no answer gets the provisioner's leader
   pod restarted (found by its leader-election Lease). A provisioner that
   answers with an error, a driver not registered on a node, an attach that
-  fails, a detach that hangs, and a claim or volume that has been terminating
-  for an hour go to a human.
+  fails, a detach that hangs, a claim or volume that has been terminating
+  for an hour, and a volume whose filesystem failed (remounted read-only, or
+  ext4 with errors recorded) go to a human.
 
 ## API
 

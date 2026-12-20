@@ -52,6 +52,8 @@ const (
 	keyExitCode      = "exitCode"
 	kindEvent        = "Event"
 	componentKubelet = "kubelet"
+	varNode          = "node"
+	keyErrors        = "errors"
 	csiCrashCheck    = "storage-csi-driver-pod-crash-looping"
 	provisionerImage = "registry.k8s.io/sig-storage/csi-provisioner:v5.2.0"
 	keyRestartCount  = "restartCount"
@@ -142,6 +144,51 @@ var _ = Describe("Built-in storage rules", func() {
 		Entry("a volume deleted 2 hours ago", pvStuckCheck, deleted(2*time.Hour), true),
 		Entry("a volume deleted 10 minutes ago", pvStuckCheck, deleted(10*time.Minute), false),
 	)
+
+	It("sees a volume whose filesystem failed, from the VolumeMounts probe", func() {
+		checks, _ := loadRules()
+		var chk *kur8iov1alpha1.Check
+		for _, c := range checks {
+			if c.Name == "storage-volume-filesystem-error" {
+				chk = c
+			}
+		}
+		Expect(chk).NotTo(BeNil())
+		Expect(chk.Spec.Source.Node.Probe).To(Equal(kur8iov1alpha1.ProbeVolumeMounts))
+		result := func(list ...any) map[string]any {
+			return map[string]any{"ok": len(list) == 0, keyError: "", "volumes": int64(3), "failed": list,
+				"failedCount": int64(len(list))}
+		}
+		vars := func(r map[string]any) map[string]any {
+			return map[string]any{varResult: r, varNode: map[string]any{}, "maintenanceNodes": []string{}}
+		}
+		got, err := newEngine().EvalBool(ctx, engine.KindCheckNode, string(chk.Spec.FaultWhen), vars(result()))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(BeFalse())
+		// The probe failing to read the mount table is no failed volume.
+		failed := result()
+		failed["ok"] = false
+		got, err = newEngine().EvalBool(ctx, engine.KindCheckNode, string(chk.Spec.FaultWhen), vars(failed))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(BeFalse())
+
+		r := result(map[string]any{"mountPoint": "/var/lib/kubelet/pods/u1/volumes/kubernetes.io~csi/pvc-1/mount",
+			keySource: "/dev/rbd0", "fsType": "ext4", "podUID": "u1", "volume": "pvc-1", keyReason: keyErrors,
+			keyErrors: int64(2), "firstError": "2026-12-20T12:00:00Z"},
+			map[string]any{"mountPoint": "/var/lib/kubelet/plugins/kubernetes.io/csi/x/abc/globalmount",
+				keySource: "/dev/rbd1", "fsType": "btrfs", "podUID": "", "volume": "", keyReason: "read-only",
+				keyErrors: int64(0), "firstError": ""})
+		got, err = newEngine().EvalBool(ctx, engine.KindCheckNode, string(chk.Spec.FaultWhen), vars(r))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(BeTrue())
+		evidence := map[string]string{}
+		for _, ev := range chk.Spec.Evidence {
+			evidence[string(ev.Name)], err = newEngine().EvalEvidence(ctx, engine.KindCheckNode, string(ev.Expression), vars(r))
+			Expect(err).NotTo(HaveOccurred(), "evidence %s", ev.Name)
+		}
+		Expect(evidence["volumes"]).To(Equal("pod u1 volume pvc-1 (ext4 on /dev/rbd0, errors: 2, the first at " +
+			"2026-12-20T12:00:00Z), staging (btrfs on /dev/rbd1, read-only)"))
+	})
 
 	It("repairs only what the decisions allow", func() {
 		_, runbooks := loadRules()

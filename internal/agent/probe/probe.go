@@ -85,6 +85,12 @@ type Env struct {
 	// Samples keeps counters between runs, for the probes that report
 	// rates (APIServerFlowControl, Etcd). Nil means no rates.
 	Samples *Samples
+	// SysRoot is the kernel's sysfs, for VolumeMounts; empty means /sys.
+	// The agent's own is the node's for block devices and filesystems.
+	SysRoot string
+	// KubeletDir is the kubelet's root directory on the node, for
+	// VolumeMounts; empty means DefaultKubeletDir.
+	KubeletDir string
 	// Sandboxes lists the node's pod sandbox IDs; nil means asking the
 	// container runtime. For tests.
 	Sandboxes func(context.Context) (map[string]bool, error)
@@ -116,7 +122,7 @@ func Known(p kur8iov1alpha1.NodeProbe) bool {
 		kur8iov1alpha1.ProbeDNS, kur8iov1alpha1.ProbeSystemdUnit, kur8iov1alpha1.ProbeContainerRuntime,
 		kur8iov1alpha1.ProbeCNIConfig, kur8iov1alpha1.ProbeMemory, kur8iov1alpha1.ProbeAPIServerReadyz,
 		kur8iov1alpha1.ProbeEtcd, kur8iov1alpha1.ProbeServiceProxy, kur8iov1alpha1.ProbeCertificates,
-		kur8iov1alpha1.ProbeAPIServerFlowControl, kur8iov1alpha1.ProbeHostLocalIPAM:
+		kur8iov1alpha1.ProbeAPIServerFlowControl, kur8iov1alpha1.ProbeHostLocalIPAM, kur8iov1alpha1.ProbeVolumeMounts:
 		return true
 	}
 	return false
@@ -169,6 +175,8 @@ func Run(ctx context.Context, env *Env, src *kur8iov1alpha1.NodeSource) Result {
 		certificates(env, time.Now(), r)
 	case kur8iov1alpha1.ProbeAPIServerFlowControl:
 		apiServerFlowControl(ctx, env, time.Now(), r)
+	case kur8iov1alpha1.ProbeVolumeMounts:
+		volumeMounts(env, r)
 	default:
 		r.fail(fmt.Errorf("unknown probe %q", src.Probe))
 	}

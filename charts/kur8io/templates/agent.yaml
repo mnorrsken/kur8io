@@ -195,6 +195,12 @@ spec:
             - name: ipam-{{ $i }}
               mountPath: /host{{ $dir }}
             {{- end }}
+            # VolumeMounts reads the node's mount table in proc/1/mountinfo.
+            # Read-only; without CAP_SYS_PTRACE the agent cannot read other
+            # processes' memory or environment through it.
+            - name: host-proc
+              mountPath: /host/proc
+              readOnly: true
             # FreeMemory finds pods' cgroups here and kills them through
             # cgroup.kill (cgroup v2).
             - name: cgroup
@@ -250,6 +256,10 @@ spec:
             path: {{ $dir }}
             type: DirectoryOrCreate
         {{- end }}
+        - name: host-proc
+          hostPath:
+            path: /proc
+            type: Directory
         - name: cgroup
           hostPath:
             path: /sys/fs/cgroup

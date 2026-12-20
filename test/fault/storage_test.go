@@ -587,6 +587,71 @@ func TestStorageDriverCrashLooping(t *testing.T) {
 	}
 }
 
+// TestStorageVolumeFilesystemError: a pod's local volume is an ext4
+// filesystem on a loop device of a worker, mounted with errors=remount-ro.
+// The test remounts it with ext4's abort option, which goes through ext4's
+// error handler: the filesystem shuts down under the running pod (Linux
+// 6.6 and later; read-only before) and counts the error. Kuratio reports it
+// on the node, detect only, and names the pod and the volume. (kind mounts
+// /sys read-only in its nodes, so ext4's sysfs trigger_fs_error is out of
+// reach.)
+func TestStorageVolumeFilesystemError(t *testing.T) {
+	needTopology(t, "basic")
+	ctx := context.Background()
+	defer dump(t)
+	node := workerNode(ctx, t)
+	const name, dir, img = "kur8io-fault-fs-error", "/mnt/kur8io-fault-fs", "/var/lib/kur8io-fault-fs.img"
+	dev := nodeExec(t, node, "sh", "-c", fmt.Sprintf("truncate -s 64M %[1]s && mkfs.ext4 -q -F %[1]s && "+
+		"d=$(losetup -f --show %[1]s) && mkdir -p %[2]s && mount -o errors=remount-ro $d %[2]s && echo $d", img, dir))
+	t.Cleanup(func() {
+		_, _ = onNode(node, "sh", "-c", fmt.Sprintf("umount %s; losetup -d %s; rm -f %s", dir, dev, img))
+	})
+
+	pv := &corev1.PersistentVolume{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Spec: corev1.PersistentVolumeSpec{
+			AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+			StorageClassName: name,
+			Capacity:         corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("32Mi")},
+			ClaimRef:         &corev1.ObjectReference{Namespace: storageNamespace, Name: name},
+			PersistentVolumeSource: corev1.PersistentVolumeSource{
+				Local: &corev1.LocalVolumeSource{Path: dir}},
+			NodeAffinity: &corev1.VolumeNodeAffinity{Required: &corev1.NodeSelector{
+				NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{{
+					Key: corev1.LabelHostname, Operator: corev1.NodeSelectorOpIn, Values: []string{node}}}}}}},
+		},
+	}
+	if err := env.Client.Create(ctx, pv); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = env.Client.Delete(context.Background(), pv) })
+	pvc := claim(ctx, t, name, name, "32Mi")
+	d := volumeDeployment(ctx, t, name, node, pvc.Name)
+	var pod corev1.Pod
+	eventually(t, "pod running", 3*time.Minute, func() (bool, string) {
+		pods := deploymentPods(ctx, d)
+		if len(pods) != 1 {
+			return false, fmt.Sprintf("%d pods", len(pods))
+		}
+		pod = pods[0]
+		return pod.Status.Phase == corev1.PodRunning, string(pod.Status.Phase)
+	})
+	if inc := incidentFor(ctx, filesystemCheck, node); inc != nil && inc.Status.FaultPresent {
+		t.Fatalf("incident %s before the fault", inc.Name)
+	}
+
+	nodeExec(t, node, "mount", "-o", "remount,abort", dir)
+	broken := time.Now()
+	if out := nodeExec(t, node, "cat", "/sys/fs/ext4/"+strings.TrimPrefix(dev, "/dev/")+"/errors_count"); out == "0" {
+		t.Fatal("ext4 counted no error")
+	}
+	inc := waitUndiagnosed(t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, filesystemCheck, node) },
+		broken, 4*time.Minute)
+	if !hasEvidence(inc, "volumes", "pod "+string(pod.UID)+" volume "+name) {
+		t.Fatalf("evidence %v does not name pod %s and volume %s", inc.Status.Evidence, pod.UID, name)
+	}
+}
+
 // waitPluginReady waits for the hostpath plugin pod to be ready again.
 func waitPluginReady(ctx context.Context, t *testing.T) {
 	t.Helper()
@@ -603,6 +668,7 @@ func waitPluginReady(ctx context.Context, t *testing.T) {
 const (
 	csiDriverCheck    = "storage-csi-driver-pod-not-ready"
 	csiCrashCheck     = "storage-csi-driver-pod-crash-looping"
+	filesystemCheck   = "storage-volume-filesystem-error"
 	mountCheck        = "storage-mount-failing"
 	unregisteredCheck = "storage-csi-driver-not-registered"
 	attachCheck       = "storage-attach-failing"
