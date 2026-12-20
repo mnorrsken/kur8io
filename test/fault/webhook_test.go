@@ -34,6 +34,7 @@ import (
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -131,7 +132,14 @@ func startServer(ctx context.Context, t *testing.T) []byte {
 			t.Fatal(err)
 		}
 	}
-	t.Cleanup(func() { _ = env.Client.Delete(ctx, ns) })
+	// Wait until the namespace is gone: the next test makes it again.
+	t.Cleanup(func() {
+		_ = env.Client.Delete(ctx, ns)
+		eventually(t, "test server namespace gone", 3*time.Minute, func() (bool, string) {
+			err := env.Client.Get(ctx, client.ObjectKeyFromObject(ns), &corev1.Namespace{})
+			return apierrors.IsNotFound(err), fmt.Sprint(err)
+		})
+	})
 	eventually(t, "test server ready", 3*time.Minute, func() (bool, string) {
 		var d appsv1.Deployment
 		if err := env.Client.Get(ctx, client.ObjectKey{Namespace: serverNamespace, Name: serverName}, &d); err != nil {

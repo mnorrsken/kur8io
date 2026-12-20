@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- **Webhook, APIService and kubelet CSR runbooks never ran.** The safety gate refused `RestartServicePods` and `ApproveKubeletServingCSR` as changes to an object whose owner it could not check (`ManagedElsewhere`). They restart pods and approve a CSR, like the other actions that leave desired state alone, and now pass that check. Found by the fault tests in CI.
+
 ## [0.3.0] - 2026-12-18
 
 > The fault-injection tests (kind and the k3s lab) were **not run** for this

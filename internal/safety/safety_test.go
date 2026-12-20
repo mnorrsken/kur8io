@@ -271,6 +271,12 @@ func TestCheck(t *testing.T) {
 			in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionRestartPod, Object: &metav1.ObjectMeta{
 				Name: "cilium-x", Labels: map[string]string{"argocd.argoproj.io/instance": pluginCilium}}}}
 		}, Proceed, "", time.Time{}},
+		{"restarting a Service's pods needs no owner check", func(in *Input) {
+			in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionRestartServicePods}}
+		}, Proceed, "", time.Time{}},
+		{"approving a kubelet CSR needs no owner check", func(in *Input) {
+			in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionApproveKubeletServingCSR}}
+		}, Proceed, "", time.Time{}},
 
 		// Blast radius and quorum.
 		{"remediation running on another node", func(in *Input) { in.History.ActiveNodes = []string{"worker-2"} },
