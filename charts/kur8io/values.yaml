@@ -24,6 +24,9 @@ podAnnotations: {}
 podSecurityContext:
   runAsNonRoot: true
   runAsUser: 65532
+  # Cluster plugins give their sockets this group, so the controller can
+  # call them without root.
+  runAsGroup: 65532
   seccompProfile:
     type: RuntimeDefault
 

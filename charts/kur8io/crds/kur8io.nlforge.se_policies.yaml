@@ -457,7 +457,9 @@ spec:
               plugins:
                 description: |-
                   plugins lists what each node agent found, one entry per plugin and
-                  node. Each agent writes its own node's entries.
+                  node, and the cluster plugins each controller replica found. Each
+                  agent writes its own node's node plugins, each controller replica its
+                  node's cluster plugins.
                 items:
                   description: PluginStatus is what a node agent found on its node
                     for one plugin.
@@ -507,7 +509,7 @@ spec:
                       pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
                       type: string
                     node:
-                      description: node the agent runs on.
+                      description: node the agent or controller runs on.
                       maxLength: 253
                       minLength: 1
                       type: string
@@ -521,6 +523,14 @@ spec:
                       maxItems: 32
                       type: array
                       x-kubernetes-list-type: set
+                    scope:
+                      description: |-
+                        scope is Node for a plugin the node agent found, Cluster for one a
+                        controller replica found.
+                      enum:
+                      - Node
+                      - Cluster
+                      type: string
                     version:
                       description: version the plugin reports.
                       maxLength: 64

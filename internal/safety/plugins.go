@@ -28,7 +28,8 @@ const ReasonPluginNotAllowed Reason = "PluginNotAllowed"
 
 // Risk is the risk a runbook runs at: its own, raised to high when a plugin
 // step's action is declared high by the plugin on any node, or is declared
-// nowhere. A plugin can raise a runbook's risk, never lower it.
+// nowhere. Only entries of the step's scope count: a cluster plugin's as a
+// controller replica found it, a node plugin's as the agents did. A plugin can raise a runbook's risk, never lower it.
 func Risk(rb *kur8iov1alpha1.Runbook, pol *kur8iov1alpha1.Policy) kur8iov1alpha1.Risk {
 	if rb.Spec.Risk == kur8iov1alpha1.RiskHigh {
 		return kur8iov1alpha1.RiskHigh
@@ -41,7 +42,7 @@ func Risk(rb *kur8iov1alpha1.Runbook, pol *kur8iov1alpha1.Policy) kur8iov1alpha1
 		declared := false
 		if pol != nil {
 			for _, p := range pol.Status.Plugins {
-				if p.Name != a.Plugin {
+				if p.Name != a.Plugin || (p.Scope == kur8iov1alpha1.PluginScopeCluster) != (a.Scope == kur8iov1alpha1.PluginScopeCluster) {
 					continue
 				}
 				for _, x := range p.Actions {

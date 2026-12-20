@@ -14,11 +14,12 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package plugins finds the plugin sockets on the agent's node and calls
-// them. Only plugins the Policy lists are called, and only their listed
+// Package pluginclient finds plugin sockets in a directory and calls
+// them: the node agent its node's plugins, the controller the cluster
+// plugins on its node. Only plugins the Policy lists are called, and only their listed
 // actions run. A plugin that is missing, fails or times out gives an error,
 // never a result: a broken plugin says nothing about the node.
-package plugins
+package pluginclient
 
 import (
 	"context"
@@ -47,8 +48,12 @@ const describeTimeout = 5 * time.Second
 // Registry holds a connection to each plugin socket found in Dir.
 type Registry struct {
 	// Dir holds the sockets; empty means sdk.DefaultSocketDir.
-	Dir      string
+	Dir string
+	// NodeName is the node the caller runs on.
 	NodeName string
+	// Scope is Cluster for the controller's registry: calls then name no
+	// node, and Scan reports the plugins with that scope. Empty means Node.
+	Scope kur8iov1alpha1.PluginScope
 
 	mu      sync.Mutex
 	plugins map[string]*plugin
@@ -61,6 +66,21 @@ type plugin struct {
 	// a restarted plugin is described anew.
 	desc *pb.DescribeResponse
 	err  error
+}
+
+// node is the node a call is for: none for a cluster plugin.
+func (r *Registry) node() string {
+	if r.Scope == kur8iov1alpha1.PluginScopeCluster {
+		return ""
+	}
+	return r.NodeName
+}
+
+func (r *Registry) scope() kur8iov1alpha1.PluginScope {
+	if r.Scope == "" {
+		return kur8iov1alpha1.PluginScopeNode
+	}
+	return r.Scope
 }
 
 func (r *Registry) dir() string {
@@ -95,7 +115,7 @@ func (r *Registry) get(ctx context.Context, name string) (*plugin, *pb.DescribeR
 			delete(r.plugins, name)
 		}
 		r.mu.Unlock()
-		return nil, nil, fmt.Errorf("no socket %s: the plugin does not run on this node", path)
+		return nil, nil, fmt.Errorf("no socket %s: the plugin does not run on node %s", path, r.NodeName)
 	}
 	if p == nil {
 		client, conn, err := sdk.Dial(path)
@@ -200,7 +220,7 @@ func (r *Registry) Probe(ctx context.Context, pol *kur8iov1alpha1.Policy, src *k
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	start := time.Now()
-	resp, err := p.client.Probe(cctx, &pb.ProbeRequest{Probe: string(src.Probe), Params: params(src.Params), Node: r.NodeName})
+	resp, err := p.client.Probe(cctx, &pb.ProbeRequest{Probe: string(src.Probe), Params: params(src.Params), Node: r.node()})
 	count(name, "Probe", err)
 	if err != nil {
 		err = fmt.Errorf("plugin %s probe %s: %s", name, src.Probe, engine.Redact(message(err)))
@@ -240,7 +260,7 @@ func (r *Registry) Act(ctx context.Context, pol *kur8iov1alpha1.Policy, a *kur8i
 	case !desc.GetActions()[i].GetDryRun():
 		return "", fmt.Errorf("%w: action %s of plugin %s does not support dry run", ErrNotAllowed, a.Action, name)
 	}
-	resp, err := p.client.Act(ctx, &pb.ActRequest{Action: string(a.Action), Params: params(a.Params), Node: r.NodeName,
+	resp, err := p.client.Act(ctx, &pb.ActRequest{Action: string(a.Action), Params: params(a.Params), Node: r.node(),
 		Target:      &pb.Target{Kind: target.Kind, Namespace: target.Namespace, Name: target.Name},
 		Remediation: remediation, Step: step, DryRun: dryRun})
 	count(name, "Act", err)
@@ -261,7 +281,7 @@ func (r *Registry) Scan(ctx context.Context, pol *kur8iov1alpha1.Policy) []kur8i
 		if !ok || e.Type() != fs.ModeSocket {
 			continue
 		}
-		st := kur8iov1alpha1.PluginStatus{Name: kur8iov1alpha1.PluginName(name), Node: r.NodeName}
+		st := kur8iov1alpha1.PluginStatus{Name: kur8iov1alpha1.PluginName(name), Node: r.NodeName, Scope: r.scope()}
 		if _, err := listed(pol, st.Name); err != nil {
 			st.Error = err.Error()
 			out = append(out, st)

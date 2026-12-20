@@ -45,13 +45,13 @@ import (
 	"github.com/mnorrsken/kur8io/internal/agent/distro"
 	"github.com/mnorrsken/kur8io/internal/agent/journal"
 	"github.com/mnorrsken/kur8io/internal/agent/nodeops"
-	"github.com/mnorrsken/kur8io/internal/agent/plugins"
 	"github.com/mnorrsken/kur8io/internal/agent/probe"
 	"github.com/mnorrsken/kur8io/internal/agent/store"
 	"github.com/mnorrsken/kur8io/internal/agent/systemd"
 	"github.com/mnorrsken/kur8io/internal/engine"
 	"github.com/mnorrsken/kur8io/internal/incident"
 	"github.com/mnorrsken/kur8io/internal/metrics"
+	"github.com/mnorrsken/kur8io/internal/pluginclient"
 	"github.com/mnorrsken/kur8io/pkg/plugin/plugintest"
 	"github.com/mnorrsken/kur8io/pkg/plugin/sdk"
 )
@@ -847,7 +847,7 @@ func TestRunPluginCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg := &plugins.Registry{Dir: dir, NodeName: nodeName}
+	reg := &pluginclient.Registry{Dir: dir, NodeName: nodeName}
 	defer reg.Close()
 	r := &Runner{NodeName: nodeName, Store: st, Engine: eng, Journal: j, Clock: clocktesting.NewFakePassiveClock(t0),
 		Plugins: reg}

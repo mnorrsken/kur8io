@@ -6,16 +6,14 @@ capacity, networking) with built-in rules. Application workloads are out of scop
 
 The design in the Gypsum wiki is the source of truth: page `Kuratio` (overview,
 architecture, safety model, open questions, decisions) and `Kuratio Milestone 1
-Core Systems` (current) through `Kuratio Milestone 6 Platform Extensions`. Read
-the page for the area you touch first. Cross-repo conventions are wiki skills
-("Go Project Layout", "Helm Chart Conventions", ...); only what differs is here.
+Core Systems` to `... 6 Platform Extensions` (current: 2 Storage, on a branch).
+Read the page for the area you touch first. Wiki skills hold cross-repo rules.
 
 ## Build and test
 
 - `make test` (envtest) first; `make verify` adds lint, vuln, chart and build.
 - Kubebuilder v4 layout, but the manager is `cmd/manager`, not `cmd/main.go`.
-- Metrics (`internal/metrics`) use client_golang on controller-runtime's
-  `/metrics`, not the hand-rolled exposition of the wiki skill (user, 2026-12-14).
+- Metrics: client_golang on controller-runtime's `/metrics`, not the wiki skill's way.
 - `charts/kur8io/crds/` and `files/manager-role.yaml` are copies made by
   `make helm-sync`; change the Go markers, never the copies.
 - Release: a `v*` tag runs `release.yml` (image, chart to ghcr); it fails
@@ -36,7 +34,7 @@ the page for the area you touch first. Cross-repo conventions are wiki skills
   incidents, matches rules, schedules remediations, enforces policy.
 - **Node agent**: DaemonSet on every node. Node-local probes and actions
   (kubelet, runtime, CNI config, systemd units).
-- **Plugins**: gRPC over a Unix socket (`v1alpha1`), a DaemonSet each.
+- **Plugins**: gRPC on a Unix socket, a DaemonSet each; cluster-wide ones the controller calls.
 - Controller and agent run on host networking, to survive broken pod networking.
 - Stages per incident, each an interface: detect, diagnose, remediate, verify.
 - Distribution adapters hide how components run (kubeadm, k3s, OpenShift).
@@ -61,8 +59,8 @@ the page for the area you touch first. Cross-repo conventions are wiki skills
 - **Rate limits:** cooldown per runbook and target, global actions-per-hour
   cap, exponential backoff. Circuit breaker disables a runbook for a target
   after repeated failed verifications and escalates.
-- **Ownership:** never patch resources managed by GitOps or another operator.
-  Prefer actions that do not change desired state (restarts).
+- **Ownership:** never patch resources managed by GitOps or another operator (except
+  expanding a PVC with the max-size annotation). Prefer restarts: no desired-state change.
 - **Pause** (window, annotation) stops all; **dry run**, **verify** every action.
 - **Audit:** Events, incident history, Prometheus metrics, agent journal.
 - **Least privilege:** no cluster-admin; one ServiceAccount and RBAC per plugin.
@@ -75,7 +73,7 @@ the page for the area you touch first. Cross-repo conventions are wiki skills
 `Undiagnosed` (no match, two disagree, verification fails, keeps reopening):
 bounded, redacted evidence bundle and a notification; then a human acts.
 
-## Decisions (2026-12-14 to 18; the full list is on wiki `Kuratio`)
+## Decisions (2026-12-14 to 20; the full list is on wiki `Kuratio`)
 
 - All five kinds are cluster-scoped. No `RunJob`: a Job runs any command.
 - No admission webhooks: CRD CEL validation, CEL compiled by the controller
@@ -89,6 +87,8 @@ bounded, redacted evidence bundle and a notification; then a human acts.
   CoreDNS: the controller probes each pod IP (one incident per pod).
 - CNI: stale host-local IPs are released automatically; MTU is detect-only.
   Maintenance: a cordoned node, or one Ready < 5 min, opens no incident; cordon > 2h is reported.
+- PVC expansion: up to a Policy cap; a max-size annotation sets the PVC's own
+  cap, an opt-out annotation none. Storage tests: kind csi-hostpath, k3s lab Ceph.
 
 ## Open questions (do not decide these in code)
 

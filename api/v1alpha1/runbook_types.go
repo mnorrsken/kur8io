@@ -56,8 +56,8 @@ const (
 	// IPAM allocations on the incident's node that belong to no pod sandbox
 	// and are older than 10 minutes.
 	ActionReleaseStaleIPs ActionType = "ReleaseStaleIPs"
-	// ActionPlugin runs an action of a plugin on the incident's node,
-	// through the node agent.
+	// ActionPlugin runs an action of a plugin: through the node agent on the
+	// incident's node, or in the controller for a plugin with scope Cluster.
 	ActionPlugin ActionType = "Plugin"
 )
 
@@ -122,6 +122,11 @@ type PluginAction struct {
 	// action of the plugin to run.
 	// +required
 	Action PluginCall `json:"action"`
+	// scope is Node (the node agent on the incident's node calls the
+	// plugin) or Cluster (the controller does, on its own node).
+	// +optional
+	// +kubebuilder:default=Node
+	Scope PluginScope `json:"scope,omitempty"`
 	// params for the action, as the plugin describes them.
 	// +optional
 	Params PluginParams `json:"params,omitempty"`

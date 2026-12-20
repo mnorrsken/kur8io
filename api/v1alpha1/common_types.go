@@ -50,8 +50,9 @@ const (
 // +kubebuilder:validation:MaxLength=2048
 type CELExpression string
 
-// PluginName is the name of a plugin: its socket in /run/kur8io/plugins is
-// <name>.sock.
+// PluginName is the name of a plugin: its socket is <name>.sock, in
+// /run/kur8io/plugins for a node plugin and /run/kur8io/cluster-plugins for
+// a cluster plugin.
 // +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`
 type PluginName string
 
@@ -62,6 +63,20 @@ type PluginCall string
 // PluginParamValue is the value of one parameter of a plugin call.
 // +kubebuilder:validation:MaxLength=1024
 type PluginParamValue string
+
+// PluginScope says who calls a plugin. Node: the node agent, on its own
+// node. Cluster: the controller leader, on the plugin socket of the node it
+// runs on (a control-plane node), for a plugin that looks at something
+// cluster-wide, such as a storage backend.
+// +kubebuilder:validation:Enum=Node;Cluster
+type PluginScope string
+
+const (
+	// PluginScopeNode plugins are called by the node agent.
+	PluginScopeNode PluginScope = "Node"
+	// PluginScopeCluster plugins are called by the controller leader.
+	PluginScopeCluster PluginScope = "Cluster"
+)
 
 // PluginParams are the parameters of a plugin call, as the plugin describes
 // them. Keys are parameter names.

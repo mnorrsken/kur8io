@@ -42,6 +42,7 @@ import (
 	"github.com/mnorrsken/kur8io/internal/engine"
 	"github.com/mnorrsken/kur8io/internal/incident"
 	"github.com/mnorrsken/kur8io/internal/metrics"
+	"github.com/mnorrsken/kur8io/internal/pluginclient"
 )
 
 // DefaultMaxObjects caps how many objects one Kubernetes-source check
@@ -74,6 +75,9 @@ type CheckReconciler struct {
 	// Admit creates an object with dry run for an Admission-source check.
 	// Nil uses the client.
 	Admit func(ctx context.Context, obj client.Object) error
+	// Plugins calls the cluster plugins on this controller's node, for
+	// Plugin-source checks with scope Cluster. Nil calls none.
+	Plugins *pluginclient.Registry
 }
 
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=checks,verbs=get;list;watch
@@ -118,8 +122,9 @@ func (r *CheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	chk.Status.ObservedGeneration = chk.Generation
 
 	var result ctrl.Result
-	// Node and Plugin sources run in the node agents.
-	controllerRun := chk.Spec.Source.Type != kur8iov1alpha1.SourceNode && chk.Spec.Source.Type != kur8iov1alpha1.SourcePlugin
+	// Node and Plugin sources run in the node agents, except cluster plugins.
+	controllerRun := chk.Spec.Source.Type != kur8iov1alpha1.SourceNode &&
+		(chk.Spec.Source.Type != kur8iov1alpha1.SourcePlugin || clusterPlugin(&chk.Spec.Source))
 	if len(problems) == 0 && controllerRun {
 		now := r.Clock.Now()
 		interval := chk.Spec.Interval.Duration
@@ -137,6 +142,8 @@ func (r *CheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 			res, err = r.runEndpoints(ctx, &chk, now)
 		case kur8iov1alpha1.SourceAdmission:
 			res, err = r.runAdmission(ctx, &chk, now)
+		case kur8iov1alpha1.SourcePlugin:
+			res, err = r.runPlugin(ctx, &chk, now)
 		default:
 			res, err = r.run(ctx, &chk, gvk, now)
 		}

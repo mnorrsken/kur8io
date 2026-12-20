@@ -201,6 +201,15 @@ spec:
                               description: plugin to call.
                               pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
                               type: string
+                            scope:
+                              default: Node
+                              description: |-
+                                scope is Node (the node agent on the incident's node calls the
+                                plugin) or Cluster (the controller does, on its own node).
+                              enum:
+                              - Node
+                              - Cluster
+                              type: string
                           required:
                           - action
                           - plugin

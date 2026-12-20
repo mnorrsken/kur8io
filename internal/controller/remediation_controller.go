@@ -18,7 +18,7 @@ package controller
 
 import (
 	"context"
-
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -44,6 +44,7 @@ import (
 	"github.com/mnorrsken/kur8io/internal/engine"
 	"github.com/mnorrsken/kur8io/internal/incident"
 	"github.com/mnorrsken/kur8io/internal/metrics"
+	"github.com/mnorrsken/kur8io/internal/pluginclient"
 	"github.com/mnorrsken/kur8io/internal/safety"
 )
 
@@ -92,6 +93,9 @@ type RemediationReconciler struct {
 	Actions   *actions.Executor
 	Clock     clock.PassiveClock
 	Recorder  events.EventRecorder
+	// Plugins calls the cluster plugins on this controller's node, for
+	// Plugin steps with scope Cluster. Nil calls none.
+	Plugins *pluginclient.Registry
 }
 
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=remediations,verbs=get;list;watch;delete
@@ -476,10 +480,19 @@ func (r *RemediationReconciler) continueStep(ctx context.Context, ru *run, s *ku
 		countStep(spec, s, rem.Spec.DryRun)
 		return ctrl.Result{}, true
 	}
-	if actions.NodeSide(spec.Action.Type) {
+	if actions.NodeSide(spec.Action) {
 		// The node agent runs it and sets the step's phase.
 		s.Message = "waiting for the node agent on node " + rem.Spec.NodeName
 		return ctrl.Result{RequeueAfter: deadline.Sub(now)}, false
+	}
+	if spec.Action.Type == kur8iov1alpha1.ActionPlugin {
+		msg, err := r.clusterPluginStep(ctx, rem, s, spec, deadline.Sub(now))
+		s.Phase, s.Message, s.CompletionTime = kur8iov1alpha1.StepSucceeded, cut(msg, 1024), &t
+		if err != nil {
+			s.Phase, s.Message = kur8iov1alpha1.StepFailed, cut(err.Error(), 1024)
+		}
+		countStep(spec, s, rem.Spec.DryRun)
+		return ctrl.Result{}, true
 	}
 	res, err := r.Actions.Run(ctx, actions.Request{
 		Action:   spec.Action,
@@ -501,6 +514,23 @@ func (r *RemediationReconciler) continueStep(ctx context.Context, ru *run, s *ku
 	s.Phase, s.CompletionTime = kur8iov1alpha1.StepSucceeded, &t
 	countStep(spec, s, rem.Spec.DryRun)
 	return ctrl.Result{}, true
+}
+
+// clusterPluginStep runs a cluster plugin's action on this controller's
+// node, once: a plugin action answers when it is done. It runs only if the
+// Policy, read right now, lists it.
+func (r *RemediationReconciler) clusterPluginStep(ctx context.Context, rem *kur8iov1alpha1.Remediation,
+	s *kur8iov1alpha1.StepStatus, spec *kur8iov1alpha1.Step, timeout time.Duration) (string, error) {
+	if r.Plugins == nil || spec.Action.Plugin == nil {
+		return "", errors.New("this controller calls no cluster plugins")
+	}
+	pol, err := getPolicy(ctx, r.Client)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return r.Plugins.Act(ctx, pol, spec.Action.Plugin, rem.Spec.Target, rem.Name, string(s.Name), rem.Spec.DryRun)
 }
 
 // verify waits for the check to look at the target again after the fix.

@@ -415,8 +415,17 @@ func TestNodeSide(t *testing.T) {
 	if !errors.Is(err, ErrNodeSide) {
 		t.Fatalf("err = %v, want ErrNodeSide", err)
 	}
-	if !NodeSide(kur8iov1alpha1.ActionRestartSystemdUnit) || NodeSide(kur8iov1alpha1.ActionDrain) {
+	if !NodeSide(kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRestartSystemdUnit}) ||
+		NodeSide(kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionDrain}) {
 		t.Fatal("NodeSide is wrong")
+	}
+	plugin := func(scope kur8iov1alpha1.PluginScope) kur8iov1alpha1.Action {
+		return kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionPlugin,
+			Plugin: &kur8iov1alpha1.PluginAction{Plugin: "p", Action: "A", Scope: scope}}
+	}
+	if !NodeSide(plugin(kur8iov1alpha1.PluginScopeNode)) || !NodeSide(plugin("")) ||
+		NodeSide(plugin(kur8iov1alpha1.PluginScopeCluster)) {
+		t.Fatal("NodeSide is wrong for plugin actions")
 	}
 }
 

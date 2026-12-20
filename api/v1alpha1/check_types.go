@@ -38,8 +38,9 @@ const (
 	// objects with dry run in its own namespace, so the admission webhooks
 	// see them and nothing is stored.
 	SourceAdmission SourceType = "Admission"
-	// SourcePlugin checks run in the node agent on the selected nodes: it
-	// calls a probe of a plugin on its own node.
+	// SourcePlugin checks call a probe of a plugin: the node agent on the
+	// selected nodes, on its own node, or the controller for a plugin with
+	// scope Cluster.
 	SourcePlugin SourceType = "Plugin"
 )
 
@@ -128,18 +129,30 @@ type CheckSource struct {
 	// or its configuration when it is called by URL.
 	// +optional
 	Admission *AdmissionSource `json:"admission,omitempty"`
-	// plugin selects the plugin probe the node agent calls. The node is the
-	// target of any incident.
+	// plugin selects the plugin probe to call. With scope Node the node
+	// agent calls it and the node is the target of any incident; with scope
+	// Cluster the controller calls it and the probe names the targets.
 	// +optional
 	Plugin *PluginSource `json:"plugin,omitempty"`
 }
 
-// PluginSource is a probe of a plugin, which the node agent calls on its own
-// node over the plugin's Unix socket. The plugin must be listed in the
-// Policy's spec.plugins, or the run is an error. The result is `result` in
-// CEL, shaped like a node probe's: ok, error and latencyMs, plus the fields
-// the probe returns. A plugin that is missing, crashes or times out gives
-// an error, which neither opens nor closes an incident.
+// PluginSource is a probe of a plugin, called over the plugin's Unix socket.
+// The plugin must be listed in the Policy's spec.plugins, or the run is an
+// error. The result is `result` in CEL, shaped like a node probe's: ok,
+// error and latencyMs, plus the fields the probe returns. A plugin that is
+// missing, crashes or times out gives an error, which neither opens nor
+// closes an incident.
+//
+// With scope Node, the node agent on each selected node calls the plugin on
+// its own node, and the node is the target. With scope Cluster, the
+// controller leader calls it on the node it runs on. Such a probe may return
+// `targets`, a list of maps with kind, namespace (optional), name and node
+// (optional): each item is judged on its own, as `result` together with ok,
+// error and latencyMs, and is the target of any incident, on its node if it
+// has one. Targets the probe no longer lists are resolved. Without
+// `targets` the whole result is judged once, with the target kind Plugin
+// and the plugin's name.
+// +kubebuilder:validation:XValidation:rule="!has(self.scope) || self.scope == 'Node' || !has(self.nodeSelector)",message="nodeSelector is for scope Node only"
 type PluginSource struct {
 	// plugin to call.
 	// +required
@@ -147,6 +160,11 @@ type PluginSource struct {
 	// probe of the plugin to run.
 	// +required
 	Probe PluginCall `json:"probe"`
+	// scope is Node (the node agent calls the plugin) or Cluster (the
+	// controller does).
+	// +optional
+	// +kubebuilder:default=Node
+	Scope PluginScope `json:"scope,omitempty"`
 	// params for the probe, as the plugin describes them.
 	// +optional
 	Params PluginParams `json:"params,omitempty"`

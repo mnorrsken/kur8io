@@ -32,8 +32,8 @@ import (
 	"github.com/mnorrsken/kur8io/internal/actions"
 	"github.com/mnorrsken/kur8io/internal/agent/journal"
 	"github.com/mnorrsken/kur8io/internal/agent/nodeops"
-	"github.com/mnorrsken/kur8io/internal/agent/plugins"
 	"github.com/mnorrsken/kur8io/internal/metrics"
+	"github.com/mnorrsken/kur8io/internal/pluginclient"
 )
 
 // maxStepMessage matches the step message limit used by the controller.
@@ -51,7 +51,7 @@ type Executor struct {
 	client.Client
 	NodeName string
 	Ops      *nodeops.Ops
-	Plugins  *plugins.Registry
+	Plugins  *pluginclient.Registry
 	Journal  *journal.Journal
 	Clock    clock.PassiveClock
 	Recorder events.EventRecorder
@@ -94,7 +94,7 @@ func (x *Executor) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result
 			continue
 		}
 		spec := findStep(&rb, s.Name)
-		if spec == nil || !actions.NodeSide(spec.Action.Type) {
+		if spec == nil || !actions.NodeSide(spec.Action) {
 			return ctrl.Result{}, nil
 		}
 		if err := x.runStep(ctx, &rem, s, spec); err != nil {

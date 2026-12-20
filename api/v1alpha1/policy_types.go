@@ -208,11 +208,15 @@ type PluginStatus struct {
 	// name of the plugin.
 	// +required
 	Name PluginName `json:"name"`
-	// node the agent runs on.
+	// node the agent or controller runs on.
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	Node string `json:"node"`
+	// scope is Node for a plugin the node agent found, Cluster for one a
+	// controller replica found.
+	// +optional
+	Scope PluginScope `json:"scope,omitempty"`
 	// version the plugin reports.
 	// +optional
 	// +kubebuilder:validation:MaxLength=64
@@ -273,7 +277,9 @@ type PolicyStatus struct {
 	// +optional
 	Domains []DomainStatus `json:"domains,omitempty"`
 	// plugins lists what each node agent found, one entry per plugin and
-	// node. Each agent writes its own node's entries.
+	// node, and the cluster plugins each controller replica found. Each
+	// agent writes its own node's node plugins, each controller replica its
+	// node's cluster plugins.
 	// +listType=map
 	// +listMapKey=name
 	// +listMapKey=node

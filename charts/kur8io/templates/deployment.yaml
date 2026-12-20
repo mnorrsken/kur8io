@@ -58,6 +58,12 @@ spec:
             {{- end }}
             - --zap-log-level={{ .Values.manager.logLevel }}
             - --zap-devel=false
+          env:
+            # The node it runs on: it calls the cluster plugins there.
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
           ports:
             - name: health
               containerPort: {{ .Values.manager.healthPort }}
@@ -85,6 +91,16 @@ spec:
             periodSeconds: 10
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            # Sockets of the cluster plugins (group podSecurityContext.runAsGroup).
+            - name: cluster-plugins
+              mountPath: /run/kur8io/cluster-plugins
+              readOnly: true
+      volumes:
+        - name: cluster-plugins
+          hostPath:
+            path: /run/kur8io/cluster-plugins
+            type: DirectoryOrCreate
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

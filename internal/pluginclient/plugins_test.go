@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package plugins
+package pluginclient
 
 import (
 	"context"
@@ -73,7 +73,7 @@ func TestProbe(t *testing.T) {
 		t.Fatal("a probe the plugin does not offer ran")
 	}
 	other := &Registry{Dir: t.TempDir(), NodeName: "n1"}
-	if _, err := other.Probe(ctx, policy(), src); err == nil || !strings.Contains(err.Error(), "does not run on this node") {
+	if _, err := other.Probe(ctx, policy(), src); err == nil || !strings.Contains(err.Error(), "does not run on node n1") {
 		t.Fatalf("no socket: %v", err)
 	}
 }
@@ -116,5 +116,29 @@ func TestScan(t *testing.T) {
 	}
 	if a := got[0].Actions; a[0].Risk != kur8iov1alpha1.RiskLow || !a[0].DryRun || a[1].Risk != kur8iov1alpha1.RiskHigh || a[1].DryRun {
 		t.Fatalf("actions: %+v", a)
+	}
+}
+
+func TestClusterScope(t *testing.T) {
+	ctx := context.Background()
+	dir, _ := plugintest.Serve(t, demoPlugin())
+	r := &Registry{Dir: dir, NodeName: "cp1", Scope: kur8iov1alpha1.PluginScopeCluster}
+	defer r.Close()
+
+	if got := r.Scan(ctx, policy()); len(got) != 1 || got[0].Scope != kur8iov1alpha1.PluginScopeCluster || got[0].Node != "cp1" {
+		t.Fatalf("scan: %+v", got)
+	}
+	src := &kur8iov1alpha1.PluginSource{Plugin: demo, Probe: kur8iov1alpha1.PluginCall(demoPlugin().Probes[0].Name)}
+	res, err := r.Probe(ctx, policy(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res["node"] != "" {
+		t.Fatalf("a cluster call named node %v", res["node"])
+	}
+	node := &Registry{Dir: dir, NodeName: "n1"}
+	defer node.Close()
+	if got := node.Scan(ctx, policy()); len(got) != 1 || got[0].Scope != kur8iov1alpha1.PluginScopeNode {
+		t.Fatalf("node scan: %+v", got)
 	}
 }

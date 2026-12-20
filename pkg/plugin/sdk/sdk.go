@@ -48,8 +48,11 @@ import (
 const (
 	// APIVersion is the version of the interface this package speaks.
 	APIVersion = "v1alpha1"
-	// DefaultSocketDir is where plugins put their sockets on the node.
+	// DefaultSocketDir is where node plugins put their sockets on the node.
 	DefaultSocketDir = "/run/kur8io/plugins"
+	// ClusterSocketDir is where cluster plugins, which the controller calls,
+	// put their sockets on the control-plane nodes.
+	ClusterSocketDir = "/run/kur8io/cluster-plugins"
 	// MaxMessage caps every request and response.
 	MaxMessage = 64 << 10
 	// stopGrace is how long Serve waits for calls in flight when it stops.
@@ -247,12 +250,30 @@ func (s *server) Act(ctx context.Context, req *pb.ActRequest) (*pb.ActResponse, 
 // made with mode 0700 and the socket with 0600: only root on the node,
 // which the agent is, can call the plugin.
 func Serve(ctx context.Context, p *Plugin, dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	return ServeGroup(ctx, p, dir, -1)
+}
+
+// ServeGroup is Serve for a caller that is not root, such as the
+// controller: with gid 0 or more, the directory gets that group and mode
+// 0750 and the socket mode 0660, so members of the group can call the
+// plugin. The plugin needs no capability for it when it runs as root with
+// gid as its group: the owner of a file may give it a group it is in.
+func ServeGroup(ctx context.Context, p *Plugin, dir string, gid int) error {
+	dirMode, sockMode := os.FileMode(0o700), os.FileMode(0o600)
+	if gid >= 0 {
+		dirMode, sockMode = 0o750, 0o660
+	}
+	if err := os.MkdirAll(dir, dirMode); err != nil {
 		return fmt.Errorf("making %s: %w", dir, err)
 	}
 	// A hostPath of type DirectoryOrCreate is made with 0755.
-	if err := os.Chmod(dir, 0o700); err != nil {
+	if err := os.Chmod(dir, dirMode); err != nil {
 		return fmt.Errorf("chmod %s: %w", dir, err)
+	}
+	if gid >= 0 {
+		if err := os.Chown(dir, -1, gid); err != nil {
+			return fmt.Errorf("chown %s to group %d: %w", dir, gid, err)
+		}
 	}
 	path := SocketPath(dir, p.Name)
 	// A socket left by an earlier run would make Listen fail.
@@ -266,9 +287,15 @@ func Serve(ctx context.Context, p *Plugin, dir string) error {
 		return fmt.Errorf("listening on %s: %w", path, err)
 	}
 	defer func() { _ = os.Remove(path) }()
-	if err := os.Chmod(path, 0o600); err != nil {
+	if err := os.Chmod(path, sockMode); err != nil {
 		_ = l.Close()
 		return fmt.Errorf("chmod %s: %w", path, err)
+	}
+	if gid >= 0 {
+		if err := os.Chown(path, -1, gid); err != nil {
+			_ = l.Close()
+			return fmt.Errorf("chown %s to group %d: %w", path, gid, err)
+		}
 	}
 	srv := grpc.NewServer(grpc.MaxRecvMsgSize(MaxMessage), grpc.MaxSendMsgSize(MaxMessage))
 	pb.RegisterPluginServer(srv, p.Server())

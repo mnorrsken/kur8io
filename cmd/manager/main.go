@@ -45,7 +45,9 @@ import (
 	"github.com/mnorrsken/kur8io/internal/engine"
 	"github.com/mnorrsken/kur8io/internal/metrics"
 	"github.com/mnorrsken/kur8io/internal/notify"
+	"github.com/mnorrsken/kur8io/internal/pluginclient"
 	"github.com/mnorrsken/kur8io/internal/version"
+	"github.com/mnorrsken/kur8io/pkg/plugin/sdk"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -71,6 +73,7 @@ func main() {
 	var enableHTTP2 bool
 	var apiEndpoints string
 	var namespace string
+	var nodeName, clusterPluginDir string
 	var tlsOpts []func(*tls.Config)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
@@ -88,6 +91,10 @@ func main() {
 		"If set, HTTP/2 will be enabled for the metrics server")
 	flag.StringVar(&namespace, "namespace", ownNamespace(),
 		"Kuratio's namespace, where the notification webhook Secret is read.")
+	flag.StringVar(&nodeName, "node-name", os.Getenv("NODE_NAME"),
+		"The node this replica runs on, where it calls the cluster plugins. Empty calls none.")
+	flag.StringVar(&clusterPluginDir, "cluster-plugin-dir", sdk.ClusterSocketDir,
+		"The directory of the cluster plugins' sockets on the node.")
 	flag.StringVar(&apiEndpoints, "api-endpoints", "",
 		"API server endpoints (host:port, comma-separated) tried in order instead of the kubernetes Service. "+
 			"\"local\" stands for the API server on this node (127.0.0.1:6443). Empty uses the in-cluster config.")
@@ -211,6 +218,19 @@ func main() {
 		},
 	})
 
+	// Cluster plugins, such as a storage backend's, on this replica's node.
+	var clusterPlugins *pluginclient.Registry
+	if nodeName != "" {
+		clusterPlugins = &pluginclient.Registry{Dir: clusterPluginDir, NodeName: nodeName,
+			Scope: kur8iov1alpha1.PluginScopeCluster}
+		defer clusterPlugins.Close()
+		if err := mgr.Add(&controller.ClusterPluginReporter{Client: mgr.GetClient(), Plugins: clusterPlugins,
+			NodeName: nodeName}); err != nil {
+			setupLog.Error(err, "Failed to add the cluster plugin reporter")
+			os.Exit(1)
+		}
+	}
+
 	if err := (&controller.CheckReconciler{
 		Client:     mgr.GetClient(),
 		Scheme:     mgr.GetScheme(),
@@ -220,6 +240,7 @@ func main() {
 		Clock:      clk,
 		Recorder:   recorder,
 		Namespace:  namespace,
+		Plugins:    clusterPlugins,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "check")
 		os.Exit(1)
@@ -251,6 +272,7 @@ func main() {
 		Actions:   &actions.Executor{Client: mgr.GetClient(), Reader: mgr.GetAPIReader()},
 		Clock:     clk,
 		Recorder:  recorder,
+		Plugins:   clusterPlugins,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "remediation")
 		os.Exit(1)

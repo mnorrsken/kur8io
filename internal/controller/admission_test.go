@@ -119,5 +119,23 @@ var _ = Describe("Agent admission policy", func() {
 		By("the controller is not limited")
 		Expect(k8sClient.Create(ctx, other)).To(Succeed())
 		DeferCleanup(k8sClient.Delete, ctx, other)
+
+		By("in the Policy status it writes its own node's node plugins, not the cluster plugins there")
+		pol := validPolicy()
+		create(ctx, pol)
+		pol.Status.Plugins = []kur8iov1alpha1.PluginStatus{
+			{Name: "ceph", Node: testNode, Scope: kur8iov1alpha1.PluginScopeCluster, Version: "v1"},
+			{Name: pluginCilium, Node: "worker-7", Scope: kur8iov1alpha1.PluginScopeNode},
+		}
+		Expect(k8sClient.Status().Update(ctx, pol)).To(Succeed())
+		pol.Status.Plugins = append(pol.Status.Plugins,
+			kur8iov1alpha1.PluginStatus{Name: pluginCilium, Node: testNode, Scope: kur8iov1alpha1.PluginScopeNode})
+		Expect(ac.Status().Update(ctx, pol)).To(Succeed())
+		pol.Status.Plugins[0].Version = "v2"
+		Expect(ac.Status().Update(ctx, pol)).To(MatchError(ContainSubstring("may only change its own node")))
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(pol), pol)).To(Succeed())
+		pol.Status.Plugins = append(pol.Status.Plugins,
+			kur8iov1alpha1.PluginStatus{Name: "store", Node: testNode, Scope: kur8iov1alpha1.PluginScopeCluster})
+		Expect(ac.Status().Update(ctx, pol)).To(MatchError(ContainSubstring("may only change its own node")))
 	})
 })

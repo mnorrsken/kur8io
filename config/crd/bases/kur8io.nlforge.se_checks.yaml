@@ -455,8 +455,9 @@ spec:
                       rule: '!has(self.dnsServer) || self.probe == ''DNS'''
                   plugin:
                     description: |-
-                      plugin selects the plugin probe the node agent calls. The node is the
-                      target of any incident.
+                      plugin selects the plugin probe to call. With scope Node the node
+                      agent calls it and the node is the target of any incident; with scope
+                      Cluster the controller calls it and the probe names the targets.
                     properties:
                       nodeSelector:
                         description: nodeSelector limits the nodes that run the probe.
@@ -523,6 +524,15 @@ spec:
                         description: probe of the plugin to run.
                         pattern: ^[A-Za-z][A-Za-z0-9]{0,62}$
                         type: string
+                      scope:
+                        default: Node
+                        description: |-
+                          scope is Node (the node agent calls the plugin) or Cluster (the
+                          controller does).
+                        enum:
+                        - Node
+                        - Cluster
+                        type: string
                       timeout:
                         default: 10s
                         description: timeout of one call.
@@ -535,6 +545,9 @@ spec:
                     - plugin
                     - probe
                     type: object
+                    x-kubernetes-validations:
+                    - message: nodeSelector is for scope Node only
+                      rule: '!has(self.scope) || self.scope == ''Node'' || !has(self.nodeSelector)'
                   type:
                     description: |-
                       type is Kubernetes (the controller reads API objects), Node (the node

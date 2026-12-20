@@ -19,7 +19,11 @@ package sdk_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -133,5 +137,46 @@ func TestPlugin(t *testing.T) {
 	a, err = c.Act(ctx, &pb.ActRequest{Action: actionFix, Target: node, Remediation: "r", Step: "s"})
 	if err != nil || a.GetMessage() != "fixed n1 for r/s" {
 		t.Fatalf("act: %v %v", a, err)
+	}
+}
+
+func TestServeGroup(t *testing.T) {
+	dir, err := os.MkdirTemp("", "kg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sockets := filepath.Join(dir, "s")
+	gid := os.Getgid()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- sdk.ServeGroup(ctx, testPlugin(), sockets, gid) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+	path := sdk.SocketPath(sockets, "demo")
+	deadline := time.Now().Add(5 * time.Second)
+	var fi os.FileInfo
+	for {
+		if fi, err = os.Stat(path); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no socket: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if fi.Mode().Perm() != 0o660 || fi.Sys().(*syscall.Stat_t).Gid != uint32(gid) {
+		t.Fatalf("socket: %v gid %d", fi.Mode(), fi.Sys().(*syscall.Stat_t).Gid)
+	}
+	di, err := os.Stat(sockets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if di.Mode().Perm() != 0o750 || di.Sys().(*syscall.Stat_t).Gid != uint32(gid) {
+		t.Fatalf("directory: %v gid %d", di.Mode(), di.Sys().(*syscall.Stat_t).Gid)
 	}
 }

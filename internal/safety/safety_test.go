@@ -128,6 +128,15 @@ func TestCheck(t *testing.T) {
 			usePlugin(in, kur8iov1alpha1.RiskLow)
 			in.Policy.Status.Plugins = nil
 		}, Wait, ReasonAwaitingApproval, time.Time{}},
+		{"cluster plugin action declared low only by a node agent counts as high", func(in *Input) {
+			usePlugin(in, kur8iov1alpha1.RiskLow)
+			in.Runbook.Spec.Steps[0].Action.Plugin.Scope = kur8iov1alpha1.PluginScopeCluster
+		}, Wait, ReasonAwaitingApproval, time.Time{}},
+		{"cluster plugin action declared low by a controller replica proceeds", func(in *Input) {
+			usePlugin(in, kur8iov1alpha1.RiskLow)
+			in.Runbook.Spec.Steps[0].Action.Plugin.Scope = kur8iov1alpha1.PluginScopeCluster
+			in.Policy.Status.Plugins[0].Scope = kur8iov1alpha1.PluginScopeCluster
+		}, Proceed, "", time.Time{}},
 		{"FreeMemory on a control-plane node needs no quorum", func(in *Input) {
 			in.Node.Labels = map[string]string{"node-role.kubernetes.io/control-plane": ""}
 			in.ControlPlane = &Quorum{Members: 1}

@@ -38,12 +38,12 @@ import (
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/agent/journal"
 	"github.com/mnorrsken/kur8io/internal/agent/nodeops"
-	"github.com/mnorrsken/kur8io/internal/agent/plugins"
 	"github.com/mnorrsken/kur8io/internal/agent/probe"
 	"github.com/mnorrsken/kur8io/internal/agent/store"
 	"github.com/mnorrsken/kur8io/internal/engine"
 	"github.com/mnorrsken/kur8io/internal/incident"
 	"github.com/mnorrsken/kur8io/internal/metrics"
+	"github.com/mnorrsken/kur8io/internal/pluginclient"
 )
 
 // syncState is whether the last write to the API worked.
@@ -73,7 +73,7 @@ type Runner struct {
 	// Ops runs node actions offline.
 	Ops *nodeops.Ops
 	// Plugins calls the plugin probes of checks with a Plugin source.
-	Plugins *plugins.Registry
+	Plugins *pluginclient.Registry
 	Journal *journal.Journal
 	Clock   clock.PassiveClock
 
@@ -181,6 +181,9 @@ func applies(c *kur8iov1alpha1.Check, node *corev1.Node, pol *kur8iov1alpha1.Pol
 	switch src := c.Spec.Source; {
 	case src.Node != nil:
 		sel = src.Node.NodeSelector
+	case src.Plugin != nil && src.Plugin.Scope == kur8iov1alpha1.PluginScopeCluster:
+		// The controller runs it.
+		return false
 	case src.Plugin != nil:
 		if pol == nil || !slices.ContainsFunc(pol.Spec.Plugins, func(p kur8iov1alpha1.PluginPolicy) bool {
 			return p.Name == src.Plugin.Plugin

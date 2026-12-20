@@ -41,11 +41,13 @@ type pluginCall struct {
 	plugin kur8iov1alpha1.PluginName
 	call   kur8iov1alpha1.PluginCall
 	action bool
+	// cluster is true for a plugin with scope Cluster.
+	cluster bool
 }
 
 func checkPluginCalls(spec *kur8iov1alpha1.CheckSpec) []pluginCall {
 	if p := spec.Source.Plugin; spec.Source.Type == kur8iov1alpha1.SourcePlugin && p != nil {
-		return []pluginCall{{plugin: p.Plugin, call: p.Probe}}
+		return []pluginCall{{plugin: p.Plugin, call: p.Probe, cluster: p.Scope == kur8iov1alpha1.PluginScopeCluster}}
 	}
 	return nil
 }
@@ -54,7 +56,8 @@ func runbookPluginCalls(spec *kur8iov1alpha1.RunbookSpec) []pluginCall {
 	var out []pluginCall
 	for _, s := range spec.Steps {
 		if a := s.Action.Plugin; s.Action.Type == kur8iov1alpha1.ActionPlugin && a != nil {
-			out = append(out, pluginCall{plugin: a.Plugin, call: a.Action, action: true})
+			out = append(out, pluginCall{plugin: a.Plugin, call: a.Action, action: true,
+				cluster: a.Scope == kur8iov1alpha1.PluginScopeCluster})
 		}
 	}
 	return out
@@ -64,14 +67,19 @@ func runbookPluginCalls(spec *kur8iov1alpha1.RunbookSpec) []pluginCall {
 const callProbe = "probe"
 
 // pluginProblem says why a call cannot be made on any node, or "" when at
-// least one node agent found the plugin with it.
+// least one node agent (for a cluster plugin: one controller replica)
+// found the plugin with it.
 func pluginProblem(pol *kur8iov1alpha1.Policy, c pluginCall) string {
 	what := callProbe
 	if c.action {
 		what = "action"
 	}
+	who := "node agent"
+	if c.cluster {
+		who = "controller replica"
+	}
 	if pol == nil {
-		return fmt.Sprintf("there is no Policy, so no node agent calls plugin %s", c.plugin)
+		return fmt.Sprintf("there is no Policy, so no %s calls plugin %s", who, c.plugin)
 	}
 	i := slices.IndexFunc(pol.Spec.Plugins, func(p kur8iov1alpha1.PluginPolicy) bool { return p.Name == c.plugin })
 	switch {
@@ -83,7 +91,7 @@ func pluginProblem(pol *kur8iov1alpha1.Policy, c pluginCall) string {
 	var lastErr string
 	nodes := 0
 	for _, st := range pol.Status.Plugins {
-		if st.Name != c.plugin {
+		if st.Name != c.plugin || (st.Scope == kur8iov1alpha1.PluginScopeCluster) != c.cluster {
 			continue
 		}
 		nodes++
@@ -101,7 +109,7 @@ func pluginProblem(pol *kur8iov1alpha1.Policy, c pluginCall) string {
 		lastErr = fmt.Sprintf("plugin %s %s has no %s %s", c.plugin, st.Version, what, c.call)
 	}
 	if nodes == 0 {
-		return fmt.Sprintf("no node agent has found plugin %s", c.plugin)
+		return fmt.Sprintf("no %s has found plugin %s", who, c.plugin)
 	}
 	return lastErr
 }
@@ -119,7 +127,7 @@ func setPlugins(conds *[]metav1.Condition, generation int64, pol *kur8iov1alpha1
 		}
 	}
 	c := metav1.Condition{Type: kur8iov1alpha1.ConditionPlugins, Status: metav1.ConditionTrue,
-		Reason: ReasonPluginFound, Message: "a node agent found every plugin call", ObservedGeneration: generation}
+		Reason: ReasonPluginFound, Message: "every plugin call was found", ObservedGeneration: generation}
 	if len(problems) > 0 {
 		c.Status, c.Reason = metav1.ConditionFalse, ReasonPluginMissing
 		c.Message = cut(strings.Join(problems, "; "), maxConditionMessage)

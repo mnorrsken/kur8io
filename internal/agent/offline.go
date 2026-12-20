@@ -250,7 +250,7 @@ func names(rbs []*kur8iov1alpha1.Runbook) string {
 // offlineStep runs one node action, journaled before and after like a step
 // from a Remediation.
 func (r *Runner) offlineStep(ctx context.Context, uid, runbook string, s *kur8iov1alpha1.Step) (string, error) {
-	if !actions.NodeSide(s.Action.Type) {
+	if !actions.NodeSide(s.Action) {
 		return "", fmt.Errorf("type %s cannot run offline", s.Action.Type)
 	}
 	ctx, cancel := context.WithTimeout(ctx, actions.StepTimeout(s))

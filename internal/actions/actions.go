@@ -99,9 +99,13 @@ func StepTimeout(s *kur8iov1alpha1.Step) time.Duration {
 	return DefaultStepTimeout
 }
 
-// NodeSide reports whether the node agent runs the action.
-func NodeSide(t kur8iov1alpha1.ActionType) bool {
-	switch t {
+// NodeSide reports whether the node agent runs the action. A plugin action
+// with scope Cluster runs in the controller.
+func NodeSide(a kur8iov1alpha1.Action) bool {
+	if a.Type == kur8iov1alpha1.ActionPlugin && a.Plugin != nil && a.Plugin.Scope == kur8iov1alpha1.PluginScopeCluster {
+		return false
+	}
+	switch a.Type {
 	case kur8iov1alpha1.ActionRestartSystemdUnit, kur8iov1alpha1.ActionFreeMemory, kur8iov1alpha1.ActionRebootNode,
 		kur8iov1alpha1.ActionRestartStaticPod, kur8iov1alpha1.ActionEtcdDefragment,
 		kur8iov1alpha1.ActionReleaseStaleIPs, kur8iov1alpha1.ActionPlugin:
