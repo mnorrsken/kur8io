@@ -78,7 +78,10 @@ func TestKubeProxyRulesFlushed(t *testing.T) {
 		needTopology(t, "basic")
 	}
 	defer dump(t)
-	serviceAnswers(ctx, t, node, true, time.Minute)
+	// kube-proxy writes all its rules again once an hour, which would end the
+	// fault before Kuratio acts. Restart it first, so that is an hour away.
+	restartKubeProxy(node)
+	serviceAnswers(ctx, t, node, true, 2*time.Minute)
 
 	nodeExec(t, node, "iptables", "-t", "nat", "-F", "KUBE-SERVICES")
 	flushed := time.Now()
@@ -86,11 +89,7 @@ func TestKubeProxyRulesFlushed(t *testing.T) {
 		if code, _ := serviceCode(ctx, node); code != "" && code != "000" {
 			return
 		}
-		if env.Topology == topologyK3s {
-			_, _ = onNode(node, "systemctl", "restart", "k3s-agent")
-		} else {
-			_, _ = onNode(node, "sh", "-c", "crictl stop $(crictl ps --name kube-proxy -q)")
-		}
+		restartKubeProxy(node)
 	})
 	serviceAnswers(ctx, t, node, false, 30*time.Second)
 
@@ -100,4 +99,14 @@ func TestKubeProxyRulesFlushed(t *testing.T) {
 		t.Fatalf("runbook %s ran; want %s", rem.Spec.RunbookRef, runbook)
 	}
 	serviceAnswers(ctx, t, node, true, time.Minute)
+}
+
+// restartKubeProxy restarts kube-proxy on a node: its container on kind (the
+// kubelet starts it again), k3s-agent on k3s.
+func restartKubeProxy(node string) {
+	if env.Topology == topologyK3s {
+		_, _ = onNode(node, "systemctl", "restart", "k3s-agent")
+		return
+	}
+	_, _ = onNode(node, "sh", "-c", "crictl stop $(crictl ps --name kube-proxy -q)")
 }

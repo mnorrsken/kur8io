@@ -117,8 +117,14 @@ func startServer(ctx context.Context, t *testing.T) []byte {
 							Name: serverName, Image: getenv("FAULT_SERVER_IMG", "kur8io-fault-server:dev"),
 							ImagePullPolicy: corev1.PullNever,
 							Ports:           []corev1.ContainerPort{{ContainerPort: 8443}},
-							ReadinessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{
-								Path: "/healthz", Port: intstr.FromInt32(8443), Scheme: corev1.URISchemeHTTPS}}, PeriodSeconds: 2},
+							// A TCP probe: a frozen process still takes connections
+							// (the kernel accepts them), so the pod stays ready and
+							// in the endpoints while it does not answer, the fault
+							// these tests model. An HTTP probe would take it out of
+							// the endpoints, and the APIService would report
+							// MissingEndpoints, which goes to a human.
+							ReadinessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{
+								Port: intstr.FromInt32(8443)}}, PeriodSeconds: 2},
 							VolumeMounts: []corev1.VolumeMount{{Name: "tls", MountPath: "/tls", ReadOnly: true}},
 						}},
 						Volumes: []corev1.Volume{{Name: "tls", VolumeSource: corev1.VolumeSource{
