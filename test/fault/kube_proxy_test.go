@@ -64,11 +64,13 @@ func serviceAnswers(ctx context.Context, t *testing.T, node string, want bool, t
 	})
 }
 
-// TestKubeProxyRulesFlushed: kube-proxy's service rules on a worker are
-// flushed. kube-proxy in iptables mode writes only what changes, so it does
-// not put them back, and the node cannot reach any Service. Kuratio must
-// restart kube-proxy on that node (kind: its pod; k3s: k3s-agent), which
-// writes the rules again.
+// TestKubeProxyRulesFlushed: kube-proxy's rules for the kubernetes Service on
+// a worker are flushed. kube-proxy in iptables mode writes only what changes,
+// so it does not put them back, and the node cannot reach the API through the
+// Service. Kuratio must restart kube-proxy on that node (kind: its pod; k3s:
+// k3s-agent), which writes the rules again. The test flushes the Service's own
+// chain, not KUBE-SERVICES: kube-proxy writes that one on every sync, which
+// any endpoint change in the cluster starts.
 func TestKubeProxyRulesFlushed(t *testing.T) {
 	ctx := context.Background()
 	node, runbook := env.Cluster+"-worker", "kube-proxy-restart-pod"
@@ -80,16 +82,18 @@ func TestKubeProxyRulesFlushed(t *testing.T) {
 	defer dump(t)
 	// kube-proxy writes all its rules again once an hour, which would end the
 	// fault before Kuratio acts. Restart it first, so that is an hour away.
-	restartKubeProxy(node)
-	serviceAnswers(ctx, t, node, true, 2*time.Minute)
+	restartKubeProxy(t, node)
+	serviceAnswers(ctx, t, node, true, time.Minute)
 
-	nodeExec(t, node, "iptables", "-t", "nat", "-F", "KUBE-SERVICES")
+	chain := strings.TrimSpace(nodeExec(t, node, "sh", "-c",
+		"iptables -t nat -S KUBE-SERVICES | grep 'default/kubernetes:https cluster IP' | grep -o 'KUBE-SVC-[A-Z0-9]*'"))
+	nodeExec(t, node, "iptables", "-t", "nat", "-F", chain)
 	flushed := time.Now()
 	t.Cleanup(func() {
 		if code, _ := serviceCode(ctx, node); code != "" && code != "000" {
 			return
 		}
-		restartKubeProxy(node)
+		restartKubeProxy(t, node)
 	})
 	serviceAnswers(ctx, t, node, false, 30*time.Second)
 
@@ -102,11 +106,26 @@ func TestKubeProxyRulesFlushed(t *testing.T) {
 }
 
 // restartKubeProxy restarts kube-proxy on a node: its container on kind (the
-// kubelet starts it again), k3s-agent on k3s.
-func restartKubeProxy(node string) {
+// kubelet starts it again), k3s-agent on k3s. It waits until the new
+// kube-proxy has written its rules: its healthz answers 200 only after that.
+func restartKubeProxy(t *testing.T, node string) {
+	t.Helper()
+	old := ""
 	if env.Topology == topologyK3s {
 		_, _ = onNode(node, "systemctl", "restart", "k3s-agent")
-		return
+	} else {
+		old, _ = onNode(node, "crictl", "ps", "--name", "kube-proxy", "-q")
+		old = strings.TrimSpace(old)
+		_, _ = onNode(node, "crictl", "stop", old)
 	}
-	_, _ = onNode(node, "sh", "-c", "crictl stop $(crictl ps --name kube-proxy -q)")
+	eventually(t, "kube-proxy restarted and synced on "+node, 2*time.Minute, func() (bool, string) {
+		if env.Topology != topologyK3s {
+			id, _ := onNode(node, "crictl", "ps", "--name", "kube-proxy", "-q")
+			if id = strings.TrimSpace(id); id == "" || id == old {
+				return false, "the old container still runs or none yet"
+			}
+		}
+		out, err := onNode(node, "curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "http://127.0.0.1:10256/healthz")
+		return err == nil && strings.TrimSpace(out) == "200", "healthz " + strings.TrimSpace(out)
+	})
 }
