@@ -8,7 +8,8 @@ Application workloads are out of scope.
 > **Status: pre-alpha.** The API (`kur8io.nlforge.se/v1alpha1`) and the
 > controller and node agent are in place, with built-in rules for the control
 > plane, etcd, kubelet, container runtime, CNI, kube-proxy, DNS and the API
-> machinery (milestone 1), with plugins for Flannel and Cilium. Many of them only detect
+> machinery (milestone 1), with plugins for Flannel and Cilium. Storage rules
+> for any CSI driver are in progress (milestone 2). Many of them only detect
 > and leave the repair to a human. Every domain starts in `observe`, so a new
 > install changes nothing in the cluster.
 
@@ -108,6 +109,17 @@ Application workloads are out of scope.
   asked for its own names. On k3s, expiring certificates are renewed by
   restarting k3s-agent or k3s, also only with approval. kubeadm certificates
   are detect only.
+- **Storage is checked for any CSI driver.** A CSI driver pod (found by its
+  sidecar images) not ready for 5 minutes is restarted, node pods too, unless
+  it is crash-looping. These pods are found from the kubelet's probe and
+  back-off Events, so the cost follows the failing pods, not the cluster size. A pod that cannot mount its volume for 10 minutes is
+  recreated once its node has no other storage incident. A VolumeAttachment
+  whose node has been gone 10 minutes is deleted. A claim that waits 10
+  minutes for a provisioner that gives no answer gets the provisioner's leader
+  pod restarted (found by its leader-election Lease). A provisioner that
+  answers with an error, a driver not registered on a node, an attach that
+  fails, a detach that hangs, and a claim or volume that has been terminating
+  for an hour go to a human.
 
 ## API
 

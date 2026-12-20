@@ -95,6 +95,12 @@ var _ = Describe("CRD validation", func() {
 				Kubernetes: &kur8iov1alpha1.KubernetesSource{APIVersion: "v1", Kind: kindPod, InvolvedObject: true}}
 			return c
 		}(), "involvedObject needs apiVersion v1, kind Event and no aggregate"),
+		Entry("check: getInvolvedObject without involvedObject", func() client.Object {
+			c := validCheck("bad-get-involved")
+			c.Spec.Source = kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourceKubernetes,
+				Kubernetes: &kur8iov1alpha1.KubernetesSource{APIVersion: "v1", Kind: kindEvent, GetInvolvedObject: true}}
+			return c
+		}(), "getInvolvedObject needs involvedObject"),
 		Entry("check: Admission source with a kind it cannot create", func() client.Object {
 			c := validCheck("bad-admission-kind")
 			c.Spec.Source = kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourceAdmission,

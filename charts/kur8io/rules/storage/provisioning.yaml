@@ -1,0 +1,88 @@
+# Built-in rules: claims that are not provisioned.
+#
+# storage-pvc-waiting-for-provisioner: the PV controller has waited more
+# than 10 minutes for an external provisioner to make the claim's volume,
+# and still waits (its ExternalProvisioning Event repeats). A claim with
+# WaitForFirstConsumer is handed over only once a pod uses it, so an
+# unused claim does not count. The provisioner's leader pod, the holder of
+# its leader-election Lease, is restarted, low risk (decided 2026-12-20):
+# a provisioner whose leader hangs answers nothing. The action does nothing
+# when the claim is bound by then, and refuses when the provisioner answered
+# with an error in the last 10 minutes (storage-pvc-provisioning-failed
+# reports that) or has no Lease (no leader election).
+#
+# storage-pvc-provisioning-failed: the provisioner answers, with an error,
+# for 10 minutes (a missing secret, a full pool, a wrong parameter). Detect
+# only: it needs a configuration change.
+#
+# Fault test: test/fault/storage_test.go (kind with the CSI hostpath
+# driver: the provisioner frozen while a claim waits).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: storage-pvc-waiting-for-provisioner
+spec:
+  domain: storage
+  interval: 1m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Event
+      fieldSelector: reason=ExternalProvisioning,involvedObject.kind=PersistentVolumeClaim
+      involvedObject: true
+  # Still repeating, and first sent more than 10 minutes ago.
+  faultWhen: >-
+    has(object.lastTimestamp) && object.lastTimestamp != null &&
+    has(object.firstTimestamp) && object.firstTimestamp != null &&
+    now - timestamp(object.lastTimestamp) < duration('3m') &&
+    now - timestamp(object.firstTimestamp) > duration('10m')
+  evidence:
+    - name: message
+      expression: object.message
+    - name: waiting-since
+      expression: object.firstTimestamp
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: storage-restart-provisioner
+spec:
+  domain: storage
+  diagnosis:
+    name: provisioner-not-answering
+    checks: [storage-pvc-waiting-for-provisioner]
+  risk: low
+  steps:
+    - name: restart-provisioner
+      action:
+        type: RestartProvisioner
+      timeout: 3m
+  # A new leader takes the Lease within its lease duration (15 s by
+  # default) and provisions; the Events stop repeating.
+  verification:
+    delay: 3m
+    retries: 2
+  cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: storage-pvc-provisioning-failed
+spec:
+  domain: storage
+  interval: 1m
+  for: 10m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Event
+      fieldSelector: reason=ProvisioningFailed,involvedObject.kind=PersistentVolumeClaim
+      involvedObject: true
+  faultWhen: >-
+    now - (has(object.lastTimestamp) && object.lastTimestamp != null ?
+    timestamp(object.lastTimestamp) : timestamp(object.eventTime)) < duration('5m')
+  evidence:
+    - name: message
+      expression: object.message

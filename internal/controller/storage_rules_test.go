@@ -1,0 +1,250 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"context"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+	"github.com/mnorrsken/kur8io/internal/engine"
+)
+
+const (
+	csiDriverCheck   = "storage-csi-driver-pod-not-ready"
+	mountCheck       = "storage-mount-failing"
+	unregisteredChk  = "storage-csi-driver-not-registered"
+	vaGoneCheck      = "storage-volumeattachment-node-gone"
+	vaStuckCheck     = "storage-volumeattachment-detach-stuck"
+	pvcWaitingCheck  = "storage-pvc-waiting-for-provisioner"
+	pvcFailedCheck   = "storage-pvc-provisioning-failed"
+	pvcStuckCheck    = "storage-pvc-stuck-terminating"
+	pvStuckCheck     = "storage-pv-stuck-terminating"
+	attachCheck      = "storage-attach-failing"
+	keyLastTimestamp = "lastTimestamp"
+	keyDeletion      = "deletionTimestamp"
+	registrarImage   = "registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.13.0"
+	keyState         = "state"
+	keyIncident      = "incident"
+	keyNodeName      = "nodeName"
+	keySource        = "source"
+	crashLoopBackOff = "CrashLoopBackOff"
+	keyInvolved      = "involved"
+	keyImage         = "image"
+	keyTerminated    = "terminated"
+	keyExitCode      = "exitCode"
+	kindEvent        = "Event"
+	componentKubelet = "kubelet"
+	csiCrashCheck    = "storage-csi-driver-pod-crash-looping"
+	provisionerImage = "registry.k8s.io/sig-storage/csi-provisioner:v5.2.0"
+	keyRestartCount  = "restartCount"
+)
+
+// ago is testT0 minus d, as the API server writes times.
+func ago(d time.Duration) string { return testT0.Add(-d).Format(time.RFC3339) }
+
+var _ = Describe("Built-in storage rules", func() {
+	ctx := context.Background()
+
+	DescribeTable("see their fault",
+		func(check string, input any, want bool) {
+			checks, _ := loadRules()
+			var chk *kur8iov1alpha1.Check
+			for _, c := range checks {
+				if c.Name == check {
+					chk = c
+				}
+			}
+			Expect(chk).NotTo(BeNil())
+			vars := map[string]any{keyNow: testT0, "nodeNames": []string{"w1", "w2"}, keyInvolved: map[string]any{}}
+			switch in := input.(type) {
+			case aboutPod:
+				vars[keyObject], vars[keyInvolved] = in.event, in.pod
+			case map[string]any:
+				vars[keyObject] = in
+			}
+			got, err := newEngine().EvalBool(ctx, engine.KindCheckKubernetes, string(chk.Spec.FaultWhen), vars)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got).To(Equal(want))
+			if !want {
+				return
+			}
+			for _, ev := range chk.Spec.Evidence {
+				_, err := newEngine().EvalEvidence(ctx, engine.KindCheckKubernetes, string(ev.Expression), vars)
+				Expect(err).NotTo(HaveOccurred(), "evidence %s", ev.Name)
+			}
+		},
+		Entry("a CSI node pod not ready for 10 minutes", csiDriverCheck,
+			aboutPod{unhealthy(time.Minute), csiPod(registrarImage, 10*time.Minute, false)}, true),
+		Entry("a CSI pod not ready for 2 minutes", csiDriverCheck,
+			aboutPod{unhealthy(time.Minute), csiPod(registrarImage, 2*time.Minute, false)}, false),
+		Entry("a CSI pod whose last failed probe is old", csiDriverCheck,
+			aboutPod{unhealthy(20 * time.Minute), csiPod(registrarImage, 30*time.Minute, false)}, false),
+		Entry("a pod without a CSI sidecar", csiDriverCheck,
+			aboutPod{unhealthy(time.Minute), csiPod("nginx:1", 10*time.Minute, false)}, false),
+		Entry("a CSI pod that is gone", csiDriverCheck, aboutPod{unhealthy(time.Minute), map[string]any{}}, false),
+		Entry("a CSI pod not ready in a crash loop: the other check", csiDriverCheck,
+			aboutPod{unhealthy(time.Minute), csiPod(provisionerImage, 10*time.Minute, true)}, false),
+		Entry("a CSI controller pod in a crash loop", csiCrashCheck,
+			aboutPod{backOff(time.Minute), csiPod(provisionerImage, 10*time.Minute, true)}, true),
+		Entry("a CSI pod between two restarts of a crash loop", csiCrashCheck,
+			aboutPod{backOff(time.Minute), csiPod(provisionerImage, 10*time.Minute, false)}, true),
+		Entry("a CSI pod back from a crash loop", csiCrashCheck,
+			aboutPod{backOff(20 * time.Minute), csiPod(provisionerImage, 10*time.Minute, false)}, false),
+		Entry("a CSI pod not ready between two restarts: the other check", csiDriverCheck, aboutPod{unhealthy(time.Minute),
+			func() map[string]any {
+				p := csiPod(provisionerImage, 10*time.Minute, false)
+				cs := p[podStatus].(map[string]any)[keyContainerStatuses].([]any)[0].(map[string]any)
+				cs["lastState"].(map[string]any)[keyTerminated].(map[string]any)["finishedAt"] = ago(2 * time.Minute)
+				return p
+			}()}, false),
+		Entry("a CSI pod that cannot pull its image", csiCrashCheck, aboutPod{func() map[string]any {
+			ev := backOff(time.Minute)
+			ev[keyMessage] = "Back-off pulling image \"x\""
+			return ev
+		}(), csiPod(provisionerImage, 10*time.Minute, true)}, false),
+		Entry("a recent FailedMount", mountCheck, recentEvent(time.Minute), true),
+		Entry("an old FailedMount", mountCheck, recentEvent(10*time.Minute), false),
+		Entry("a recent FailedMount of a driver not registered", unregisteredChk, notRegisteredEvent(time.Minute), true),
+		Entry("an old FailedMount of a driver not registered", unregisteredChk, notRegisteredEvent(10*time.Minute), false),
+		Entry("a recent FailedMount for another cause", unregisteredChk, recentEvent(time.Minute), false),
+		Entry("a recent FailedAttachVolume", attachCheck, recentEvent(time.Minute), true),
+		Entry("a VolumeAttachment of a gone node", vaGoneCheck, volumeAttachment("gone-1", 0), true),
+		Entry("a VolumeAttachment of a node that exists", vaGoneCheck, volumeAttachment("w1", 0), false),
+		Entry("a VolumeAttachment of a gone node, being deleted", vaGoneCheck, volumeAttachment("gone-1", time.Minute), false),
+		Entry("a VolumeAttachment deleted 20 minutes ago", vaStuckCheck, volumeAttachment("w1", 20*time.Minute), true),
+		Entry("a VolumeAttachment deleted 5 minutes ago", vaStuckCheck, volumeAttachment("w1", 5*time.Minute), false),
+		Entry("a VolumeAttachment not deleted", vaStuckCheck, volumeAttachment("w1", 0), false),
+		Entry("a claim waiting 20 minutes, still", pvcWaitingCheck, waitingEvent(20*time.Minute, time.Minute), true),
+		Entry("a claim waiting 5 minutes", pvcWaitingCheck, waitingEvent(5*time.Minute, time.Minute), false),
+		Entry("a claim no longer waiting", pvcWaitingCheck, waitingEvent(20*time.Minute, 5*time.Minute), false),
+		Entry("a recent ProvisioningFailed", pvcFailedCheck, recentEvent(time.Minute), true),
+		Entry("a claim deleted 2 hours ago", pvcStuckCheck, deleted(2*time.Hour), true),
+		Entry("a claim deleted 10 minutes ago", pvcStuckCheck, deleted(10*time.Minute), false),
+		Entry("a claim not deleted", pvcStuckCheck, deleted(0), false),
+		Entry("a volume deleted 2 hours ago", pvStuckCheck, deleted(2*time.Hour), true),
+		Entry("a volume deleted 10 minutes ago", pvStuckCheck, deleted(10*time.Minute), false),
+	)
+
+	It("repairs only what the decisions allow", func() {
+		_, runbooks := loadRules()
+		byCheck := map[string]*kur8iov1alpha1.Runbook{}
+		for _, rb := range runbooks {
+			if rb.Spec.Domain != "storage" {
+				continue
+			}
+			Expect(rb.Spec.Risk).To(Equal(kur8iov1alpha1.RiskLow), "runbook %s", rb.Name)
+			for _, c := range rb.Spec.Diagnosis.Checks {
+				byCheck[c] = rb
+			}
+		}
+		Expect(byCheck).To(HaveLen(4))
+		Expect(byCheck[csiDriverCheck].Spec.Steps[0].Action.Type).To(Equal(kur8iov1alpha1.ActionRestartPod))
+		Expect(byCheck[mountCheck].Spec.Steps[0].Action.Type).To(Equal(kur8iov1alpha1.ActionRestartPod))
+		Expect(byCheck[vaGoneCheck].Spec.Steps[0].Action.Type).To(Equal(kur8iov1alpha1.ActionDeleteVolumeAttachment))
+		Expect(byCheck[pvcWaitingCheck].Spec.Steps[0].Action.Type).To(Equal(kur8iov1alpha1.ActionRestartProvisioner))
+
+		By("a driver pod in a crash loop is not restarted")
+		when := string(byCheck[csiDriverCheck].Spec.Diagnosis.When)
+		for crash, want := range map[string]bool{"false": true, valueTrue: false} {
+			got, err := newEngine().EvalBool(ctx, engine.KindDiagnosis, when, map[string]any{
+				keyIncident: map[string]any{}, "evidence": map[string]string{"crash-loop": crash}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got).To(Equal(want), "crash-loop %s", crash)
+		}
+	})
+})
+
+// aboutPod is an Event and the live pod it is about, for getInvolvedObject
+// checks.
+type aboutPod struct{ event, pod map[string]any }
+
+// unhealthy is a failed readiness probe's Event, last sent age ago.
+func unhealthy(age time.Duration) map[string]any {
+	return map[string]any{keyMetadata: map[string]any{keyName: "ev"}, keyLastTimestamp: ago(age),
+		keyMessage: "Readiness probe failed: HTTP probe failed with statuscode: 500"}
+}
+
+// backOff is a crash loop's Event, last sent age ago.
+func backOff(age time.Duration) map[string]any {
+	return map[string]any{keyMetadata: map[string]any{keyName: "ev"}, keyLastTimestamp: ago(age),
+		keyMessage: "Back-off restarting failed container c in pod csi-node-abc_csi(1234)"}
+}
+
+// csiPod is a running pod with one container of image, not ready for
+// notReady, its container in a crash loop or running.
+func csiPod(image string, notReady time.Duration, crashLoop bool) map[string]any {
+	state := map[string]any{keyRunning: map[string]any{"startedAt": ago(time.Hour)}}
+	if crashLoop {
+		state = map[string]any{"waiting": map[string]any{keyReason: crashLoopBackOff}}
+	}
+	return map[string]any{
+		keyMetadata: map[string]any{keyName: "csi-node-abc", keyNamespace: "csi"},
+		keySpec:     map[string]any{keyNodeName: "w1", "containers": []any{map[string]any{keyName: "c", keyImage: image}}},
+		podStatus: map[string]any{"phase": "Running",
+			keyConditions: []any{map[string]any{keyType: "Ready", podStatus: "False", "lastTransitionTime": ago(notReady)}},
+			keyContainerStatuses: []any{map[string]any{keyName: "c", "ready": false, keyRestartCount: int64(4),
+				keyState: state, "lastState": map[string]any{keyTerminated: map[string]any{keyReason: "Error",
+					keyExitCode: int64(1)}}}}},
+	}
+}
+
+// recentEvent is an Event a kubelet last sent age ago.
+func recentEvent(age time.Duration) map[string]any {
+	return map[string]any{keyMetadata: map[string]any{keyName: "ev"}, keyLastTimestamp: ago(age),
+		keyMessage: "MountVolume.SetUp failed", keySource: map[string]any{"host": "w1"}}
+}
+
+// notRegisteredEvent is a FailedMount Event, sent age ago, for a driver
+// the kubelet does not know.
+func notRegisteredEvent(age time.Duration) map[string]any {
+	ev := recentEvent(age)
+	ev[keyMessage] = "MountVolume.MountDevice failed for volume \"pv-1\" : kubernetes.io/csi: attacher.MountDevice " +
+		"failed to create newCsiDriverClient: driver name fault.example not found in the list of registered CSI drivers"
+	return ev
+}
+
+// waitingEvent is an ExternalProvisioning Event first sent first ago and
+// last sent last ago.
+func waitingEvent(first, last time.Duration) map[string]any {
+	return map[string]any{keyMetadata: map[string]any{keyName: "ev"}, "firstTimestamp": ago(first),
+		keyLastTimestamp: ago(last), keyMessage: "Waiting for a volume to be created"}
+}
+
+// volumeAttachment names node; deletedAgo above zero marks it deleted then.
+func volumeAttachment(node string, deletedAgo time.Duration) map[string]any {
+	md := map[string]any{keyName: "csi-abc"}
+	if deletedAgo > 0 {
+		md[keyDeletion] = ago(deletedAgo)
+		md["finalizers"] = []any{"external-attacher/hostpath-csi-k8s-io"}
+	}
+	return map[string]any{keyMetadata: md, keySpec: map[string]any{keyNodeName: node,
+		"attacher": "hostpath.csi.k8s.io", "source": map[string]any{"persistentVolumeName": "pv-1"}}}
+}
+
+// deleted is a claim or volume deleted since ago; zero means not deleted.
+func deleted(since time.Duration) map[string]any {
+	md := map[string]any{keyName: "data", "finalizers": []any{"kubernetes.io/pvc-protection"}}
+	if since > 0 {
+		md[keyDeletion] = ago(since)
+	}
+	return map[string]any{keyMetadata: md, keySpec: map[string]any{
+		"claimRef": map[string]any{keyNamespace: "app", keyName: "data"}}}
+}

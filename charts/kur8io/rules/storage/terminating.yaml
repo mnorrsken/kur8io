@@ -1,0 +1,55 @@
+# Built-in rules: claims and volumes stuck in deletion for an hour.
+#
+# A PersistentVolumeClaim waits on kubernetes.io/pvc-protection while a pod
+# still uses it, a PersistentVolume on kubernetes.io/pv-protection while a
+# claim is bound to it, and on the provisioner's finalizer until the
+# backend deleted the volume. An hour is long for any of them. Detect
+# only: removing a finalizer is never automatic, and the evidence names
+# the finalizers left.
+#
+# Fault test: test/fault/storage_test.go (kind: a claim and a volume held
+# by a finalizer of the test's own, then deleted). The API server sets the
+# deletion time, so the test cannot date it an hour back: it runs a copy of
+# each check with 1 minute in place of the hour.
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: storage-pvc-stuck-terminating
+spec:
+  domain: storage
+  interval: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+  faultWhen: >-
+    has(object.metadata.deletionTimestamp) &&
+    now - timestamp(object.metadata.deletionTimestamp) > duration('1h')
+  evidence:
+    - name: finalizers
+      expression: "has(object.metadata.finalizers) ? object.metadata.finalizers.join(', ') : ''"
+    - name: deleted-at
+      expression: object.metadata.deletionTimestamp
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: storage-pv-stuck-terminating
+spec:
+  domain: storage
+  interval: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: PersistentVolume
+  faultWhen: >-
+    has(object.metadata.deletionTimestamp) &&
+    now - timestamp(object.metadata.deletionTimestamp) > duration('1h')
+  evidence:
+    - name: finalizers
+      expression: "has(object.metadata.finalizers) ? object.metadata.finalizers.join(', ') : ''"
+    - name: claim
+      expression: >-
+        has(object.spec.claimRef) ? object.spec.claimRef.namespace + '/' + object.spec.claimRef.name : ''

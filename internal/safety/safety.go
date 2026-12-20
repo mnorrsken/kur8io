@@ -533,7 +533,11 @@ func changesDesiredState(a kur8iov1alpha1.ActionType) bool {
 		kur8iov1alpha1.ActionEtcdDefragment, kur8iov1alpha1.ActionReleaseStaleIPs, kur8iov1alpha1.ActionPlugin,
 		// Deletes the Service's pods, like RestartPod; approves a CSR, which
 		// no GitOps tool or operator manages.
-		kur8iov1alpha1.ActionRestartServicePods, kur8iov1alpha1.ActionApproveKubeletServingCSR:
+		kur8iov1alpha1.ActionRestartServicePods, kur8iov1alpha1.ActionApproveKubeletServingCSR,
+		// Deletes a provisioner's leader pod, like RestartPod; deletes the
+		// VolumeAttachment of a Node that is gone: no one declares it, the
+		// attach-detach controller makes it for a node.
+		kur8iov1alpha1.ActionRestartProvisioner, kur8iov1alpha1.ActionDeleteVolumeAttachment:
 		return false
 	default:
 		// RolloutRestart, Cordon, Drain and any action added later.

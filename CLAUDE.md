@@ -87,13 +87,13 @@ bounded, redacted evidence bundle and a notification; then a human acts.
   CoreDNS: the controller probes each pod IP (one incident per pod).
 - CNI: stale host-local IPs are released automatically; MTU is detect-only.
   Maintenance: a cordoned node, or one Ready < 5 min, opens no incident; cordon > 2h is reported.
-- PVC expansion: up to a Policy cap; a max-size annotation sets the PVC's own
-  cap, an opt-out annotation none. Storage tests: kind csi-hostpath, k3s lab Ceph.
+- PVC expansion: up to a Policy cap, or a PVC's max-size annotation; opt-out annotation.
+  CSI, low risk: restart not-ready driver pods (node pods too), delete a VolumeAttachment
+  whose Node is gone 10 min, restart a silent provisioner's leader. Tests: kind, k3s Ceph.
 
 ## Open questions (do not decide these in code)
 
 - Dates and capacity. (Decided: k3s fault tests local, Trivy in CI.)
 
-If work needs one settled, ask. Record decisions on wiki `Kuratio`, then here.
-Record each implementation choice, with its reason, on wiki `Kuratio
-Implementation Notes` in the same step that makes it.
+If work needs one settled, ask. Record decisions on wiki `Kuratio`, then here;
+each implementation choice, with its reason, on `Kuratio Implementation Notes` at once.

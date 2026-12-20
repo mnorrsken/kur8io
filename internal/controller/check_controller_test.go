@@ -27,6 +27,7 @@ import (
 	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	clocktesting "k8s.io/utils/clock/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -365,6 +366,59 @@ var _ = Describe("Check Controller", func() {
 		DeferCleanup(k8sClient.Delete, ctx, &list.Items[0])
 		Expect(list.Items[0].Spec.Target).To(Equal(kur8iov1alpha1.Target{Kind: kindPod, Namespace: ns.Name, Name: "web-1"}))
 		Expect(list.Items[0].Spec.NodeName).To(Equal("w1"))
+	})
+
+	It("gives the live object an Event is about as involved, with getInvolvedObject", func() {
+		ns := &corev1.Namespace{Name: "check-involved"}
+		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
+		pod := func(name string) *corev1.Pod {
+			p := &corev1.Pod{Name: name, Namespace: ns.Name, Labels: map[string]string{"tier": "db"},
+				Spec: corev1.PodSpec{NodeName: "w1", Containers: []corev1.Container{{Name: "c", Image: "db:1"}}}}
+			Expect(k8sClient.Create(ctx, p)).To(Succeed())
+			return p
+		}
+		event := func(name, pod string, uid types.UID) {
+			at := metav1.NewTime(clk.Now().Add(-time.Minute))
+			Expect(k8sClient.Create(ctx, &corev1.Event{Name: name, Namespace: ns.Name,
+				InvolvedObject: corev1.ObjectReference{APIVersion: "v1", Kind: kindPod, Namespace: ns.Name, Name: pod,
+					UID: uid},
+				Reason: "Unhealthy", Message: "Readiness probe failed",
+				Source: corev1.EventSource{Component: componentKubelet, Host: "w1"}, FirstTimestamp: at, LastTimestamp: at,
+				Count: 1, Type: corev1.EventTypeWarning})).To(Succeed())
+		}
+		// db-0: the pod the Event is about. db-1: replaced since, another
+		// UID. db-2: gone.
+		db0, _ := pod("db-0"), pod("db-1")
+		event("db-0.a", "db-0", db0.UID)
+		event("db-1.a", "db-1", "old-uid")
+		event("db-2.a", "db-2", "gone-uid")
+
+		c := &kur8iov1alpha1.Check{
+			Name: "involved-events",
+			Spec: kur8iov1alpha1.CheckSpec{
+				Domain: testDomain,
+				Source: kur8iov1alpha1.CheckSource{
+					Type: kur8iov1alpha1.SourceKubernetes,
+					Kubernetes: &kur8iov1alpha1.KubernetesSource{APIVersion: "v1", Kind: kindEvent, Namespace: ns.Name,
+						FieldSelector: "reason=Unhealthy", InvolvedObject: true, GetInvolvedObject: true},
+				},
+				FaultWhen: "involved.?metadata.?labels.?tier.orValue('') == 'db'",
+				Evidence:  []kur8iov1alpha1.EvidenceRule{{Name: keyImage, Expression: "involved.spec.containers[0].image"}},
+			},
+		}
+		Expect(k8sClient.Create(ctx, c)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, c)
+
+		reconcileCheck(c.Name)
+		Expect(getCheck(c.Name).Status.LastResult).To(Equal(kur8iov1alpha1.CheckFault))
+		var list kur8iov1alpha1.IncidentList
+		Eventually(func() int {
+			Expect(k8sClient.List(ctx, &list, client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
+			return len(list.Items)
+		}).Should(Equal(1))
+		DeferCleanup(k8sClient.Delete, ctx, &list.Items[0])
+		Expect(list.Items[0].Spec.Target).To(Equal(kur8iov1alpha1.Target{Kind: kindPod, Namespace: ns.Name, Name: "db-0"}))
+		Expect(list.Items[0].Status.Evidence).To(ContainElement(kur8iov1alpha1.EvidenceEntry{Name: keyImage, Value: "db:1"}))
 	})
 
 	It("says whether a node agent found a check's plugin probe", func() {

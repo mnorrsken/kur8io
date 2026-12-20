@@ -14,16 +14,19 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      # The basic suite takes about two hours, so it runs in two jobs: the
-      # tests that match the pattern, and all the others.
+      # The basic suite takes about three hours, so it runs in three jobs:
+      # the DNS and API tests, the storage tests, and all the others.
       matrix:
         include:
           - name: test-fault dns-api
             target: test-fault
             args: -run '^Test(CoreDNS|Namespace|Webhook|APIService|APIServerThrottling|PodsNotScheduled)'
+          - name: test-fault storage
+            target: test-fault
+            args: -run '^TestStorage'
           - name: test-fault rest
             target: test-fault
-            args: -skip '^Test(CoreDNS|Namespace|Webhook|APIService|APIServerThrottling|PodsNotScheduled)'
+            args: -skip '^Test(CoreDNS|Namespace|Webhook|APIService|APIServerThrottling|PodsNotScheduled|Storage)'
           - name: test-fault-ha
             target: test-fault-ha
             args: ""

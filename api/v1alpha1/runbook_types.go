@@ -23,7 +23,7 @@ import (
 
 // ActionType is one of the typed action primitives. There is no primitive
 // that runs a free-form command.
-// +kubebuilder:validation:Enum=RestartPod;RolloutRestart;RestartSystemdUnit;Cordon;Drain;FreeMemory;RebootNode;RestartStaticPod;EtcdDefragment;ApproveKubeletServingCSR;RestartServicePods;ReleaseStaleIPs;Plugin
+// +kubebuilder:validation:Enum=RestartPod;RolloutRestart;RestartSystemdUnit;Cordon;Drain;FreeMemory;RebootNode;RestartStaticPod;EtcdDefragment;ApproveKubeletServingCSR;RestartServicePods;ReleaseStaleIPs;Plugin;DeleteVolumeAttachment;RestartProvisioner
 type ActionType string
 
 const (
@@ -59,6 +59,16 @@ const (
 	// ActionPlugin runs an action of a plugin: through the node agent on the
 	// incident's node, or in the controller for a plugin with scope Cluster.
 	ActionPlugin ActionType = "Plugin"
+	// ActionDeleteVolumeAttachment deletes the incident's target, a
+	// VolumeAttachment, when the Node it names no longer exists, so the
+	// volume can attach elsewhere. It never removes a finalizer: one that
+	// is already being deleted is refused.
+	ActionDeleteVolumeAttachment ActionType = "DeleteVolumeAttachment"
+	// ActionRestartProvisioner restarts the leader pod of the external
+	// provisioner that the incident's target, a Pending
+	// PersistentVolumeClaim, waits on: the holder of the provisioner's
+	// leader-election Lease. A claim that is bound needs nothing.
+	ActionRestartProvisioner ActionType = "RestartProvisioner"
 )
 
 // Action is one typed action and its parameters. Only the parameters of the

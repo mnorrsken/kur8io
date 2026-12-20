@@ -359,6 +359,8 @@ spec:
                           - RestartServicePods
                           - ReleaseStaleIPs
                           - Plugin
+                          - DeleteVolumeAttachment
+                          - RestartProvisioner
                           type: string
                       required:
                       - type

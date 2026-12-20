@@ -1,0 +1,70 @@
+# Built-in rule: a pod whose volume does not mount.
+#
+# The kubelet cannot mount a volume of the pod (FailedMount): the driver's
+# node pod is missing or broken ("driver name ... not found in the list of
+# registered CSI drivers"), the backend does not answer, or the volume is
+# attached elsewhere. It keeps retrying with backoff; the Events are about
+# the pod, on the node in their source.host.
+#
+# Mostly the driver's own rule repairs it, and the mount works on the next
+# retry. A pod can stay stuck after the driver is back when the backoff has
+# grown long. Recreate it then, low risk, like the CNI sandbox rule: only a
+# pod a controller owns, only while no other storage incident is open on
+# its node, and only while the pod is still Pending with no container
+# started. Otherwise the remediation stops and is tried again after the
+# cooldown. A volume that never mounts fails verification and opens the
+# circuit breaker; the evidence holds the kubelet's message.
+#
+# Fault test: test/fault/storage_test.go (kind with the CSI hostpath
+# driver: its node pod frozen, a pod with a new volume scheduled there).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: storage-mount-failing
+spec:
+  domain: storage
+  interval: 1m
+  for: 10m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Event
+      fieldSelector: reason=FailedMount,involvedObject.kind=Pod
+      involvedObject: true
+  faultWhen: >-
+    now - (has(object.lastTimestamp) && object.lastTimestamp != null ?
+    timestamp(object.lastTimestamp) : timestamp(object.eventTime)) < duration('5m')
+  evidence:
+    - name: node
+      expression: "has(object.source.host) ? object.source.host : ''"
+    - name: message
+      expression: object.message
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: storage-recreate-pod-mount-failed
+spec:
+  domain: storage
+  diagnosis:
+    name: pod-stuck-on-mount
+    checks: [storage-mount-failing]
+  risk: low
+  steps:
+    - name: recreate-pod
+      preconditions:
+        # The node's storage is healthy: no open storage incident on the
+        # node but those of other pods that do not mount.
+        - "!nodeIncidents.exists(i, i.domain == 'storage' && i.checkRef != 'storage-mount-failing')"
+        - >-
+          has(targetObject.status) && targetObject.status.phase == 'Pending' &&
+          !(has(targetObject.status.containerStatuses) &&
+          targetObject.status.containerStatuses.exists(c, has(c.state.running) || has(c.state.terminated)))
+      action:
+        type: RestartPod
+      timeout: 2m
+  verification:
+    delay: 2m
+    retries: 2
+  cooldown: 15m

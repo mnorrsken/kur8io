@@ -92,7 +92,8 @@ spec:
               faultWhen:
                 description: |-
                   faultWhen is true when the fault is present. For a Kubernetes source it
-                  sees `object`, the API object, and `now`; with aggregate, `objects`,
+                  sees `object`, the API object, `now` and `nodeNames`, the names of the
+                  Nodes that exist; with aggregate, `objects`,
                   all of them, and `now`. For a Node source it sees `result`, the probe
                   result, `node`, the Node object, and `maintenanceNodes`, the names of
                   the nodes in maintenance (Policy status.maintenance); a Plugin source
@@ -249,6 +250,18 @@ spec:
                           for Pods. Only the fields the API server supports for the kind work.
                         maxLength: 1024
                         type: string
+                      getInvolvedObject:
+                        description: |-
+                          getInvolvedObject has the controller read the live object each Event
+                          is about, which faultWhen, the evidence and nodeName see as
+                          `involved`: an empty map when it is gone or is another object of the
+                          same name (another UID). For a fault the Event does not show alone,
+                          such as "the Pod is a CSI driver's and is still not ready", without
+                          listing every Pod. At most MaxInvolvedObjects objects per run, those
+                          of the most recent Events first; more makes the run partial, so
+                          incidents of the others stay as they are. Needs involvedObject, and
+                          read access to the objects' kinds.
+                        type: boolean
                       involvedObject:
                         description: |-
                           involvedObject makes an Event's involvedObject the incident's target,
@@ -332,6 +345,9 @@ spec:
                         no aggregate
                       rule: '!has(self.involvedObject) || !self.involvedObject ||
                         (self.apiVersion == ''v1'' && self.kind == ''Event'' && !has(self.aggregate))'
+                    - message: getInvolvedObject needs involvedObject
+                      rule: '!has(self.getInvolvedObject) || !self.getInvolvedObject
+                        || (has(self.involvedObject) && self.involvedObject)'
                   node:
                     description: |-
                       node selects the probe the node agent runs. The node is the target of

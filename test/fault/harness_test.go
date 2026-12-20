@@ -161,6 +161,7 @@ func setup() error {
 			{Name: "etcd", Mode: kur8iov1alpha1.ModeEnforce},
 			{Name: "kube-proxy", Mode: kur8iov1alpha1.ModeEnforce},
 			{Name: "api-machinery", Mode: kur8iov1alpha1.ModeEnforce},
+			{Name: "storage", Mode: kur8iov1alpha1.ModeEnforce},
 		}
 		// The suite tests the rules, not the soak or the hourly cap: it
 		// starts more remediations in an hour than the default allows.

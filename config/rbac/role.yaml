@@ -10,6 +10,8 @@ rules:
   - endpoints
   - events
   - namespaces
+  - persistentvolumeclaims
+  - persistentvolumes
   - services
   verbs:
   - get
@@ -163,6 +165,25 @@ rules:
   - remediations
   verbs:
   - create
+  - delete
+  - get
+  - list
+  - watch
+- apiGroups:
+  - storage.k8s.io
+  resources:
+  - csidrivers
+  - csinodes
+  - storageclasses
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - storage.k8s.io
+  resources:
+  - volumeattachments
+  verbs:
   - delete
   - get
   - list

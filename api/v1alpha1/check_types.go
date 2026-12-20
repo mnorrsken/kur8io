@@ -266,6 +266,7 @@ type EndpointsSource struct {
 // KubernetesSource selects API objects. The controller needs read access to
 // them; the chart grants it per domain.
 // +kubebuilder:validation:XValidation:rule="!has(self.involvedObject) || !self.involvedObject || (self.apiVersion == 'v1' && self.kind == 'Event' && !has(self.aggregate))",message="involvedObject needs apiVersion v1, kind Event and no aggregate"
+// +kubebuilder:validation:XValidation:rule="!has(self.getInvolvedObject) || !self.getInvolvedObject || (has(self.involvedObject) && self.involvedObject)",message="getInvolvedObject needs involvedObject"
 type KubernetesSource struct {
 	// apiVersion of the objects, such as v1 or apiregistration.k8s.io/v1.
 	// +required
@@ -316,7 +317,22 @@ type KubernetesSource struct {
 	// a Pod's node, or the node in source.host. Only for kind Event in v1.
 	// +optional
 	InvolvedObject bool `json:"involvedObject,omitempty"`
+	// getInvolvedObject has the controller read the live object each Event
+	// is about, which faultWhen, the evidence and nodeName see as
+	// `involved`: an empty map when it is gone or is another object of the
+	// same name (another UID). For a fault the Event does not show alone,
+	// such as "the Pod is a CSI driver's and is still not ready", without
+	// listing every Pod. At most MaxInvolvedObjects objects per run, those
+	// of the most recent Events first; more makes the run partial, so
+	// incidents of the others stay as they are. Needs involvedObject, and
+	// read access to the objects' kinds.
+	// +optional
+	GetInvolvedObject bool `json:"getInvolvedObject,omitempty"`
 }
+
+// MaxInvolvedObjects is how many objects a getInvolvedObject check reads in
+// one run.
+const MaxInvolvedObjects = 100
 
 // AggregateTarget is the target of an aggregating check's incident.
 type AggregateTarget struct {
@@ -419,7 +435,8 @@ type CheckSpec struct {
 	For metav1.Duration `json:"for,omitzero"`
 
 	// faultWhen is true when the fault is present. For a Kubernetes source it
-	// sees `object`, the API object, and `now`; with aggregate, `objects`,
+	// sees `object`, the API object, `now` and `nodeNames`, the names of the
+	// Nodes that exist; with aggregate, `objects`,
 	// all of them, and `now`. For a Node source it sees `result`, the probe
 	// result, `node`, the Node object, and `maintenanceNodes`, the names of
 	// the nodes in maintenance (Policy status.maintenance); a Plugin source

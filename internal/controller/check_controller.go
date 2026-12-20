@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -89,6 +90,8 @@ type CheckReconciler struct {
 // ConfigMaps are deliberately not here.
 // +kubebuilder:rbac:groups="",resources=nodes;pods;namespaces;services;endpoints;events,verbs=get;list;watch
 // +kubebuilder:rbac:groups=apps,resources=deployments;daemonsets;statefulsets;replicasets,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=persistentvolumeclaims;persistentvolumes,verbs=get;list;watch
+// +kubebuilder:rbac:groups=storage.k8s.io,resources=volumeattachments;csidrivers;csinodes;storageclasses,verbs=get;list;watch
 // +kubebuilder:rbac:groups=discovery.k8s.io,resources=endpointslices,verbs=get;list;watch
 // +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;list;watch
 // +kubebuilder:rbac:groups=apiregistration.k8s.io,resources=apiservices,verbs=get;list;watch
@@ -276,8 +279,41 @@ func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gv
 		judge(ctx, r.Engine, chk, engine.KindCheckAggregate, map[string]any{"objects": objects, "now": now}, &o)
 		obs = append(obs, o)
 	} else {
+		var nodes corev1.NodeList
+		if err := r.List(ctx, &nodes); err != nil {
+			return kur8iov1alpha1.CheckError, fmt.Errorf("listing nodes: %w", err)
+		}
+		nodeNames := make([]string, len(nodes.Items))
+		for i := range nodes.Items {
+			nodeNames[i] = nodes.Items[i].Name
+		}
+		var live map[string]involvedObject
+		if src.GetInvolvedObject {
+			var all bool
+			live, all = r.involvedObjects(ctx, list.Items)
+			if !all {
+				complete = false
+				log.Info("Check's Events are about more objects than it reads in one run; the others wait",
+					"check", chk.Name, "cap", kur8iov1alpha1.MaxInvolvedObjects)
+			}
+		}
 		for i := range list.Items {
-			obs = append(obs, evaluate(ctx, r.Engine, chk, &list.Items[i], now))
+			involved := map[string]any{}
+			if src.GetInvolvedObject {
+				inv, read := live[involvedKey(&list.Items[i])]
+				if !read {
+					continue
+				}
+				if inv.err != nil {
+					obs = append(obs, incident.Observation{Target: involvedTarget(&list.Items[i]), Err: inv.err})
+					continue
+				}
+				if uid, _, _ := unstructured.NestedString(list.Items[i].Object, "involvedObject", "uid"); uid == "" ||
+					uid == string(inv.obj.GetUID()) {
+					involved = inv.obj.Object
+				}
+			}
+			obs = append(obs, evaluate(ctx, r.Engine, chk, &list.Items[i], now, nodeNames, involved))
 		}
 		if src.InvolvedObject {
 			obs = mergeByTarget(obs)
@@ -306,10 +342,78 @@ func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gv
 	return summarize(obs), nil
 }
 
+// involvedObject is the live object an Event is about: empty when it is gone.
+type involvedObject struct {
+	obj *unstructured.Unstructured
+	err error
+}
+
+// involvedKey names the object an Event is about.
+func involvedKey(ev *unstructured.Unstructured) string {
+	inv, _, _ := unstructured.NestedStringMap(ev.Object, "involvedObject")
+	return inv["apiVersion"] + "/" + inv["kind"] + "/" + inv["namespace"] + "/" + inv["name"]
+}
+
+// involvedTarget is the incident target of an Event about an object.
+func involvedTarget(ev *unstructured.Unstructured) kur8iov1alpha1.Target {
+	inv, _, _ := unstructured.NestedStringMap(ev.Object, "involvedObject")
+	return kur8iov1alpha1.Target{Kind: inv["kind"], Namespace: inv["namespace"], Name: inv["name"]}
+}
+
+// eventTime is when an Event was last seen: lastTimestamp, the series' last
+// observation, or eventTime. Zero when it has none.
+func eventTime(ev *unstructured.Unstructured) time.Time {
+	for _, path := range [][]string{{"lastTimestamp"}, {"series", "lastObservedTime"}, {"eventTime"}} {
+		if s, _, _ := unstructured.NestedString(ev.Object, path...); s != "" {
+			if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+				return t
+			}
+		}
+	}
+	return time.Time{}
+}
+
+// involvedObjects reads, uncached, the objects the Events are about, those
+// of the most recent Events first, at most MaxInvolvedObjects of them. all
+// is false when there were more.
+func (r *CheckReconciler) involvedObjects(ctx context.Context,
+	evs []unstructured.Unstructured) (live map[string]involvedObject, all bool) {
+	order := make([]int, len(evs))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return eventTime(&evs[b]).Compare(eventTime(&evs[a])) })
+	live = map[string]involvedObject{}
+	for _, i := range order {
+		key := involvedKey(&evs[i])
+		if _, seen := live[key]; seen {
+			continue
+		}
+		if len(live) == kur8iov1alpha1.MaxInvolvedObjects {
+			return live, false
+		}
+		inv, _, _ := unstructured.NestedStringMap(evs[i].Object, "involvedObject")
+		obj := &unstructured.Unstructured{}
+		obj.SetAPIVersion(inv["apiVersion"])
+		obj.SetKind(inv["kind"])
+		err := r.APIReader.Get(ctx, client.ObjectKey{Namespace: inv["namespace"], Name: inv["name"]}, obj)
+		switch {
+		case apierrors.IsNotFound(err):
+			live[key] = involvedObject{obj: &unstructured.Unstructured{Object: map[string]any{}}}
+		case err != nil:
+			live[key] = involvedObject{err: fmt.Errorf("reading %s %s/%s: %w", inv["kind"], inv["namespace"], inv["name"], err)}
+		default:
+			live[key] = involvedObject{obj: obj}
+		}
+	}
+	return live, true
+}
+
 // evaluate runs faultWhen, and the evidence rules if there is a fault, on one
-// object.
+// object. nodeNames are the Nodes that exist; involved is the live object an
+// Event is about, for getInvolvedObject.
 func evaluate(ctx context.Context, e *engine.Engine, chk *kur8iov1alpha1.Check,
-	obj *unstructured.Unstructured, now time.Time) incident.Observation {
+	obj *unstructured.Unstructured, now time.Time, nodeNames []string, involved map[string]any) incident.Observation {
 	o := incident.Observation{
 		Target: kur8iov1alpha1.Target{Kind: obj.GetKind(), Namespace: obj.GetNamespace(), Name: obj.GetName()},
 	}
@@ -330,7 +434,8 @@ func evaluate(ctx context.Context, e *engine.Engine, chk *kur8iov1alpha1.Check,
 	case o.Target.Kind == kindPod:
 		o.NodeName, _, _ = unstructured.NestedString(obj.Object, "spec", "nodeName")
 	}
-	judge(ctx, e, chk, engine.KindCheckKubernetes, map[string]any{"object": obj.Object, "now": now}, &o)
+	judge(ctx, e, chk, engine.KindCheckKubernetes,
+		map[string]any{"object": obj.Object, "now": now, "nodeNames": nodeNames, "involved": involved}, &o)
 	return o
 }
 

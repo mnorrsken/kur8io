@@ -1,0 +1,177 @@
+# Built-in rule: a CSI driver pod that stays not ready.
+#
+# Any CSI driver: its pods are the ones with a CSI sidecar container
+# (node-driver-registrar in the node pods; csi-provisioner, csi-attacher,
+# csi-resizer or csi-snapshotter in the controller pods), in any namespace.
+# A pod that has been running but not ready for 5 minutes is restarted, low
+# risk, node pods too (decided 2026-12-20). Known cost: a driver that
+# mounts through FUSE (ceph-fuse, s3fs, some NFS drivers) loses its node's
+# mounts of that driver when its node pod restarts.
+#
+# Found from Events, so the cost follows the pods whose probes fail, not the
+# size of the cluster (planned for 10k pods; listing every running pod each
+# minute moved 4 MB on a 183-pod cluster). A running pod that is not ready
+# has a failing readiness or startup probe, which the kubelet reports as
+# Unhealthy Events about the pod (at least every 5 minutes, after its spam
+# filter's burst). The controller then reads only those pods
+# (getInvolvedObject, the most recent 100 per run) to see whether one is a
+# CSI pod and still not ready. A pod without a probe is not ready only while
+# a container is not running: the crash loop, below.
+#
+# A pod with a container in a crash loop is not restarted: the kubelet
+# already restarts the container, and a new pod would crash the same way.
+# The second check reports it, detect only, with the restarts. Crash loop
+# here: a container waiting in CrashLoopBackOff, or one that last exited
+# less than 10 minutes ago, since between restarts a container runs for a
+# moment and the pod looks merely not ready.
+#
+# Fault test: test/fault/storage_test.go (kind with the CSI hostpath
+# driver: the plugin frozen, so its readiness probe through the
+# livenessprobe sidecar fails).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: storage-csi-driver-pod-not-ready
+spec:
+  domain: storage
+  interval: 1m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Event
+      fieldSelector: reason=Unhealthy,involvedObject.kind=Pod
+      involvedObject: true
+      getInvolvedObject: true
+  faultWhen: >-
+    now - (has(object.lastTimestamp) && object.lastTimestamp != null ?
+    timestamp(object.lastTimestamp) : timestamp(object.eventTime)) < duration('10m') &&
+    has(involved.spec) && involved.spec.containers.exists(c, ['csi-node-driver-registrar', 'csi-provisioner',
+      'csi-attacher', 'csi-resizer', 'csi-snapshotter'].exists(s, c.image.contains(s))) &&
+    !has(involved.metadata.deletionTimestamp) && involved.status.phase == 'Running' &&
+    !(has(involved.status.containerStatuses) && involved.status.containerStatuses.exists(c,
+      (has(c.state) && has(c.state.waiting) && has(c.state.waiting.reason) &&
+      c.state.waiting.reason == 'CrashLoopBackOff') ||
+      (has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) &&
+      now - timestamp(c.lastState.terminated.finishedAt) < duration('10m')))) &&
+    has(involved.status.conditions) && involved.status.conditions.exists(c, c.type == 'Ready' &&
+      c.status == 'False' && has(c.lastTransitionTime) && now - timestamp(c.lastTransitionTime) > duration('5m'))
+  evidence:
+    - name: node
+      expression: "has(involved.spec.nodeName) ? involved.spec.nodeName : ''"
+    - name: not-ready
+      expression: >-
+        has(involved.status.containerStatuses) ?
+        involved.status.containerStatuses.filter(c, !c.ready).map(c, c.name).join(', ') : ''
+    - name: probe
+      expression: object.message
+    - name: crash-loop
+      expression: >-
+        string(has(involved.status.containerStatuses) && involved.status.containerStatuses.exists(c,
+        (has(c.state) && has(c.state.waiting) && has(c.state.waiting.reason) &&
+        c.state.waiting.reason == 'CrashLoopBackOff') ||
+        (has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) &&
+        now - timestamp(c.lastState.terminated.finishedAt) < duration('10m'))))
+    - name: restarts
+      expression: >-
+        has(involved.status.containerStatuses) ?
+        involved.status.containerStatuses.map(c, c.name + '=' + string(c.restartCount)).join(', ') : ''
+---
+# A CSI driver pod whose container crash-loops: the kubelet's BackOff Events
+# ("Back-off restarting failed container"), read as above. The Events keep
+# coming (at least every 5 minutes) while it loops, so a recent one is the
+# signal, not the container's state, which flips between waiting and
+# running at each restart. Detect only, for 5 minutes: the evidence holds
+# the restarts and the last exit.
+#
+# Fault test: test/fault/storage_test.go (a pod of the csi-provisioner image
+# with a flag it does not know).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: storage-csi-driver-pod-crash-looping
+spec:
+  domain: storage
+  interval: 1m
+  for: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Event
+      fieldSelector: reason=BackOff,involvedObject.kind=Pod
+      involvedObject: true
+      getInvolvedObject: true
+  faultWhen: >-
+    object.message.startsWith('Back-off restarting') &&
+    now - (has(object.lastTimestamp) && object.lastTimestamp != null ?
+    timestamp(object.lastTimestamp) : timestamp(object.eventTime)) < duration('10m') &&
+    has(involved.spec) && involved.spec.containers.exists(c, ['csi-node-driver-registrar', 'csi-provisioner',
+      'csi-attacher', 'csi-resizer', 'csi-snapshotter'].exists(s, c.image.contains(s))) &&
+    !has(involved.metadata.deletionTimestamp) &&
+    has(involved.status.containerStatuses) && involved.status.containerStatuses.exists(c, c.restartCount > 0)
+  evidence:
+    - name: node
+      expression: "has(involved.spec.nodeName) ? involved.spec.nodeName : ''"
+    - name: restarts
+      expression: >-
+        involved.status.containerStatuses.map(c, c.name + '=' + string(c.restartCount)).join(', ')
+    - name: last-exit
+      expression: >-
+        involved.status.containerStatuses.filter(c, has(c.lastState) && has(c.lastState.terminated)).map(c,
+        c.name + ': ' + (has(c.lastState.terminated.reason) ? c.lastState.terminated.reason : '') +
+        ' exit ' + string(c.lastState.terminated.exitCode)).join(', ')
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: storage-restart-csi-driver-pod
+spec:
+  domain: storage
+  diagnosis:
+    name: csi-driver-pod-stuck
+    checks: [storage-csi-driver-pod-not-ready]
+    when: "evidence['crash-loop'] == 'false'"
+  risk: low
+  steps:
+    - name: restart-pod
+      action:
+        type: RestartPod
+      timeout: 3m
+  # The new pod's readiness is seen in the next runs; the old pod is gone.
+  verification:
+    delay: 2m
+    retries: 3
+  cooldown: 30m
+---
+# A node where a CSI driver is not registered: the kubelet cannot mount a
+# pod's volume because the driver is missing from its list (and from the
+# node's CSINode). The driver's node pod is missing, not scheduled there, or
+# its registrar lost the registration. Detect only: the incident names the
+# pod, the node and the driver, and while it is open the mount rule does not
+# recreate pods on that node, since a new pod would not mount either. A node
+# pod that is there but not ready is repaired by the rule above.
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: storage-csi-driver-not-registered
+spec:
+  domain: storage
+  interval: 1m
+  for: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Event
+      fieldSelector: reason=FailedMount,involvedObject.kind=Pod
+      involvedObject: true
+  faultWhen: >-
+    object.message.contains('not found in the list of registered CSI drivers') &&
+    now - (has(object.lastTimestamp) && object.lastTimestamp != null ?
+    timestamp(object.lastTimestamp) : timestamp(object.eventTime)) < duration('5m')
+  evidence:
+    - name: node
+      expression: "has(object.source.host) ? object.source.host : ''"
+    - name: message
+      expression: object.message

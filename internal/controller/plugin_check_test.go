@@ -71,7 +71,7 @@ func (f *storeFake) plugin() *sdk.Plugin {
 			var targets []any
 			for _, name := range []string{storeDaemon1, storeDaemon2} {
 				if up, ok := f.up[name]; ok {
-					targets = append(targets, map[string]any{keyKind: kindDeploy, "namespace": storeNS, keyName: name,
+					targets = append(targets, map[string]any{keyKind: kindDeploy, keyNamespace: storeNS, keyName: name,
 						fieldNode: "w-" + name, "up": up, "asked": req.Node})
 				}
 			}
@@ -250,7 +250,7 @@ func TestPluginTargets(t *testing.T) {
 		got[0].target != (kur8iov1alpha1.Target{Kind: kindPlugin, Name: storePlugin}) {
 		t.Fatalf("no targets: %+v %v %v", got, complete, err)
 	}
-	got, _, err = pluginTargets(with([]any{map[string]any{keyKind: kindDeploy, "namespace": "ns", keyName: "a",
+	got, _, err = pluginTargets(with([]any{map[string]any{keyKind: kindDeploy, keyNamespace: "ns", keyName: "a",
 		fieldNode: "w1", "ok": false}}), storePlugin)
 	if err != nil || len(got) != 1 || got[0].node != "w1" || got[0].result["ok"] != false ||
 		got[0].result["latencyMs"] != int64(3) {
