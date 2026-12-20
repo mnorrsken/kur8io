@@ -432,6 +432,14 @@ func dump(t *testing.T) {
 	out, _ := run("kubectl", "--context", env.Context, "get",
 		"incidents.kur8io.nlforge.se,remediations.kur8io.nlforge.se", "-o", "yaml")
 	t.Logf("objects:\n%s", out)
+	// The agents' journals: what each one found, which its log does not say.
+	var nodes corev1.NodeList
+	if err := env.Client.List(context.Background(), &nodes); err == nil {
+		for _, n := range nodes.Items {
+			out, _ := onNode(n.Name, "sh", "-c", "grep -v '\"synced\"' /var/lib/kur8io/journal.jsonl | tail -n 20")
+			t.Logf("journal %s:\n%s", n.Name, out)
+		}
+	}
 }
 
 // shortCooldown sets a runbook's cooldown to a minute for one test and puts
