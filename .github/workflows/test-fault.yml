@@ -10,13 +10,24 @@ jobs:
   test-fault:
     permissions:
       contents: read
-    name: Fault injection on kind (${{ matrix.target }})
+    name: Fault injection on kind (${{ matrix.name }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      # The basic suite takes about two hours, so it runs in two jobs: the
+      # tests that match the pattern, and all the others.
       matrix:
-        target: [test-fault, test-fault-ha]
-    timeout-minutes: 60
+        include:
+          - name: test-fault dns-api
+            target: test-fault
+            args: -run '^Test(CoreDNS|Namespace|Webhook|APIService|APIServerThrottling|PodsNotScheduled)'
+          - name: test-fault rest
+            target: test-fault
+            args: -skip '^Test(CoreDNS|Namespace|Webhook|APIService|APIServerThrottling|PodsNotScheduled)'
+          - name: test-fault-ha
+            target: test-fault-ha
+            args: ""
+    timeout-minutes: 90
     steps:
       - name: Clone the code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -45,4 +56,6 @@ jobs:
         run: kind version && helm version && kubectl version --client
 
       - name: Run the fault-injection tests
-        run: make ${{ matrix.target }}
+        env:
+          FAULT_ARGS: ${{ matrix.args }}
+        run: make ${{ matrix.target }} FAULT_ARGS="$FAULT_ARGS"

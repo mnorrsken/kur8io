@@ -108,6 +108,9 @@ test-e2e: setup-test-e2e manifests generate fmt vet ## Run the e2e tests. Expect
 FAULT_CLUSTER ?= kur8io-fault
 FAULT_IMG ?= kur8io:fault
 FAULT_SERVER_IMG ?= kur8io-fault-server:dev
+# Extra go test flags for test-fault, such as -run or -skip to run a part of
+# the suite (CI splits it in two jobs).
+FAULT_ARGS ?=
 
 .PHONY: test-fault
 test-fault: ## Run the fault-injection tests on a fresh kind cluster, kept afterwards for debugging.
@@ -116,7 +119,7 @@ test-fault: ## Run the fault-injection tests on a fresh kind cluster, kept after
 	$(CONTAINER_TOOL) build -t $(FAULT_IMG) .
 	$(CONTAINER_TOOL) build -f test/fault/testserver/Dockerfile -t $(FAULT_SERVER_IMG) .
 	$(KIND) load docker-image $(FAULT_IMG) $(FAULT_SERVER_IMG) --name $(FAULT_CLUSTER)
-	KIND_CLUSTER=$(FAULT_CLUSTER) IMG=$(FAULT_IMG) FAULT_SERVER_IMG=$(FAULT_SERVER_IMG) go test -tags=fault ./test/fault/ -v -count=1 -timeout 60m
+	KIND_CLUSTER=$(FAULT_CLUSTER) IMG=$(FAULT_IMG) FAULT_SERVER_IMG=$(FAULT_SERVER_IMG) go test -tags=fault ./test/fault/ -v -count=1 -timeout 150m $(FAULT_ARGS)
 
 .PHONY: test-fault-ha
 test-fault-ha: ## Run the fault-injection tests that need three control planes, on a fresh kind cluster.
@@ -159,7 +162,7 @@ test-fault-k3s: ## Run the k3s fault tests on the lab VMs. Reset them first: bin
 		$(CONTAINER_TOOL) save $(FAULT_IMG) $(FAULT_SERVER_IMG) | ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new $(K3S_LAB_USER)@$$h sudo k3s ctr images import - || exit 1; \
 	done
 	FAULT_TOPOLOGY=k3s K3S_LAB_SERVER=$(K3S_LAB_SERVER) K3S_LAB_USER=$(K3S_LAB_USER) IMG=$(FAULT_IMG) FAULT_SERVER_IMG=$(FAULT_SERVER_IMG) \
-		go test -tags=fault ./test/fault/ -v -count=1 -timeout 60m
+		go test -tags=fault ./test/fault/ -v -count=1 -timeout 150m
 
 .PHONY: cleanup-test-fault
 cleanup-test-fault: ## Delete the fault-injection kind clusters.
