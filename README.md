@@ -62,6 +62,13 @@ Application workloads are out of scope.
   the Service. A pod that takes a TCP connection on port 53 but does not
   answer is deleted, so its Deployment makes a new one. A pod it cannot reach
   at all, and an upstream DNS that fails, go to a human.
+- **Maintenance is not a fault.** A cordoned node (`kubectl drain`), and a
+  node back from a reboot for less than 5 minutes (Policy
+  `spec.settlePeriod`), gets no new incident, and
+  the Cilium rule does not report other nodes that cannot reach it. Faults
+  that were already open stay open. `kubectl get policy cluster -o yaml`
+  lists these nodes under `status.maintenance`. A node cordoned for more than
+  2 hours is reported, so one that never came back is not forgotten.
 - **Some faults are only reported.** Crash loops of control-plane pods,
   kube-proxy and CoreDNS, CoreDNS with too few replicas, pods the scheduler
   never looked at, a namespace stuck in `Terminating`, an API server that

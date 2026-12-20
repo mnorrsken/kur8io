@@ -227,7 +227,16 @@ spec:
     plugin:
       plugin: cilium
       probe: NodeConnectivity
-  faultWhen: "result.reachable && !result.ok"
+  # Not when every node it cannot reach is in maintenance (cordoned, or
+  # just back from a reboot): that is the maintenance, not a fault. The
+  # counts guard the lists, which hold at most 10 names.
+  faultWhen: >-
+    result.reachable && !result.ok && !(
+    result.unreachableNodes + result.unreachableEndpoints > 0.0 &&
+    int(result.unreachableNodes) == size(result.unreachableNodeNames) &&
+    int(result.unreachableEndpoints) == size(result.unreachableEndpointNames) &&
+    result.unreachableNodeNames.all(n, n in maintenanceNodes) &&
+    result.unreachableEndpointNames.all(n, n in maintenanceNodes))
   evidence:
     - name: error
       expression: result.error

@@ -1,0 +1,38 @@
+# Built-in rule: a node stays cordoned for more than 2 hours.
+#
+# kubectl drain and kubectl cordon mark a node unschedulable for maintenance.
+# While it is, Kuratio opens no incident on it (Policy status.maintenance),
+# so a node that is forgotten, or that never came back from its maintenance,
+# would go unnoticed. The node lifecycle controller's
+# node.kubernetes.io/unschedulable taint says when the node was cordoned.
+#
+# Detect only: uncordoning is the admin's call. The incident is Undiagnosed,
+# which sends the notification. Change 2h here for longer maintenance.
+#
+# nodeName is '' on purpose: an incident about a Node is otherwise on that
+# node, and the maintenance that hides the node's other faults would hide
+# this one too.
+#
+# Fault test: test/fault/maintenance_test.go (kind: a cordoned worker whose
+# taint is dated 3 hours back).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: node-cordoned-too-long
+spec:
+  domain: node
+  interval: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Node
+      nodeName: "''"
+  faultWhen: >-
+    has(object.spec.unschedulable) && object.spec.unschedulable &&
+    has(object.spec.taints) && object.spec.taints.exists(t, t.key == 'node.kubernetes.io/unschedulable' &&
+    has(t.timeAdded) && now - timestamp(t.timeAdded) > duration('2h'))
+  evidence:
+    - name: cordoned-since
+      expression: >-
+        object.spec.taints.filter(t, t.key == 'node.kubernetes.io/unschedulable').map(t, has(t.timeAdded) ? t.timeAdded : '').join('')

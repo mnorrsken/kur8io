@@ -45,7 +45,8 @@ const (
 	// the run).
 	KindCheckKubernetes Kind = iota
 	// KindCheckNode is faultWhen or an evidence rule of a Check with a Node
-	// source. Variables: result, node.
+	// or Plugin source. Variables: result, node, maintenanceNodes (names of
+	// the nodes in maintenance).
 	KindCheckNode
 	// KindDiagnosis is a Runbook's diagnosis.when. Variables: incident,
 	// evidence (map of string to string).
@@ -89,7 +90,8 @@ func (k Kind) String() string {
 
 var kindVariables = map[Kind][]cel.EnvOption{
 	KindCheckKubernetes: {cel.Variable("object", cel.DynType), cel.Variable("now", cel.TimestampType)},
-	KindCheckNode:       {cel.Variable("result", cel.DynType), cel.Variable("node", cel.DynType)},
+	KindCheckNode: {cel.Variable("result", cel.DynType), cel.Variable("node", cel.DynType),
+		cel.Variable("maintenanceNodes", cel.ListType(cel.StringType))},
 	KindDiagnosis: {
 		cel.Variable("incident", cel.DynType),
 		cel.Variable("evidence", cel.MapType(cel.StringType, cel.StringType)),

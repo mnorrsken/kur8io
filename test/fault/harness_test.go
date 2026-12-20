@@ -165,6 +165,10 @@ func setup() error {
 		// The suite tests the rules, not the soak or the hourly cap: it
 		// starts more remediations in an hour than the default allows.
 		pol.Spec.SoakPeriod = &metav1.Duration{}
+		// Nor the settling after a node is Ready again: a kubelet test makes
+		// its node NotReady, and the next test on that node would see
+		// nothing for 5 minutes. TestNodeMaintenance tests the cordon.
+		pol.Spec.SettlePeriod = &metav1.Duration{}
 		pol.Spec.RateLimits.MaxActionsPerHour = 100
 		pol.Spec.Plugins = nil
 		if plugin := cniPlugin(); plugin != "" {

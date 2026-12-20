@@ -80,11 +80,24 @@ func TestKubeProxyRulesFlushed(t *testing.T) {
 		needTopology(t, "basic")
 	}
 	defer dump(t)
-	// kube-proxy writes all its rules again once an hour, which would end the
-	// fault before Kuratio acts. Restart it first, so that is an hour away.
+	flushed := breakServiceRules(ctx, t, node)
+
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, proxyCheck, node) },
+		flushed, 6*time.Minute)
+	if rem.Spec.RunbookRef != runbook {
+		t.Fatalf("runbook %s ran; want %s", rem.Spec.RunbookRef, runbook)
+	}
+	serviceAnswers(ctx, t, node, true, time.Minute)
+}
+
+// breakServiceRules flushes kube-proxy's rules for the kubernetes Service
+// on node, so the node cannot reach it, and returns when. kube-proxy writes
+// all its rules again once an hour, which would end the fault early, so it
+// is restarted first. The cleanup restarts it again if it still fails.
+func breakServiceRules(ctx context.Context, t *testing.T, node string) time.Time {
+	t.Helper()
 	restartKubeProxy(t, node)
 	serviceAnswers(ctx, t, node, true, time.Minute)
-
 	chain := strings.TrimSpace(nodeExec(t, node, "sh", "-c",
 		"iptables -t nat -S KUBE-SERVICES | grep 'default/kubernetes:https cluster IP' | grep -o 'KUBE-SVC-[A-Z0-9]*'"))
 	nodeExec(t, node, "iptables", "-t", "nat", "-F", chain)
@@ -96,13 +109,7 @@ func TestKubeProxyRulesFlushed(t *testing.T) {
 		restartKubeProxy(t, node)
 	})
 	serviceAnswers(ctx, t, node, false, 30*time.Second)
-
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, proxyCheck, node) },
-		flushed, 6*time.Minute)
-	if rem.Spec.RunbookRef != runbook {
-		t.Fatalf("runbook %s ran; want %s", rem.Spec.RunbookRef, runbook)
-	}
-	serviceAnswers(ctx, t, node, true, time.Minute)
+	return flushed
 }
 
 // restartKubeProxy restarts kube-proxy on a node: its container on kind (the

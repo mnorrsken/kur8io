@@ -68,6 +68,7 @@ const (
 	flannelCheck         = "cni-flannel-backend"
 	ciliumCheck          = "cni-cilium-agent-health"
 	connectCheck         = "cni-cilium-node-connectivity"
+	cordonedCheck        = "node-cordoned-too-long"
 	staleCheck           = "cni-host-local-stale"
 	exhaustedCheck       = "cni-host-local-exhausted"
 	sandboxCheck         = "cni-pod-sandbox-failing"
@@ -431,6 +432,11 @@ var _ = Describe("Built-in rules", func() {
 		Entry("APIService: served by the API server", apiServiceCheck, apiServiceObject(false, condFalse), false),
 		Entry("namespace: active", namespaceCheck, map[string]any{
 			keyMetadata: map[string]any{keyName: "team-a"}, podStatus: map[string]any{keyPhase: "Active"}}, false),
+		Entry("cordoned: for 3 hours", cordonedCheck, cordonedNode(true, 3*time.Hour), true),
+		Entry("cordoned: for an hour, maintenance", cordonedCheck, cordonedNode(true, time.Hour), false),
+		Entry("cordoned: uncordoned, the taint not yet gone", cordonedCheck, cordonedNode(false, 3*time.Hour), false),
+		Entry("cordoned: never", cordonedCheck, map[string]any{keyMetadata: map[string]any{keyName: "w1"},
+			"spec": map[string]any{}}, false),
 	)
 
 	It("read the CNI plugins' results, numbers as doubles as they come over gRPC", func() {
@@ -442,10 +448,11 @@ var _ = Describe("Built-in rules", func() {
 		e := newEngine()
 		node := map[string]any{keyMetadata: map[string]any{keyName: "w1", "labels": map[string]any{}},
 			podStatus: map[string]any{keyNodeInfo: map[string]any{keyKubeletVersion: k3sVersion}}}
+		maintenance := []string{}
 		eval := func(name string, r map[string]any) (bool, map[string]string) {
 			chk := byName[name]
 			Expect(chk).NotTo(BeNil(), name)
-			vars := map[string]any{keyResult: r, keyNode: node}
+			vars := map[string]any{keyResult: r, keyNode: node, "maintenanceNodes": maintenance}
 			got, err := e.EvalBool(ctx, engine.KindCheckNode, string(chk.Spec.FaultWhen), vars)
 			Expect(err).NotTo(HaveOccurred(), name)
 			ev := map[string]string{}
@@ -477,9 +484,21 @@ var _ = Describe("Built-in rules", func() {
 		Expect(ev).To(HaveKeyWithValue("used", "250"))
 
 		connect := map[string]any{"ok": false, keyError: "pods on w2: timeout", keyReachable: true,
-			"unreachableNodeNames": []any{}, "unreachableEndpointNames": []any{"w2"}}
+			"unreachableNodes": 0.0, "unreachableNodeNames": []any{},
+			"unreachableEndpoints": 1.0, "unreachableEndpointNames": []any{"w2"}}
 		fault, _ = eval(connectCheck, connect)
 		Expect(fault).To(BeTrue())
+		maintenance = []string{"w2"}
+		fault, _ = eval(connectCheck, connect)
+		Expect(fault).To(BeFalse(), "w2 is in maintenance")
+		connect["unreachableNodes"], connect["unreachableNodeNames"] = 1.0, []any{"w3"}
+		fault, _ = eval(connectCheck, connect)
+		Expect(fault).To(BeTrue(), "w3 is not in maintenance")
+		connect["unreachableNodes"], connect["unreachableNodeNames"] = 11.0, []any{"w2"}
+		fault, _ = eval(connectCheck, connect)
+		Expect(fault).To(BeTrue(), "the nodes past the first 10 are not known to be in maintenance")
+		connect["unreachableNodes"], connect["unreachableNodeNames"] = 0.0, []any{}
+		maintenance = []string{}
 		connect[keyReachable] = false
 		fault, _ = eval(connectCheck, connect)
 		Expect(fault).To(BeFalse(), "cilium-health down is the agent's fault, not connectivity")
@@ -841,4 +860,14 @@ func flowControl(sampled bool, perMinute float64, byLevel map[string]any) map[st
 	}
 	return map[string]any{"ok": true, keyError: "", "statusCode": int64(200), "sampled": sampled,
 		"intervalSeconds": 60.0, "rejectedPerMinute": perMinute, "rejectedByLevel": byLevel, "busiestLevel": busiest}
+}
+
+// cordonedNode is a Node marked unschedulable or not, with the taint the
+// node lifecycle controller adds when it was cordoned age ago.
+func cordonedNode(unschedulable bool, age time.Duration) map[string]any {
+	return map[string]any{keyMetadata: map[string]any{keyName: "w1"}, "spec": map[string]any{
+		"unschedulable": unschedulable,
+		"taints": []any{map[string]any{"key": "node.kubernetes.io/unschedulable", "effect": "NoSchedule",
+			"timeAdded": testT0.Add(-age).Format(time.RFC3339)}},
+	}}
 }

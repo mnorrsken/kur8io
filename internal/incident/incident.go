@@ -102,7 +102,10 @@ type Observation struct {
 
 // Apply writes one check run's observations to Incidents.
 //
-//   - A fault creates the incident if needed and marks it present.
+//   - A fault creates the incident if needed and marks it present, except
+//     on a node in maintenance (Policy status.maintenance): there a fault
+//     opens no incident and reopens no resolved one. An incident whose
+//     fault is present is kept up to date.
 //   - No fault marks an open incident as not present.
 //   - When complete is true, obs covers every target of the check, and open
 //     incidents of targets not in obs (deleted objects) are marked not
@@ -121,6 +124,17 @@ func Apply(ctx context.Context, c client.Client, now time.Time, check *kur8iov1a
 		byFP[list.Items[i].Spec.Fingerprint] = &list.Items[i]
 	}
 
+	var maint map[string]bool
+	inMaintenance := func(node string) bool {
+		if node == "" {
+			return false
+		}
+		if maint == nil {
+			maint = MaintenanceNodes(ctx, c)
+		}
+		return maint[node]
+	}
+
 	var errs []error
 	seen := make(map[string]bool, len(obs))
 	for _, o := range obs {
@@ -130,6 +144,9 @@ func Apply(ctx context.Context, c client.Client, now time.Time, check *kur8iov1a
 			continue
 		}
 		inc := byFP[fp]
+		if o.Fault && (inc == nil || !inc.Status.FaultPresent) && inMaintenance(o.NodeName) {
+			continue
+		}
 		if o.Fault && inc == nil {
 			var err error
 			if inc, err = create(ctx, c, check, o, fp); err != nil {
@@ -154,6 +171,33 @@ func Apply(ctx context.Context, c client.Client, now time.Time, check *kur8iov1a
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// MaintenanceNodes returns the nodes the Policy lists as in maintenance.
+// Without a Policy it returns none: Kuratio then reports every fault.
+func MaintenanceNodes(ctx context.Context, c client.Reader) map[string]bool {
+	var p kur8iov1alpha1.Policy
+	out := map[string]bool{}
+	if err := c.Get(ctx, client.ObjectKey{Name: kur8iov1alpha1.PolicyName}, &p); err != nil {
+		return out
+	}
+	for _, m := range p.Status.Maintenance {
+		out[m.Node] = true
+	}
+	return out
+}
+
+// MaintenanceNames returns the names of the nodes in maintenance, for the
+// CEL variable maintenanceNodes.
+func MaintenanceNames(p *kur8iov1alpha1.Policy) []string {
+	out := []string{}
+	if p == nil {
+		return out
+	}
+	for _, m := range p.Status.Maintenance {
+		out = append(out, m.Node)
+	}
+	return out
 }
 
 func create(ctx context.Context, c client.Client, check *kur8iov1alpha1.Check, o Observation,

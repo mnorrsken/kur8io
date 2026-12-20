@@ -97,7 +97,9 @@ spec:
         (has(object.status.conditions) ? object.status.conditions : []) ==
         (has(oldObject.status.conditions) ? oldObject.status.conditions : []) &&
         (has(object.status.domains) ? object.status.domains : []) ==
-        (has(oldObject.status.domains) ? oldObject.status.domains : [])
+        (has(oldObject.status.domains) ? oldObject.status.domains : []) &&
+        (has(object.status.maintenance) ? object.status.maintenance : []) ==
+        (has(oldObject.status.maintenance) ? oldObject.status.maintenance : [])
       reason: Forbidden
       message: a node agent may only change status.plugins of the Policy
 ---

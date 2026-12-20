@@ -65,8 +65,7 @@ the page for the area you touch first. Cross-repo conventions are wiki skills
   Prefer actions that do not change desired state (restarts).
 - **Pause** (window, annotation) stops all; **dry run**, **verify** every action.
 - **Audit:** Events, incident history, Prometheus metrics, agent journal.
-- **Least privilege:** no cluster-admin; one ServiceAccount and RBAC per
-  domain plugin.
+- **Least privilege:** no cluster-admin; one ServiceAccount and RBAC per plugin.
 - **Never automatic:** etcd restore from snapshot, finalizer removal, data
   deletion or lowering redundancy on a degraded storage backend.
 - **The operator must not depend on what it repairs.** It must detect and act
@@ -89,6 +88,7 @@ bounded, redacted evidence bundle and a notification; then a human acts.
 - etcd: one member at a time, while quorum holds; `NOSPACE` is detect-only.
   CoreDNS: the controller probes each pod IP (one incident per pod).
 - CNI: stale host-local IPs are released automatically; MTU is detect-only.
+  Maintenance: a cordoned node, or one Ready < 5 min, opens no incident; cordon > 2h is reported.
 
 ## Open questions (do not decide these in code)
 

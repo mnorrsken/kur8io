@@ -236,7 +236,8 @@ func (r *Runner) RunCheck(ctx context.Context, c *kur8iov1alpha1.Check, node *co
 			nodeVar = u
 		}
 	}
-	vars := map[string]any{"result": map[string]any(res), "node": nodeVar}
+	vars := map[string]any{"result": map[string]any(res), "node": nodeVar,
+		"maintenanceNodes": incident.MaintenanceNames(r.Store.Get().Policy)}
 
 	o := incident.Observation{
 		Target:   kur8iov1alpha1.Target{Kind: "Node", Name: r.NodeName},

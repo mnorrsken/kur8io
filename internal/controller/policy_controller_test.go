@@ -20,6 +20,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clocktesting "k8s.io/utils/clock/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -111,6 +112,57 @@ var _ = Describe("Policy Controller", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(p), p)).To(Succeed())
 		Expect(p.Status.Domains).To(BeEmpty())
+	})
+
+	It("lists the nodes in maintenance: cordoned, or Ready for less than 5 minutes", func() {
+		t0 := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+		node := func(name string, cordoned bool, ready corev1.ConditionStatus, since time.Duration) {
+			GinkgoHelper()
+			n := &corev1.Node{Name: name, Spec: corev1.NodeSpec{Unschedulable: cordoned}}
+			Expect(k8sClient.Create(ctx, n)).To(Succeed())
+			DeferCleanup(k8sClient.Delete, ctx, n)
+			n.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: ready,
+				LastTransitionTime: metav1.NewTime(t0.Add(-since))}}
+			Expect(k8sClient.Status().Update(ctx, n)).To(Succeed())
+		}
+		node("maint-cordoned", true, corev1.ConditionTrue, time.Hour)
+		node("maint-rebooted", false, corev1.ConditionTrue, 2*time.Minute)
+		node("maint-long-ready", false, corev1.ConditionTrue, time.Hour)
+		node("maint-not-ready", false, corev1.ConditionFalse, time.Minute)
+
+		p := validPolicy()
+		Expect(k8sClient.Create(ctx, p)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, p)
+		r := &PolicyReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Clock: clocktesting.NewFakePassiveClock(t0)}
+		res, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(p)})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(p), p)).To(Succeed())
+
+		got := map[string]kur8iov1alpha1.NodeMaintenance{}
+		for _, m := range p.Status.Maintenance {
+			got[m.Node] = m
+		}
+		Expect(got).To(HaveKeyWithValue("maint-cordoned", HaveField("Reason", kur8iov1alpha1.MaintenanceCordoned)))
+		Expect(got).To(HaveKey("maint-rebooted"))
+		Expect(got["maint-rebooted"].Reason).To(Equal(kur8iov1alpha1.MaintenanceSettling))
+		Expect(got["maint-rebooted"].UntilTime.Time).To(BeTemporally("==", t0.Add(3*time.Minute)))
+		Expect(got).NotTo(HaveKey("maint-long-ready"))
+		Expect(got).NotTo(HaveKey("maint-not-ready"), "a node that is down is a fault, not maintenance")
+		Expect(res.RequeueAfter).To(BeNumerically(">", 0))
+		Expect(res.RequeueAfter).To(BeNumerically("<=", 3*time.Minute), "looks again when the settling ends")
+
+		// settlePeriod 0s: only the cordoned node.
+		p.Spec.SettlePeriod = &metav1.Duration{}
+		Expect(k8sClient.Update(ctx, p)).To(Succeed())
+		_, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(p)})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(p), p)).To(Succeed())
+		names := make([]string, 0, len(p.Status.Maintenance))
+		for _, m := range p.Status.Maintenance {
+			names = append(names, m.Node)
+		}
+		Expect(names).To(ContainElement("maint-cordoned"))
+		Expect(names).NotTo(ContainElement("maint-rebooted"))
 	})
 
 	It("marks a valid policy Ready", func() {

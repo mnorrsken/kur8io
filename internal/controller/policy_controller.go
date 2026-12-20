@@ -19,8 +19,11 @@ package controller
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -30,7 +33,10 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/safety"
@@ -51,6 +57,7 @@ type PolicyReconciler struct {
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=policies,verbs=get;list;watch
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=policies/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=incidents;remediations,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=nodes,verbs=get;list;watch
 
 // Reconcile sets the Policy's Ready condition.
 func (r *PolicyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -67,6 +74,14 @@ func (r *PolicyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		return ctrl.Result{}, err
 	}
 	p.Status.Domains = domains
+	maint, settles, err := r.maintenance(ctx, &p, r.Clock.Now())
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	p.Status.Maintenance = maint
+	if settles > 0 && (after == 0 || settles < after) {
+		after = settles
+	}
 	if !changed && p.Status.ObservedGeneration == p.Generation && equality.Semantic.DeepEqual(base.Status, p.Status) {
 		return ctrl.Result{RequeueAfter: after}, nil
 	}
@@ -205,10 +220,81 @@ func validatePolicy(spec *kur8iov1alpha1.PolicySpec, clk clock.PassiveClock) []s
 	return problems
 }
 
+// DefaultSettle is how long a node that became Ready again stays in
+// maintenance when the Policy does not say, while its pods (CNI agent,
+// kube-proxy) start.
+const DefaultSettle = 5 * time.Minute
+
+// maintenance lists the nodes in maintenance: cordoned, or Ready for less
+// than the Policy's settlePeriod. A node that is not Ready is not in
+// maintenance on that account: a crashed node or a stopped kubelet is what
+// Kuratio repairs. It returns when the first Settling node leaves.
+func (r *PolicyReconciler) maintenance(ctx context.Context, p *kur8iov1alpha1.Policy,
+	now time.Time) ([]kur8iov1alpha1.NodeMaintenance, time.Duration, error) {
+	settle := DefaultSettle
+	if p.Spec.SettlePeriod != nil {
+		settle = p.Spec.SettlePeriod.Duration
+	}
+	var nodes corev1.NodeList
+	if err := r.List(ctx, &nodes); err != nil {
+		return nil, 0, fmt.Errorf("listing nodes: %w", err)
+	}
+	var out []kur8iov1alpha1.NodeMaintenance
+	var after time.Duration
+	for _, n := range nodes.Items {
+		if n.Spec.Unschedulable {
+			out = append(out, kur8iov1alpha1.NodeMaintenance{Node: n.Name, Reason: kur8iov1alpha1.MaintenanceCordoned})
+			continue
+		}
+		for _, c := range n.Status.Conditions {
+			if c.Type != corev1.NodeReady || c.Status != corev1.ConditionTrue {
+				continue
+			}
+			until := c.LastTransitionTime.Add(settle)
+			if left := until.Sub(now); left > 0 {
+				t := metav1.NewTime(until)
+				out = append(out, kur8iov1alpha1.NodeMaintenance{Node: n.Name,
+					Reason: kur8iov1alpha1.MaintenanceSettling, UntilTime: &t})
+				if after == 0 || left < after {
+					after = left
+				}
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b kur8iov1alpha1.NodeMaintenance) int { return strings.Compare(a.Node, b.Node) })
+	return out, after, nil
+}
+
+// nodeMaintenanceChanged passes node events that can change the
+// maintenance list: a node added or removed, cordoned or uncordoned, or
+// turning Ready.
+func nodeMaintenanceChanged() predicate.Funcs {
+	ready := func(n *corev1.Node) time.Time {
+		for _, c := range n.Status.Conditions {
+			if c.Type == corev1.NodeReady && c.Status == corev1.ConditionTrue {
+				return c.LastTransitionTime.Time
+			}
+		}
+		return time.Time{}
+	}
+	return predicate.Funcs{
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			o, ok1 := e.ObjectOld.(*corev1.Node)
+			n, ok2 := e.ObjectNew.(*corev1.Node)
+			return !ok1 || !ok2 || o.Spec.Unschedulable != n.Spec.Unschedulable || !ready(o).Equal(ready(n))
+		},
+		GenericFunc: func(event.GenericEvent) bool { return false },
+	}
+}
+
 // SetupWithManager sets up the controller with the Manager.
 func (r *PolicyReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	toPolicy := handler.EnqueueRequestsFromMapFunc(func(context.Context, client.Object) []reconcile.Request {
+		return []reconcile.Request{{Name: kur8iov1alpha1.PolicyName}}
+	})
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&kur8iov1alpha1.Policy{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		Watches(&corev1.Node{}, toPolicy, builder.WithPredicates(nodeMaintenanceChanged())).
 		Named("policy").
 		Complete(r)
 }

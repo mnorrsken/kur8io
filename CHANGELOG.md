@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+- **Nodes in maintenance** — a cordoned node (`kubectl drain`, `kubectl cordon`), and a node that became Ready less than 5 minutes ago (back from a reboot; Policy `spec.settlePeriod`, `0s` turns it off), is in maintenance: Kuratio opens no new incident on it and reopens none. An incident whose fault was already present stays. The controller lists these nodes in the Policy's new `status.maintenance`. A node that is not Ready is not in maintenance on that account: a crashed node or a stopped kubelet is still repaired. Node and Plugin checks get the CEL variable `maintenanceNodes`; `cni-cilium-node-connectivity` no longer reports nodes it cannot reach when all of them are in maintenance.
+- **Rule `node-cordoned-too-long`** — a node cordoned for more than 2 hours (from the time on its `node.kubernetes.io/unschedulable` taint) is reported, detect only, so a node that does not come back from maintenance is not forgotten.
+
 ### Fixed
 - **Webhook, APIService and kubelet CSR runbooks never ran.** The safety gate refused `RestartServicePods` and `ApproveKubeletServingCSR` as changes to an object whose owner it could not check (`ManagedElsewhere`). They restart pods and approve a CSR, like the other actions that leave desired state alone, and now pass that check. Found by the fault tests in CI.
 

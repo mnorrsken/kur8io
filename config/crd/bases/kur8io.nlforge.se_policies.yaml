@@ -286,6 +286,16 @@ spec:
                     minimum: 1
                     type: integer
                 type: object
+              settlePeriod:
+                default: 5m
+                description: |-
+                  settlePeriod is how long a node that became Ready again stays in
+                  maintenance (status.maintenance), while its pods start after a reboot.
+                  0s turns it off: then only a cordoned node is in maintenance.
+                type: string
+                x-kubernetes-validations:
+                - message: settlePeriod must be between 0s and 1h
+                  rule: duration(self) >= duration('0s') && duration(self) <= duration('1h')
               soakPeriod:
                 default: 168h
                 description: |-
@@ -406,6 +416,38 @@ spec:
                 type: array
                 x-kubernetes-list-map-keys:
                 - name
+                x-kubernetes-list-type: map
+              maintenance:
+                description: |-
+                  maintenance lists the nodes in maintenance: cordoned, or Ready again
+                  for less than settlePeriod (back from a reboot). Kuratio opens no new
+                  incident on them, and node checks can leave them out (CEL variable
+                  maintenanceNodes). The controller writes it.
+                items:
+                  description: NodeMaintenance is one node in maintenance.
+                  properties:
+                    node:
+                      description: node is the node's name.
+                      maxLength: 253
+                      type: string
+                    reason:
+                      description: reason is Cordoned or Settling.
+                      enum:
+                      - Cordoned
+                      - Settling
+                      type: string
+                    untilTime:
+                      description: untilTime is when a Settling node leaves maintenance.
+                      format: date-time
+                      type: string
+                  required:
+                  - node
+                  - reason
+                  type: object
+                maxItems: 4096
+                type: array
+                x-kubernetes-list-map-keys:
+                - node
                 x-kubernetes-list-type: map
               observedGeneration:
                 description: observedGeneration is the generation the status was computed

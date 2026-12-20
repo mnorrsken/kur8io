@@ -403,8 +403,9 @@ type CheckSpec struct {
 	// faultWhen is true when the fault is present. For a Kubernetes source it
 	// sees `object`, the API object, and `now`; with aggregate, `objects`,
 	// all of them, and `now`. For a Node source it sees `result`, the probe
-	// result, and `node`, the Node object; a Plugin source the same. For an
-	// Endpoints or Admission source it sees `result`.
+	// result, `node`, the Node object, and `maintenanceNodes`, the names of
+	// the nodes in maintenance (Policy status.maintenance); a Plugin source
+	// the same. For an Endpoints or Admission source it sees `result`.
 	// +required
 	FaultWhen CELExpression `json:"faultWhen"`
 

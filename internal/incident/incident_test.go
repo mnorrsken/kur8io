@@ -244,3 +244,49 @@ func TestApplySkipsResolvedHealthy(t *testing.T) {
 		t.Fatal("a healthy, resolved incident was written to")
 	}
 }
+
+func TestApplyMaintenance(t *testing.T) {
+	ctx := context.Background()
+	pol := &kur8iov1alpha1.Policy{Name: kur8iov1alpha1.PolicyName, Status: kur8iov1alpha1.PolicyStatus{
+		Maintenance: []kur8iov1alpha1.NodeMaintenance{{Node: worker1, Reason: kur8iov1alpha1.MaintenanceCordoned}}}}
+	fp := Fingerprint(checkName, target(worker1))
+	resolved := &kur8iov1alpha1.Incident{
+		Name:   Name(checkName, fp),
+		Labels: map[string]string{LabelCheck: checkName},
+		Spec:   kur8iov1alpha1.IncidentSpec{Fingerprint: fp, NodeName: worker1},
+		Status: kur8iov1alpha1.IncidentStatus{Phase: kur8iov1alpha1.IncidentResolved},
+	}
+	fault := func(node string) Observation { return Observation{Target: target(node), NodeName: node, Fault: true} }
+
+	// A node in maintenance gets no incident; another node does.
+	c := newClient(t, pol)
+	if err := Apply(ctx, c, t0, check(), []Observation{fault(worker1), fault("worker-2")}, false); err != nil {
+		t.Fatal(err)
+	}
+	if get(t, c, worker1) != nil {
+		t.Fatal("incident opened on a node in maintenance")
+	}
+	if get(t, c, "worker-2") == nil {
+		t.Fatal("no incident on the node not in maintenance")
+	}
+
+	// Nor is a resolved one reopened.
+	c = newClient(t, pol, resolved.DeepCopy())
+	if err := Apply(ctx, c, t0, check(), []Observation{fault(worker1)}, false); err != nil {
+		t.Fatal(err)
+	}
+	if inc := get(t, c, worker1); inc.Status.FaultPresent {
+		t.Fatal("resolved incident reopened on a node in maintenance")
+	}
+
+	// An incident whose fault is present stays up to date.
+	open := resolved.DeepCopy()
+	open.Status = kur8iov1alpha1.IncidentStatus{Phase: kur8iov1alpha1.IncidentDetected, FaultPresent: true}
+	c = newClient(t, pol, open)
+	if err := Apply(ctx, c, t0, check(), []Observation{fault(worker1)}, false); err != nil {
+		t.Fatal(err)
+	}
+	if inc := get(t, c, worker1); inc.Status.LastSeenTime == nil || !inc.Status.LastSeenTime.Time.Equal(t0) {
+		t.Fatalf("open incident not updated: %+v", inc.Status)
+	}
+}

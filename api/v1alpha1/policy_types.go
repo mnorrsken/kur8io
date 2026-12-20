@@ -150,6 +150,14 @@ type PolicySpec struct {
 	// +kubebuilder:default="168h"
 	SoakPeriod *metav1.Duration `json:"soakPeriod,omitempty"`
 
+	// settlePeriod is how long a node that became Ready again stays in
+	// maintenance (status.maintenance), while its pods start after a reboot.
+	// 0s turns it off: then only a cordoned node is in maintenance.
+	// +optional
+	// +kubebuilder:default="5m"
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('0s') && duration(self) <= duration('1h')",message="settlePeriod must be between 0s and 1h"
+	SettlePeriod *metav1.Duration `json:"settlePeriod,omitempty"`
+
 	// paused stops all actions in the cluster. Incidents are still recorded.
 	// +optional
 	Paused bool `json:"paused,omitempty"`
@@ -272,6 +280,45 @@ type PolicyStatus struct {
 	// +kubebuilder:validation:MaxItems=4096
 	// +optional
 	Plugins []PluginStatus `json:"plugins,omitempty"`
+
+	// maintenance lists the nodes in maintenance: cordoned, or Ready again
+	// for less than settlePeriod (back from a reboot). Kuratio opens no new
+	// incident on them, and node checks can leave them out (CEL variable
+	// maintenanceNodes). The controller writes it.
+	// +listType=map
+	// +listMapKey=node
+	// +kubebuilder:validation:MaxItems=4096
+	// +optional
+	Maintenance []NodeMaintenance `json:"maintenance,omitempty"`
+}
+
+// MaintenanceReason says why a node is in maintenance.
+// +kubebuilder:validation:Enum=Cordoned;Settling
+type MaintenanceReason string
+
+const (
+	// MaintenanceCordoned is a node marked unschedulable, as kubectl drain
+	// and kubectl cordon do.
+	MaintenanceCordoned MaintenanceReason = "Cordoned"
+	// MaintenanceSettling is a node that became Ready less than
+	// settlePeriod ago, while its pods start again.
+	MaintenanceSettling MaintenanceReason = "Settling"
+)
+
+// NodeMaintenance is one node in maintenance.
+type NodeMaintenance struct {
+	// node is the node's name.
+	// +required
+	// +kubebuilder:validation:MaxLength=253
+	Node string `json:"node"`
+
+	// reason is Cordoned or Settling.
+	// +required
+	Reason MaintenanceReason `json:"reason"`
+
+	// untilTime is when a Settling node leaves maintenance.
+	// +optional
+	UntilTime *metav1.Time `json:"untilTime,omitempty"`
 }
 
 // DomainStatus is the soak of one domain.
