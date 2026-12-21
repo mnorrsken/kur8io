@@ -34,6 +34,7 @@ import (
 const (
 	checkName = "kubelet-healthz"
 	worker1   = "worker-1"
+	worker2   = "worker-2"
 )
 
 var t0 = time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
@@ -288,5 +289,48 @@ func TestApplyMaintenance(t *testing.T) {
 	}
 	if inc := get(t, c, worker1); inc.Status.LastSeenTime == nil || !inc.Status.LastSeenTime.Time.Equal(t0) {
 		t.Fatalf("open incident not updated: %+v", inc.Status)
+	}
+}
+
+// TestApplyOnNode: a claim seen full on two nodes in turn is an incident
+// per node, and each node's run resolves only its own.
+func TestApplyOnNode(t *testing.T) {
+	ctx := context.Background()
+	c := newClient(t)
+	chk := check()
+	pvc := kur8iov1alpha1.Target{Kind: "PersistentVolumeClaim", Namespace: "app", Name: "data"}
+	list := func() []kur8iov1alpha1.Incident {
+		t.Helper()
+		var l kur8iov1alpha1.IncidentList
+		if err := c.List(ctx, &l); err != nil {
+			t.Fatal(err)
+		}
+		return l.Items
+	}
+	for _, node := range []string{worker1, worker2} {
+		if err := ApplyOnNode(ctx, c, t0, chk, []Observation{{Target: pvc, NodeName: node, Fault: true}}, node,
+			true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if l := list(); len(l) != 2 || l[0].Name == l[1].Name || l[0].Spec.Target != pvc {
+		t.Fatalf("incidents %+v; want one per node", l)
+	}
+	// worker-1 no longer has the claim: its run resolves its incident only.
+	if err := ApplyOnNode(ctx, c, t0.Add(time.Minute), chk, nil, worker1, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, inc := range list() {
+		if inc.Status.FaultPresent != (inc.Spec.NodeName == worker2) {
+			t.Errorf("incident on %s: fault present %v", inc.Spec.NodeName, inc.Status.FaultPresent)
+		}
+	}
+	// The node as target keeps Apply's fingerprint.
+	if err := ApplyOnNode(ctx, c, t0, chk, []Observation{{Target: target(worker1), NodeName: worker1, Fault: true}},
+		worker1, false); err != nil {
+		t.Fatal(err)
+	}
+	if inc := get(t, c, worker1); inc == nil || inc.Spec.Fingerprint != Fingerprint(checkName, target(worker1)) {
+		t.Fatalf("node incident %+v", inc)
 	}
 }

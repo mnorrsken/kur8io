@@ -64,7 +64,7 @@ const (
 )
 
 // NodeProbe is a typed probe the node agent runs on the host network.
-// +kubebuilder:validation:Enum=KubeletHealthz;ContainerRuntime;CNIConfig;SystemdUnit;HTTP;TCP;DNS;Memory;APIServerReadyz;Etcd;ServiceProxy;Certificates;APIServerFlowControl;HostLocalIPAM;VolumeMounts
+// +kubebuilder:validation:Enum=KubeletHealthz;ContainerRuntime;CNIConfig;SystemdUnit;HTTP;TCP;DNS;Memory;APIServerReadyz;Etcd;ServiceProxy;Certificates;APIServerFlowControl;HostLocalIPAM;VolumeMounts;VolumeStats
 type NodeProbe string
 
 const (
@@ -99,6 +99,10 @@ const (
 	// mounts whose filesystem failed (now read-only under a read-write
 	// mount, or ext4 with errors counted since its last fsck).
 	ProbeVolumeMounts NodeProbe = "VolumeMounts"
+	// ProbeVolumeStats asks the node's kubelet how full the node's
+	// PersistentVolumeClaims are, and names each claim as a target of its
+	// own.
+	ProbeVolumeStats NodeProbe = "VolumeStats"
 )
 
 // CheckSource says what a check observes.

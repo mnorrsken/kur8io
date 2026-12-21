@@ -239,62 +239,86 @@ func (r *Runner) RunCheck(ctx context.Context, c *kur8iov1alpha1.Check, node *co
 			nodeVar = u
 		}
 	}
-	vars := map[string]any{"result": map[string]any(res), "node": nodeVar,
-		"maintenanceNodes": incident.MaintenanceNames(r.Store.Get().Policy)}
-
-	o := incident.Observation{
-		Target:   kur8iov1alpha1.Target{Kind: "Node", Name: r.NodeName},
-		NodeName: r.NodeName,
-	}
-	o.Fault, o.Err = r.Engine.EvalBool(ctx, engine.KindCheckNode, string(c.Spec.FaultWhen), vars)
-	if o.Err != nil {
-		r.checkError(log, c.Name, o.Err)
+	// A probe may name targets on the node, such as its claims: each is
+	// judged on its own. Otherwise the node is the target.
+	nodeTarget := kur8iov1alpha1.Target{Kind: "Node", Name: r.NodeName}
+	items, complete, err := incident.Targets(res, nodeTarget, "check "+c.Name)
+	if err != nil {
+		r.checkError(log, c.Name, err)
 		return
 	}
+	maint := incident.MaintenanceNames(r.Store.Get().Policy)
+	obs := make([]incident.Observation, 0, len(items))
+	fault := false
+	for _, it := range items {
+		vars := map[string]any{"result": it.Result, "node": nodeVar, "maintenanceNodes": maint}
+		o := incident.Observation{Target: it.Target, NodeName: r.NodeName}
+		o.Fault, o.Err = r.Engine.EvalBool(ctx, engine.KindCheckNode, string(c.Spec.FaultWhen), vars)
+		if o.Err != nil {
+			if res["ok"] == false {
+				o.Err = fmt.Errorf("%w (the probe failed: %v)", o.Err, res["error"])
+			}
+			r.checkError(log, c.Name, o.Err)
+			return
+		}
+		if o.Fault {
+			fault = true
+			for _, ev := range c.Spec.Evidence {
+				val, err := r.Engine.EvalEvidence(ctx, engine.KindCheckNode, string(ev.Expression), vars)
+				if err != nil {
+					val = engine.Truncate("<error: " + err.Error() + ">")
+				}
+				o.Evidence = append(o.Evidence, kur8iov1alpha1.EvidenceEntry{Name: ev.Name, Value: val})
+			}
+		}
+		obs = append(obs, o)
+	}
 	result := kur8iov1alpha1.CheckPass
-	if o.Fault {
+	if fault {
 		result = kur8iov1alpha1.CheckFault
 	}
 	metrics.AgentCheckRuns.WithLabelValues(c.Name, string(result)).Inc()
 	r.mu.Lock()
 	delete(r.failed, c.Name)
 	r.mu.Unlock()
-	if o.Fault {
-		for _, ev := range c.Spec.Evidence {
-			val, err := r.Engine.EvalEvidence(ctx, engine.KindCheckNode, string(ev.Expression), vars)
-			if err != nil {
-				val = engine.Truncate("<error: " + err.Error() + ">")
-			}
-			o.Evidence = append(o.Evidence, kur8iov1alpha1.EvidenceEntry{Name: ev.Name, Value: val})
-		}
-	}
 
 	// The journal records changes, not every run.
 	kind := journal.KindClear
-	if o.Fault {
+	if fault {
 		kind = journal.KindFault
 	}
 	r.note(func() bool {
 		was, known := r.fault[c.Name]
-		r.fault[c.Name] = o.Fault
-		return was != o.Fault && (known || o.Fault)
+		r.fault[c.Name] = fault
+		return was != fault && (known || fault)
 	}, journal.Entry{Kind: kind, Check: c.Name, Message: fmt.Sprint(res["error"])})
 
 	r.mu.Lock()
 	cl := r.client
 	r.mu.Unlock()
-	r.trackFault(c.Name, o.Fault)
-	err := fmt.Errorf("the API server is not available")
+	r.trackFault(c.Name, fault)
+	err = fmt.Errorf("the API server is not available")
 	if cl != nil {
 		// Bounded, so an API server that drops packets cannot hold the check
 		// (and its offline action) for minutes.
 		wctx, cancel := context.WithTimeout(ctx, writeTimeout)
-		err = incident.Apply(wctx, cl, r.Clock.Now(), c, []incident.Observation{o}, false)
+		if _, named := res["targets"]; named {
+			// Targets gone from the node are resolved, unless the list
+			// was cut.
+			err = incident.ApplyOnNode(wctx, cl, r.Clock.Now(), c, obs, r.NodeName, complete)
+		} else {
+			err = incident.Apply(wctx, cl, r.Clock.Now(), c, obs, false)
+		}
 		cancel()
 	}
 	// Only a fault is always written; a healthy run often makes no call.
-	r.trackAPI(err, cl != nil && o.Fault && o.Err == nil)
-	r.actOffline(ctx, c, o)
+	r.trackAPI(err, cl != nil && fault)
+	// Offline runbooks act on the node itself, never on a target it named.
+	for _, o := range obs {
+		if o.Target == nodeTarget {
+			r.actOffline(ctx, c, o)
+		}
+	}
 	if err != nil {
 		metrics.AgentSyncs.WithLabelValues("failed").Inc()
 		r.note(func() bool { was := r.sync; r.sync = syncFailed; return was != syncFailed },

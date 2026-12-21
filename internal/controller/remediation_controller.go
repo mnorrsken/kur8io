@@ -108,7 +108,7 @@ type RemediationReconciler struct {
 // +kubebuilder:rbac:groups=apps,resources=deployments;daemonsets;statefulsets,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups=certificates.k8s.io,resources=certificatesigningrequests/approval,verbs=update
 // +kubebuilder:rbac:groups=storage.k8s.io,resources=volumeattachments,verbs=get;list;watch;delete
-// +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;list;watch
 // +kubebuilder:rbac:groups=certificates.k8s.io,resources=signers,resourceNames=kubernetes.io/kubelet-serving,verbs=approve
 
@@ -504,6 +504,7 @@ func (r *RemediationReconciler) continueStep(ctx context.Context, ru *run, s *ku
 		DryRun:   rem.Spec.DryRun,
 		Now:      now,
 		Started:  s.StartTime.Time,
+		Policy:   ru.policy,
 	})
 	if err != nil {
 		s.Phase, s.Message, s.CompletionTime = kur8iov1alpha1.StepFailed, cut(err.Error(), 1024), &t
@@ -642,7 +643,7 @@ func (r *RemediationReconciler) gate(ctx context.Context, ru *run) (safety.Verdi
 		in.ControlPlane = q
 	}
 	for _, s := range ru.rb.Spec.Steps {
-		obj := r.stepObject(ctx, s.Action, in.Node)
+		obj := r.stepObject(ctx, s.Action, rem.Spec.Target, in.Node)
 		in.Steps = append(in.Steps, safety.StepTarget{Action: s.Action.Type, Object: obj,
 			ControlPlanePod: in.ControlPlane != nil && r.controlPlanePod(ctx, rem, s.Action, obj)})
 	}
@@ -745,8 +746,19 @@ func (r *RemediationReconciler) controlPlanePod(ctx context.Context, rem *kur8io
 
 // stepObject returns the metadata of the object a step writes to, for the
 // ownership rule. nil means it could not be read.
-func (r *RemediationReconciler) stepObject(ctx context.Context, a kur8iov1alpha1.Action, node *corev1.Node) *metav1.ObjectMeta {
+func (r *RemediationReconciler) stepObject(ctx context.Context, a kur8iov1alpha1.Action, target kur8iov1alpha1.Target,
+	node *corev1.Node) *metav1.ObjectMeta {
 	switch a.Type {
+	case kur8iov1alpha1.ActionExpandPVC:
+		if target.Kind != actions.KindPVC {
+			return nil
+		}
+		obj := &metav1.PartialObjectMetadata{}
+		obj.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind(actions.KindPVC))
+		if err := r.APIReader.Get(ctx, client.ObjectKey{Namespace: target.Namespace, Name: target.Name}, obj); err != nil {
+			return nil
+		}
+		return &obj.ObjectMeta
 	case kur8iov1alpha1.ActionCordon, kur8iov1alpha1.ActionDrain:
 		if node == nil {
 			return nil

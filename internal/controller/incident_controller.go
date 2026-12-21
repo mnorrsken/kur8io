@@ -38,6 +38,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+	"github.com/mnorrsken/kur8io/internal/actions"
 	"github.com/mnorrsken/kur8io/internal/engine"
 	"github.com/mnorrsken/kur8io/internal/incident"
 	"github.com/mnorrsken/kur8io/internal/metrics"
@@ -73,6 +74,9 @@ type IncidentReconciler struct {
 	Recorder     events.EventRecorder
 	ReopenWindow time.Duration
 	MaxReopens   int32
+	// APIReader reads claims and StorageClasses for the expansion variable
+	// without a cache; nil means Client.
+	APIReader client.Reader
 }
 
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=incidents,verbs=get;list;watch;create
@@ -217,6 +221,14 @@ func (r *IncidentReconciler) diagnose(ctx context.Context, inc *kur8iov1alpha1.I
 	switch len(matches) {
 	case 0:
 		msg := "no runbook matches"
+		// Say why a claim cannot grow, such as its opt-out annotation.
+		if inc.Spec.Target.Kind == actions.KindPVC {
+			if vars, err := r.diagnosisVars(ctx, inc); err == nil {
+				if why, _ := vars["expansion"].(map[string]any)["reason"].(string); why != "" {
+					msg += "; " + why
+				}
+			}
+		}
 		if len(evalErrs) > 0 {
 			msg += "; diagnosis failed for " + strings.Join(evalErrs, "; ")
 		}
@@ -243,7 +255,7 @@ func (r *IncidentReconciler) diagnose(ctx context.Context, inc *kur8iov1alpha1.I
 // the first choices, or with lastResort the last resorts only.
 func (r *IncidentReconciler) match(ctx context.Context, inc *kur8iov1alpha1.Incident, all []kur8iov1alpha1.Runbook,
 	lastResort bool) ([]*kur8iov1alpha1.Runbook, []string, error) {
-	vars, err := diagnosisVars(inc)
+	vars, err := r.diagnosisVars(ctx, inc)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -305,8 +317,37 @@ func (r *IncidentReconciler) escalate(ctx context.Context, inc *kur8iov1alpha1.I
 	return true, r.remediate(ctx, inc, now)
 }
 
-// diagnosisVars are the CEL variables of diagnosis.when.
-func diagnosisVars(inc *kur8iov1alpha1.Incident) (map[string]any, error) {
+// +kubebuilder:rbac:groups=storage.k8s.io,resources=storageclasses,verbs=get
+
+// diagnosisVars are the CEL variables of diagnosis.when. expansion says what
+// ExpandPVC would do to a claim that is the incident's target, and is empty
+// for other targets.
+func (r *IncidentReconciler) diagnosisVars(ctx context.Context, inc *kur8iov1alpha1.Incident) (map[string]any, error) {
+	expansion := map[string]any{}
+	if t := inc.Spec.Target; t.Kind == actions.KindPVC {
+		reader := r.APIReader
+		if reader == nil {
+			reader = r.Client
+		}
+		var pvc corev1.PersistentVolumeClaim
+		err := reader.Get(ctx, client.ObjectKey{Namespace: t.Namespace, Name: t.Name}, &pvc)
+		switch {
+		case apierrors.IsNotFound(err):
+			expansion = actions.Expansion{Reason: "claim " + t.Namespace + "/" + t.Name + " is gone"}.Vars()
+		case err != nil:
+			return nil, fmt.Errorf("reading claim %s/%s: %w", t.Namespace, t.Name, err)
+		default:
+			pol, err := getPolicy(ctx, r.Client)
+			if err != nil {
+				return nil, err
+			}
+			x, err := actions.PlanExpansion(ctx, reader, pol, &pvc)
+			if err != nil {
+				return nil, err
+			}
+			expansion = x.Vars()
+		}
+	}
 	obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(inc)
 	if err != nil {
 		return nil, fmt.Errorf("converting incident %s: %w", inc.Name, err)
@@ -315,7 +356,7 @@ func diagnosisVars(inc *kur8iov1alpha1.Incident) (map[string]any, error) {
 	for _, e := range inc.Status.Evidence {
 		evidence[string(e.Name)] = e.Value
 	}
-	return map[string]any{"incident": obj, "evidence": evidence}, nil
+	return map[string]any{"incident": obj, "evidence": evidence, "expansion": expansion}, nil
 }
 
 // remediate creates the Remediation for a diagnosed incident, unless the

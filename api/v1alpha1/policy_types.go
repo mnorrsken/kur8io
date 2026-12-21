@@ -17,6 +17,7 @@ limitations under the License.
 package v1alpha1
 
 import (
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
@@ -188,6 +189,19 @@ type PolicySpec struct {
 	// +listMapKey=name
 	// +kubebuilder:validation:MaxItems=32
 	Plugins []PluginPolicy `json:"plugins,omitempty"`
+
+	// volumeExpansion limits how far ExpandPVC grows claims.
+	// +optional
+	VolumeExpansion VolumeExpansion `json:"volumeExpansion,omitzero"`
+}
+
+// VolumeExpansion limits how far ExpandPVC grows PersistentVolumeClaims.
+type VolumeExpansion struct {
+	// maxSize is the size a claim may be grown to without approval, unless
+	// its max-size annotation (kur8io.nlforge.se/max-size) sets its own.
+	// Unset, only claims with the annotation are grown.
+	// +optional
+	MaxSize *resource.Quantity `json:"maxSize,omitempty"`
 }
 
 // PluginPolicy lets the node agents call one plugin.

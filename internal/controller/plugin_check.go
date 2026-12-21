@@ -19,7 +19,6 @@ package controller
 import (
 	"context"
 	"fmt"
-	"maps"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -31,9 +30,6 @@ import (
 )
 
 const (
-	// maxPluginTargets caps how many targets one cluster plugin probe may
-	// name per run.
-	maxPluginTargets = 256
 	// kindPlugin is the target kind of a cluster plugin probe that names no
 	// targets.
 	kindPlugin = "Plugin"
@@ -78,7 +74,8 @@ func (r *CheckReconciler) runPlugin(ctx context.Context, chk *kur8iov1alpha1.Che
 		return kur8iov1alpha1.CheckError, nil
 	}
 
-	items, complete, err := pluginTargets(res, string(src.Plugin))
+	items, complete, err := incident.Targets(res, kur8iov1alpha1.Target{Kind: kindPlugin, Name: string(src.Plugin)},
+		"plugin "+string(src.Plugin))
 	if err != nil {
 		metrics.CheckEvaluationErrors.WithLabelValues(chk.Name).Inc()
 		if r.Recorder != nil {
@@ -89,10 +86,10 @@ func (r *CheckReconciler) runPlugin(ctx context.Context, chk *kur8iov1alpha1.Che
 	maint := incident.MaintenanceNames(pol)
 	obs := make([]incident.Observation, 0, len(items))
 	for _, it := range items {
-		o := incident.Observation{Target: it.target, NodeName: it.node}
+		o := incident.Observation{Target: it.Target, NodeName: it.Node}
 		vars := map[string]any{
-			varResult:          it.result,
-			"node":             map[string]any{"metadata": map[string]any{fieldName: it.node}},
+			varResult:          it.Result,
+			"node":             map[string]any{"metadata": map[string]any{fieldName: it.Node}},
 			"maintenanceNodes": maint,
 		}
 		judge(ctx, r.Engine, chk, engine.KindCheckNode, vars, &o)
@@ -102,61 +99,4 @@ func (r *CheckReconciler) runPlugin(ctx context.Context, chk *kur8iov1alpha1.Che
 		return kur8iov1alpha1.CheckError, err
 	}
 	return summarize(obs), nil
-}
-
-// pluginTarget is one item a cluster plugin probe named.
-type pluginTarget struct {
-	target kur8iov1alpha1.Target
-	node   string
-	result map[string]any
-}
-
-// pluginTargets splits a cluster plugin probe's result into its targets.
-// Each item of `targets` is a target of its own, judged with the item's
-// fields plus ok, error and latencyMs of the call. Without `targets` the
-// whole result is one target: the plugin. complete is false when the list
-// was cut.
-func pluginTargets(res map[string]any, plugin string) ([]pluginTarget, bool, error) {
-	raw, ok := res["targets"]
-	if !ok {
-		return []pluginTarget{{target: kur8iov1alpha1.Target{Kind: kindPlugin, Name: plugin}, result: res}}, true, nil
-	}
-	list, ok := raw.([]any)
-	if !ok {
-		return nil, false, fmt.Errorf("plugin %s: targets is a %T, not a list", plugin, raw)
-	}
-	complete := len(list) <= maxPluginTargets
-	if !complete {
-		list = list[:maxPluginTargets]
-	}
-	out := make([]pluginTarget, 0, len(list))
-	seen := map[kur8iov1alpha1.Target]bool{}
-	for i, x := range list {
-		m, ok := x.(map[string]any)
-		if !ok {
-			return nil, false, fmt.Errorf("plugin %s: targets[%d] is a %T, not a map", plugin, i, x)
-		}
-		kind, _ := m["kind"].(string)
-		ns, _ := m["namespace"].(string)
-		name, _ := m[fieldName].(string)
-		node, _ := m["node"].(string)
-		t := kur8iov1alpha1.Target{Kind: kind, Namespace: ns, Name: name}
-		switch {
-		case kind == "" || name == "":
-			return nil, false, fmt.Errorf("plugin %s: targets[%d] needs a kind and a name", plugin, i)
-		case len(kind) > 63 || len(ns) > 63 || len(name) > 253 || len(node) > 253:
-			return nil, false, fmt.Errorf("plugin %s: targets[%d] has a kind, namespace, name or node too long", plugin, i)
-		case seen[t]:
-			return nil, false, fmt.Errorf("plugin %s: targets[%d] names %s %s/%s twice", plugin, i, kind, ns, name)
-		}
-		seen[t] = true
-		result := maps.Clone(m)
-		for _, k := range []string{"ok", "error", "latencyMs"} {
-			if _, has := result[k]; !has {
-				result[k] = res[k]
-			}
-		}
-		out = append(out, pluginTarget{target: t, node: node, result: result})
-	}
-	return out, complete, nil
 }

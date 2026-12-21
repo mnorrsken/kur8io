@@ -150,6 +150,17 @@ spec:
                                 rule: duration(self) > duration('0s') && duration(self)
                                   <= duration('2h')
                           type: object
+                        expandPVC:
+                          description: expandPVC tunes ExpandPVC.
+                          properties:
+                            pastCap:
+                              description: |-
+                                pastCap grows a claim that has reached its cap, or has none, by one
+                                step past it. Such a runbook should have risk high, so a human
+                                approves each step. A claim that another tool manages (GitOps, an
+                                owner) is never grown past its max-size annotation.
+                              type: boolean
+                          type: object
                         freeMemory:
                           description: |-
                             freeMemory tunes FreeMemory: the node agent kills the pods using the
@@ -361,6 +372,7 @@ spec:
                           - Plugin
                           - DeleteVolumeAttachment
                           - RestartProvisioner
+                          - ExpandPVC
                           type: string
                       required:
                       - type
@@ -384,6 +396,8 @@ spec:
                       - message: plugin is required for type Plugin and not allowed
                           otherwise
                         rule: (self.type == 'Plugin') == has(self.plugin)
+                      - message: expandPVC is only allowed for type ExpandPVC
+                        rule: '!has(self.expandPVC) || self.type == ''ExpandPVC'''
                     name:
                       description: name of the step, unique in the runbook.
                       pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$

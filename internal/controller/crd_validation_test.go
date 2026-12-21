@@ -209,6 +209,11 @@ var _ = Describe("CRD validation", func() {
 			r.Spec.Steps[0].Action.FreeMemory = &kur8iov1alpha1.FreeMemoryAction{MaxPods: 1}
 			return r
 		}(), "freeMemory is only allowed for type FreeMemory"),
+		Entry("runbook: expandPVC parameters on another type", func() client.Object {
+			r := validRunbook("bad-expand-pvc")
+			r.Spec.Steps[0].Action.ExpandPVC = &kur8iov1alpha1.ExpandPVCAction{PastCap: true}
+			return r
+		}(), "expandPVC is only allowed for type ExpandPVC"),
 		Entry("runbook: FreeMemory maxPods over 5", func() client.Object {
 			r := validRunbook("bad-free-memory-max")
 			r.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionFreeMemory,

@@ -70,6 +70,9 @@ func baseInput() Input {
 	}
 }
 
+// argoInstance is Argo CD's tracking label.
+const argoInstance = "argocd.argoproj.io/instance"
+
 func TestCheck(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -282,6 +285,15 @@ func TestCheck(t *testing.T) {
 		}, Proceed, "", time.Time{}},
 		{"restarting a Service's pods needs no owner check", func(in *Input) {
 			in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionRestartServicePods}}
+		}, Proceed, "", time.Time{}},
+		{"growing an Argo CD claim without max-size", func(in *Input) {
+			in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionExpandPVC, Object: &metav1.ObjectMeta{
+				Name: "data", Labels: map[string]string{argoInstance: "db"}}}}
+		}, Refuse, ReasonManagedElsewhere, time.Time{}},
+		{"growing an Argo CD claim with max-size", func(in *Input) {
+			in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionExpandPVC, Object: &metav1.ObjectMeta{
+				Name: "data", Labels: map[string]string{argoInstance: "db"},
+				Annotations: map[string]string{kur8iov1alpha1.MaxSizeAnnotation: "50Gi"}}}}
 		}, Proceed, "", time.Time{}},
 		{"approving a kubelet CSR needs no owner check", func(in *Input) {
 			in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionApproveKubeletServingCSR}}

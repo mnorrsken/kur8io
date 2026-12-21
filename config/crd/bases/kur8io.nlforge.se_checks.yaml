@@ -435,6 +435,7 @@ spec:
                         - APIServerFlowControl
                         - HostLocalIPAM
                         - VolumeMounts
+                        - VolumeStats
                         type: string
                       timeout:
                         default: 5s

@@ -652,6 +652,104 @@ func TestStorageVolumeFilesystemError(t *testing.T) {
 	}
 }
 
+// TestStorageVolumeNearlyFull: a claim with max-size 2Gi fills up. Kuratio
+// grows it to 2Gi; once it is full again at its cap, it asks a human to
+// grow it past. The hostpath driver keeps a volume as a plain folder of the
+// node's disk, so the test mounts a 64M filesystem over the folder before a
+// pod uses it, and grows that filesystem when the claim grows (the driver's
+// part of an expansion).
+func TestStorageVolumeNearlyFull(t *testing.T) {
+	ctx := context.Background()
+	node := needCSI(ctx, t)
+	defer dump(t)
+	const name, img = "kur8io-fault-full", "/var/lib/kur8io-fault-full.img"
+	pvc := claim(ctx, t, name, csiStorageClass, "1Gi")
+	patch := fmt.Appendf(nil, `{"metadata":{"annotations":{%q:"2Gi"}}}`, kur8iov1alpha1.MaxSizeAnnotation)
+	if err := env.Client.Patch(ctx, pvc, client.RawPatch(types.MergePatchType, patch)); err != nil {
+		t.Fatal(err)
+	}
+	var pv corev1.PersistentVolume
+	eventually(t, "claim bound", 2*time.Minute, func() (bool, string) {
+		if err := env.Client.Get(ctx, client.ObjectKeyFromObject(pvc), pvc); err != nil {
+			return false, err.Error()
+		}
+		if pvc.Spec.VolumeName == "" {
+			return false, string(pvc.Status.Phase)
+		}
+		err := env.Client.Get(ctx, client.ObjectKey{Name: pvc.Spec.VolumeName}, &pv)
+		return err == nil && pv.Spec.CSI != nil, fmt.Sprint(err)
+	})
+	dir := "/var/lib/csi-hostpath-data/" + pv.Spec.CSI.VolumeHandle
+	dev := nodeExec(t, node, "sh", "-c", fmt.Sprintf("truncate -s 64M %[1]s && mkfs.ext4 -q -F %[1]s && "+
+		"d=$(losetup -f --show %[1]s) && mount $d %[2]s && echo $d", img, dir))
+	t.Cleanup(func() {
+		_, _ = onNode(node, "sh", "-c", fmt.Sprintf("umount %s; losetup -d %s; rm -f %s", dir, dev, img))
+	})
+	d := volumeDeployment(ctx, t, name, node, pvc.Name)
+	eventually(t, "pod running", 3*time.Minute, func() (bool, string) {
+		pods := deploymentPods(ctx, d)
+		return len(pods) == 1 && pods[0].Status.Phase == corev1.PodRunning, fmt.Sprintf("%d pods", len(pods))
+	})
+	// Leave 2M free: about 96% used.
+	fill := func(file string) {
+		t.Helper()
+		nodeExec(t, node, "sh", "-c", fmt.Sprintf(
+			"a=$(df --output=avail -B1M %[1]s | tail -1) && dd if=/dev/zero of=%[1]s/%[2]s bs=1M count=$((a-2)) 2>&1 && sync",
+			dir, file))
+		t.Logf("filled: %s", nodeExec(t, node, "df", "-h", dir))
+	}
+	fill("fill-1")
+	full := time.Now()
+	find := func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, capacityCheck, name) }
+
+	eventually(t, "claim grown to its cap", 12*time.Minute, func() (bool, string) {
+		if inc := find(); inc != nil && inc.Status.Phase == kur8iov1alpha1.IncidentUndiagnosed {
+			t.Fatalf("incident is Undiagnosed: %s %v", inc.Status.UndiagnosedReason, inc.Status.History)
+		}
+		if err := env.Client.Get(ctx, client.ObjectKeyFromObject(pvc), pvc); err != nil {
+			return false, err.Error()
+		}
+		q := pvc.Spec.Resources.Requests[corev1.ResourceStorage]
+		return q.String() == "2Gi", q.String()
+	})
+	// The driver's part: the volume's filesystem grows.
+	nodeExec(t, node, "sh", "-c", fmt.Sprintf("truncate -s 256M %[1]s && losetup -c %[2]s && resize2fs %[2]s 2>&1",
+		img, dev))
+	rem := waitRemediated(ctx, t, find, full, 8*time.Minute)
+	if rem.Spec.RunbookRef != "storage-expand-pvc" {
+		t.Fatalf("runbook %s ran", rem.Spec.RunbookRef)
+	}
+	eventually(t, "incident resolved", 5*time.Minute, func() (bool, string) {
+		inc := find()
+		return inc != nil && inc.Status.Phase == kur8iov1alpha1.IncidentResolved, fmt.Sprint(inc != nil)
+	})
+
+	// Full again, at its cap: growing it past waits for approval.
+	fill("fill-2")
+	again := time.Now()
+	eventually(t, "past-cap remediation awaiting approval", 10*time.Minute, func() (bool, string) {
+		inc := find()
+		if inc == nil || inc.Status.RemediationRef == "" || inc.Status.RemediationRef == rem.Name {
+			return false, "no new remediation"
+		}
+		var r kur8iov1alpha1.Remediation
+		if err := env.Client.Get(ctx, client.ObjectKey{Name: inc.Status.RemediationRef}, &r); err != nil {
+			return false, err.Error()
+		}
+		if r.Spec.RunbookRef != "storage-expand-pvc-past-cap" {
+			t.Fatalf("runbook %s chosen at the cap", r.Spec.RunbookRef)
+		}
+		return r.Status.Phase == kur8iov1alpha1.RemediationAwaitingApproval,
+			fmt.Sprintf("%s %s after %s", r.Name, r.Status.Phase, time.Since(again).Round(time.Second))
+	})
+	if err := env.Client.Get(ctx, client.ObjectKeyFromObject(pvc), pvc); err != nil {
+		t.Fatal(err)
+	}
+	if q := pvc.Spec.Resources.Requests[corev1.ResourceStorage]; q.String() != "2Gi" {
+		t.Fatalf("claim grew to %s without approval", q.String())
+	}
+}
+
 // waitPluginReady waits for the hostpath plugin pod to be ready again.
 func waitPluginReady(ctx context.Context, t *testing.T) {
 	t.Helper()
@@ -670,6 +768,7 @@ const (
 	csiCrashCheck     = "storage-csi-driver-pod-crash-looping"
 	filesystemCheck   = "storage-volume-filesystem-error"
 	mountCheck        = "storage-mount-failing"
+	capacityCheck     = "storage-volume-nearly-full"
 	unregisteredCheck = "storage-csi-driver-not-registered"
 	attachCheck       = "storage-attach-failing"
 	vaGoneCheck       = "storage-volumeattachment-node-gone"

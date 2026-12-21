@@ -28,6 +28,16 @@ rules:
   - apiGroups: [""]
     resources: [persistentvolumeclaims]
     verbs: [get, list, watch, update]
+  # The resizer.
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims/status]
+    verbs: [patch]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list, watch]
+  - apiGroups: [storage.k8s.io]
+    resources: [volumeattributesclasses]
+    verbs: [get, list, watch]
   - apiGroups: [""]
     resources: [events]
     verbs: [list, watch, create, update, patch]
@@ -101,6 +111,7 @@ metadata:
 provisioner: hostpath.csi.k8s.io
 reclaimPolicy: Delete
 volumeBindingMode: Immediate
+allowVolumeExpansion: true
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -157,7 +168,10 @@ spec:
             - mountPath: /var/lib/kubelet/plugins
               mountPropagation: Bidirectional
               name: plugins-dir
+            # A test may mount a filesystem of its own over a volume's
+            # folder, so the volume has a size (TestStorageVolumeNearlyFull).
             - mountPath: /csi-data-dir
+              mountPropagation: HostToContainer
               name: csi-data-dir
             - mountPath: /dev
               name: dev-dir
@@ -203,6 +217,14 @@ spec:
           image: registry.k8s.io/sig-storage/csi-attacher:v4.13.1
           args:
             - --v=5
+            - --csi-address=/csi/csi.sock
+          volumeMounts:
+            - mountPath: /csi
+              name: socket-dir
+        - name: csi-resizer
+          image: registry.k8s.io/sig-storage/csi-resizer:v2.3.1
+          args:
+            - -v=5
             - --csi-address=/csi/csi.sock
           volumeMounts:
             - mountPath: /csi

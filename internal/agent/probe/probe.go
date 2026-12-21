@@ -91,6 +91,9 @@ type Env struct {
 	// KubeletDir is the kubelet's root directory on the node, for
 	// VolumeMounts; empty means DefaultKubeletDir.
 	KubeletDir string
+	// KubeletURL is the kubelet's API on the node, for VolumeStats; empty
+	// means DefaultKubeletURL.
+	KubeletURL string
 	// Sandboxes lists the node's pod sandbox IDs; nil means asking the
 	// container runtime. For tests.
 	Sandboxes func(context.Context) (map[string]bool, error)
@@ -122,7 +125,8 @@ func Known(p kur8iov1alpha1.NodeProbe) bool {
 		kur8iov1alpha1.ProbeDNS, kur8iov1alpha1.ProbeSystemdUnit, kur8iov1alpha1.ProbeContainerRuntime,
 		kur8iov1alpha1.ProbeCNIConfig, kur8iov1alpha1.ProbeMemory, kur8iov1alpha1.ProbeAPIServerReadyz,
 		kur8iov1alpha1.ProbeEtcd, kur8iov1alpha1.ProbeServiceProxy, kur8iov1alpha1.ProbeCertificates,
-		kur8iov1alpha1.ProbeAPIServerFlowControl, kur8iov1alpha1.ProbeHostLocalIPAM, kur8iov1alpha1.ProbeVolumeMounts:
+		kur8iov1alpha1.ProbeAPIServerFlowControl, kur8iov1alpha1.ProbeHostLocalIPAM, kur8iov1alpha1.ProbeVolumeMounts,
+		kur8iov1alpha1.ProbeVolumeStats:
 		return true
 	}
 	return false
@@ -177,6 +181,8 @@ func Run(ctx context.Context, env *Env, src *kur8iov1alpha1.NodeSource) Result {
 		apiServerFlowControl(ctx, env, time.Now(), r)
 	case kur8iov1alpha1.ProbeVolumeMounts:
 		volumeMounts(env, r)
+	case kur8iov1alpha1.ProbeVolumeStats:
+		volumeStats(ctx, env, time.Now(), r)
 	default:
 		r.fail(fmt.Errorf("unknown probe %q", src.Probe))
 	}

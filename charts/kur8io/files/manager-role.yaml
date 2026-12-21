@@ -10,7 +10,6 @@ rules:
   - endpoints
   - events
   - namespaces
-  - persistentvolumeclaims
   - persistentvolumes
   - services
   verbs:
@@ -21,6 +20,7 @@ rules:
   - ""
   resources:
   - nodes
+  - persistentvolumeclaims
   verbs:
   - get
   - list

@@ -115,8 +115,34 @@ type Observation struct {
 // with a resolved incident costs no API call.
 func Apply(ctx context.Context, c client.Client, now time.Time, check *kur8iov1alpha1.Check,
 	obs []Observation, complete bool) error {
+	return apply(ctx, c, now, check, obs, client.MatchingLabels{LabelCheck: check.Name},
+		func(t kur8iov1alpha1.Target) string { return Fingerprint(check.Name, t) }, complete)
+}
+
+// ApplyOnNode writes one node agent's observations of a check whose probe
+// names targets on the node, such as the node's PersistentVolumeClaims. An
+// incident is per target and node: a claim seen later on another node is
+// another incident, which that node's agent may write (the agent admission
+// policy lets an agent write only its own node's). The node itself as
+// target keeps the fingerprint Apply gives it. With complete, open
+// incidents of the check on this node whose targets are not in obs are
+// marked not present; other nodes' are left alone.
+func ApplyOnNode(ctx context.Context, c client.Client, now time.Time, check *kur8iov1alpha1.Check,
+	obs []Observation, node string, complete bool) error {
+	return apply(ctx, c, now, check, obs, client.MatchingLabels{LabelCheck: check.Name, LabelNode: node},
+		func(t kur8iov1alpha1.Target) string {
+			if t.Kind == "Node" && t.Name == node {
+				return Fingerprint(check.Name, t)
+			}
+			return Fingerprint(check.Name+"\x00"+node, t)
+		}, complete)
+}
+
+func apply(ctx context.Context, c client.Client, now time.Time, check *kur8iov1alpha1.Check,
+	obs []Observation, sel client.MatchingLabels, fingerprint func(kur8iov1alpha1.Target) string,
+	complete bool) error {
 	var list kur8iov1alpha1.IncidentList
-	if err := c.List(ctx, &list, client.MatchingLabels{LabelCheck: check.Name}); err != nil {
+	if err := c.List(ctx, &list, sel); err != nil {
 		return fmt.Errorf("listing incidents of check %s: %w", check.Name, err)
 	}
 	byFP := make(map[string]*kur8iov1alpha1.Incident, len(list.Items))
@@ -138,7 +164,7 @@ func Apply(ctx context.Context, c client.Client, now time.Time, check *kur8iov1a
 	var errs []error
 	seen := make(map[string]bool, len(obs))
 	for _, o := range obs {
-		fp := Fingerprint(check.Name, o.Target)
+		fp := fingerprint(o.Target)
 		seen[fp] = true
 		if o.Err != nil {
 			continue

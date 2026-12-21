@@ -1,0 +1,93 @@
+# Built-in rule: a PersistentVolumeClaim that is nearly full, and growing it.
+#
+# The agent asks its node's kubelet (/stats/summary) how full each claim
+# mounted on the node is. A claim is a fault when 90% of its space or of its
+# inodes is used, or when it is at least half full and, at the rate it grew
+# over the last 30 to 60 minutes, will be full within a day. A claim
+# mounted on two nodes (ReadWriteMany) is an incident on each.
+#
+# ExpandPVC grows the claim by half its size (at least 1Gi), up to its cap:
+# the claim's kur8io.nlforge.se/max-size annotation, or else the Policy's
+# spec.volumeExpansion.maxSize. With neither, nothing grows without
+# approval. At its cap (or without one), a high-risk runbook grows it one
+# step past, after a human approves. Not grown at all: a claim with
+# kur8io.nlforge.se/expand: "false", whose StorageClass does not allow
+# expansion, that is already being resized, or that GitOps or an owner
+# manages without the max-size annotation (never past it either). Those
+# incidents match no runbook and are announced as Undiagnosed.
+#
+# Fault test: test/fault/storage_test.go (kind, CSI hostpath driver with
+# its resizer).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: storage-volume-nearly-full
+spec:
+  domain: storage
+  interval: 1m
+  for: 5m
+  source:
+    type: Node
+    node:
+      probe: VolumeStats
+  faultWhen: >-
+    result.usedPercent >= 90.0 || result.inodesUsedPercent >= 90.0 ||
+    (result.usedPercent >= 50.0 && result.fullInSeconds >= 0 && result.fullInSeconds < 86400)
+  evidence:
+    - name: used
+      expression: >-
+        string(int(result.usedPercent)) + '% of ' + string(result.capacityBytes / 1048576) + 'Mi (' +
+        string(result.availableBytes / 1048576) + 'Mi free)'
+    - name: inodes
+      expression: "string(int(result.inodesUsedPercent)) + '% of ' + string(result.inodes)"
+    - name: full-in
+      expression: >-
+        result.fullInSeconds < 0 ? 'not growing' :
+        string(result.fullInSeconds / 3600) + 'h ' + string(result.fullInSeconds % 3600 / 60) + 'm'
+    - name: pods
+      expression: "result.pods.join(', ')"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: storage-expand-pvc
+spec:
+  domain: storage
+  diagnosis:
+    name: volume-nearly-full
+    checks: [storage-volume-nearly-full]
+    when: "expansion.withinCap"
+  risk: low
+  steps:
+    - name: expand-pvc
+      action:
+        type: ExpandPVC
+      timeout: 10m
+  verification:
+    # The kubelet's numbers are about a minute old.
+    delay: 2m
+    retries: 3
+  cooldown: 1h
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: storage-expand-pvc-past-cap
+spec:
+  domain: storage
+  diagnosis:
+    name: volume-full-at-cap
+    checks: [storage-volume-nearly-full]
+    when: "expansion.pastCap"
+  risk: high
+  steps:
+    - name: expand-pvc-past-cap
+      action:
+        type: ExpandPVC
+        expandPVC:
+          pastCap: true
+      timeout: 10m
+  verification:
+    delay: 2m
+    retries: 3
+  cooldown: 1h

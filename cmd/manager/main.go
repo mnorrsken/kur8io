@@ -255,11 +255,12 @@ func main() {
 		os.Exit(1)
 	}
 	if err := (&controller.IncidentReconciler{
-		Client:   mgr.GetClient(),
-		Scheme:   mgr.GetScheme(),
-		Engine:   eng,
-		Clock:    clk,
-		Recorder: recorder,
+		Client:    mgr.GetClient(),
+		APIReader: mgr.GetAPIReader(),
+		Scheme:    mgr.GetScheme(),
+		Engine:    eng,
+		Clock:     clk,
+		Recorder:  recorder,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "incident")
 		os.Exit(1)

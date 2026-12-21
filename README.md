@@ -121,6 +121,15 @@ Application workloads are out of scope.
   fails, a detach that hangs, a claim or volume that has been terminating
   for an hour, and a volume whose filesystem failed (remounted read-only, or
   ext4 with errors recorded) go to a human.
+- **Claims that fill up are grown, within a cap you set.** The agent asks
+  its kubelet how full each claim on its node is. One that is 90% full (space
+  or inodes), or half full and set to fill within a day, grows by half its
+  size, at least 1Gi, up to its cap: the claim's `kur8io.nlforge.se/max-size`
+  annotation, or the Policy's `spec.volumeExpansion.maxSize`. There is no
+  cap by default, so nothing grows until you set one. Past the cap, or with
+  none, a human approves each step. `kur8io.nlforge.se/expand: "false"` turns
+  it off for a claim; one that Argo CD, Flux or an owner manages grows only
+  with the max-size annotation, and never past it.
 
 ## API
 

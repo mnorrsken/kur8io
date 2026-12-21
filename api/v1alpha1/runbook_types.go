@@ -23,7 +23,7 @@ import (
 
 // ActionType is one of the typed action primitives. There is no primitive
 // that runs a free-form command.
-// +kubebuilder:validation:Enum=RestartPod;RolloutRestart;RestartSystemdUnit;Cordon;Drain;FreeMemory;RebootNode;RestartStaticPod;EtcdDefragment;ApproveKubeletServingCSR;RestartServicePods;ReleaseStaleIPs;Plugin;DeleteVolumeAttachment;RestartProvisioner
+// +kubebuilder:validation:Enum=RestartPod;RolloutRestart;RestartSystemdUnit;Cordon;Drain;FreeMemory;RebootNode;RestartStaticPod;EtcdDefragment;ApproveKubeletServingCSR;RestartServicePods;ReleaseStaleIPs;Plugin;DeleteVolumeAttachment;RestartProvisioner;ExpandPVC
 type ActionType string
 
 const (
@@ -69,6 +69,13 @@ const (
 	// PersistentVolumeClaim, waits on: the holder of the provisioner's
 	// leader-election Lease. A claim that is bound needs nothing.
 	ActionRestartProvisioner ActionType = "RestartProvisioner"
+	// ActionExpandPVC grows the incident's target, a bound
+	// PersistentVolumeClaim, by half its size (at least 1Gi), and waits
+	// until the volume has grown. It stops at the claim's cap: its max-size
+	// annotation, or else the Policy's spec.volumeExpansion.maxSize. Its
+	// StorageClass must allow expansion, and a claim with the annotation
+	// kur8io.nlforge.se/expand: "false" is never grown.
+	ActionExpandPVC ActionType = "ExpandPVC"
 )
 
 // Action is one typed action and its parameters. Only the parameters of the
@@ -80,6 +87,7 @@ const (
 // +kubebuilder:validation:XValidation:rule="!has(self.freeMemory) || self.type == 'FreeMemory'",message="freeMemory is only allowed for type FreeMemory"
 // +kubebuilder:validation:XValidation:rule="(self.type == 'RestartStaticPod') == has(self.restartStaticPod)",message="restartStaticPod is required for type RestartStaticPod and not allowed otherwise"
 // +kubebuilder:validation:XValidation:rule="(self.type == 'Plugin') == has(self.plugin)",message="plugin is required for type Plugin and not allowed otherwise"
+// +kubebuilder:validation:XValidation:rule="!has(self.expandPVC) || self.type == 'ExpandPVC'",message="expandPVC is only allowed for type ExpandPVC"
 type Action struct {
 	// type of the action.
 	// +required
@@ -122,6 +130,20 @@ type Action struct {
 	// risk is the higher of the runbook's and the one the plugin declares.
 	// +optional
 	Plugin *PluginAction `json:"plugin,omitempty"`
+
+	// expandPVC tunes ExpandPVC.
+	// +optional
+	ExpandPVC *ExpandPVCAction `json:"expandPVC,omitempty"`
+}
+
+// ExpandPVCAction tunes an ExpandPVC step.
+type ExpandPVCAction struct {
+	// pastCap grows a claim that has reached its cap, or has none, by one
+	// step past it. Such a runbook should have risk high, so a human
+	// approves each step. A claim that another tool manages (GitOps, an
+	// owner) is never grown past its max-size annotation.
+	// +optional
+	PastCap bool `json:"pastCap,omitempty"`
 }
 
 // PluginAction is an action of a plugin and its parameters.

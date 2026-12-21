@@ -87,9 +87,9 @@ bounded, redacted evidence bundle and a notification; then a human acts.
   CoreDNS: the controller probes each pod IP (one incident per pod).
 - CNI: stale host-local IPs are released automatically; MTU is detect-only.
   Maintenance: a cordoned node, or one Ready < 5 min, opens no incident; cordon > 2h is reported.
-- PVC expansion: up to a Policy cap, or a PVC's max-size annotation; opt-out annotation.
-  CSI, low risk: restart not-ready driver pods (node pods too), delete a VolumeAttachment
-  whose Node is gone 10 min, restart a silent provisioner's leader. Tests: kind, k3s Ceph.
+- PVC expansion: +50% (min 1Gi) to a Policy cap (none by default) or max-size annotation;
+  opt-out annotation; past the cap with approval. CSI, low risk: restart not-ready driver pods
+  (node pods too), delete a VolumeAttachment of a Node gone 10 min, restart a stuck provisioner.
 
 ## Open questions (do not decide these in code)
 

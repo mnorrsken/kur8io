@@ -125,3 +125,13 @@ const (
 // PauseAnnotation on a Node, a Namespace or the Policy stops all actions on
 // that scope when set to "true".
 const PauseAnnotation = "kur8io.nlforge.se/pause"
+
+// MaxSizeAnnotation on a PersistentVolumeClaim is the size ExpandPVC may
+// grow it to, such as "100Gi", in place of the Policy's
+// spec.volumeExpansion.maxSize. On a claim that GitOps or an owner
+// manages, it is also the consent to grow it.
+const MaxSizeAnnotation = "kur8io.nlforge.se/max-size"
+
+// ExpandAnnotation set to "false" on a PersistentVolumeClaim stops ExpandPVC
+// from growing it.
+const ExpandAnnotation = "kur8io.nlforge.se/expand"

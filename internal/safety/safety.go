@@ -575,6 +575,11 @@ func checkOwnership(in Input) []Finding {
 				"%s would change an object whose owner could not be checked", s.Action)...)
 			continue
 		}
+		// The max-size annotation is the owner's consent to grow a claim;
+		// ExpandPVC itself never grows a managed claim past it.
+		if s.Action == kur8iov1alpha1.ActionExpandPVC && s.Object.Annotations[kur8iov1alpha1.MaxSizeAnnotation] != "" {
+			continue
+		}
 		if by := ManagedBy(s.Object); by != "" {
 			fs = append(fs, refuse(ReasonManagedElsewhere, "%s would change %s, which is managed by %s",
 				s.Action, s.Object.Name, by)...)

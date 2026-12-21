@@ -18,12 +18,22 @@ package controller
 
 import (
 	"context"
+	"fmt"
+	"strconv"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
+	storagev1 "k8s.io/api/storage/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	clocktesting "k8s.io/utils/clock/testing"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+	"github.com/mnorrsken/kur8io/internal/actions"
 	"github.com/mnorrsken/kur8io/internal/engine"
 )
 
@@ -57,6 +67,9 @@ const (
 	csiCrashCheck    = "storage-csi-driver-pod-crash-looping"
 	provisionerImage = "registry.k8s.io/sig-storage/csi-provisioner:v5.2.0"
 	keyRestartCount  = "restartCount"
+	varMaintenance   = "maintenanceNodes"
+	claimData        = "data"
+	capSize          = "20Gi"
 )
 
 // ago is testT0 minus d, as the API server writes times.
@@ -160,7 +173,7 @@ var _ = Describe("Built-in storage rules", func() {
 				"failedCount": int64(len(list))}
 		}
 		vars := func(r map[string]any) map[string]any {
-			return map[string]any{varResult: r, varNode: map[string]any{}, "maintenanceNodes": []string{}}
+			return map[string]any{varResult: r, varNode: map[string]any{}, varMaintenance: []string{}}
 		}
 		got, err := newEngine().EvalBool(ctx, engine.KindCheckNode, string(chk.Spec.FaultWhen), vars(result()))
 		Expect(err).NotTo(HaveOccurred())
@@ -197,12 +210,19 @@ var _ = Describe("Built-in storage rules", func() {
 			if rb.Spec.Domain != "storage" {
 				continue
 			}
+			// Growing a claim past its cap waits for a human.
+			if rb.Name == "storage-expand-pvc-past-cap" {
+				Expect(rb.Spec.Risk).To(Equal(kur8iov1alpha1.RiskHigh))
+				Expect(rb.Spec.Steps[0].Action.ExpandPVC.PastCap).To(BeTrue())
+				continue
+			}
 			Expect(rb.Spec.Risk).To(Equal(kur8iov1alpha1.RiskLow), "runbook %s", rb.Name)
 			for _, c := range rb.Spec.Diagnosis.Checks {
 				byCheck[c] = rb
 			}
 		}
-		Expect(byCheck).To(HaveLen(4))
+		Expect(byCheck).To(HaveLen(5))
+		Expect(byCheck["storage-volume-nearly-full"].Spec.Steps[0].Action.ExpandPVC).To(BeNil())
 		Expect(byCheck[csiDriverCheck].Spec.Steps[0].Action.Type).To(Equal(kur8iov1alpha1.ActionRestartPod))
 		Expect(byCheck[mountCheck].Spec.Steps[0].Action.Type).To(Equal(kur8iov1alpha1.ActionRestartPod))
 		Expect(byCheck[vaGoneCheck].Spec.Steps[0].Action.Type).To(Equal(kur8iov1alpha1.ActionDeleteVolumeAttachment))
@@ -295,3 +315,117 @@ func deleted(since time.Duration) map[string]any {
 	return map[string]any{keyMetadata: md, keySpec: map[string]any{
 		"claimRef": map[string]any{keyNamespace: "app", keyName: "data"}}}
 }
+
+var _ = Describe("The volume capacity rule", func() {
+	const capacityCheck = "storage-volume-nearly-full"
+	var ctx context.Context
+	BeforeEach(func() { ctx = context.Background() })
+
+	It("sees a claim that is nearly full or fills within a day", func() {
+		checks, _ := loadRules()
+		var chk *kur8iov1alpha1.Check
+		for _, c := range checks {
+			if c.Name == capacityCheck {
+				chk = c
+			}
+		}
+		Expect(chk).NotTo(BeNil())
+		Expect(chk.Spec.Source.Node.Probe).To(Equal(kur8iov1alpha1.ProbeVolumeStats))
+		claim := func(used, inodes float64, fullIn int64) map[string]any {
+			return map[string]any{"ok": true, keyError: "", keyKind: actions.KindPVC, keyNamespace: "app", fieldName: claimData,
+				"pods": []string{"db-0"}, "capacityBytes": int64(10 << 30), "usedBytes": int64(used / 100 * (10 << 30)),
+				"availableBytes": int64((100 - used) / 100 * (10 << 30)), "inodes": int64(1000),
+				"inodesUsed": int64(inodes * 10), "usedPercent": used, "inodesUsedPercent": inodes, "fullInSeconds": fullIn}
+		}
+		for _, c := range []struct {
+			result map[string]any
+			fault  bool
+		}{
+			{claim(50, 10, -1), false},
+			{claim(91, 10, -1), true},
+			{claim(10, 95, -1), true},
+			{claim(60, 10, 3600), true},
+			{claim(40, 10, 3600), false},    // a nearly empty claim that grows fast
+			{claim(60, 10, 3*86400), false}, // fills in three days
+		} {
+			vars := map[string]any{varResult: c.result, varNode: map[string]any{}, varMaintenance: []string{}}
+			got, err := newEngine().EvalBool(ctx, engine.KindCheckNode, string(chk.Spec.FaultWhen), vars)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got).To(Equal(c.fault), "%v", c.result)
+			if !got {
+				continue
+			}
+			for _, ev := range chk.Spec.Evidence {
+				_, err := newEngine().EvalEvidence(ctx, engine.KindCheckNode, string(ev.Expression), vars)
+				Expect(err).NotTo(HaveOccurred(), "evidence %s", ev.Name)
+			}
+		}
+		vars := map[string]any{varResult: claim(91, 10, 5400), varNode: map[string]any{}, varMaintenance: []string{}}
+		got, err := newEngine().EvalEvidence(ctx, engine.KindCheckNode, string(chk.Spec.Evidence[2].Expression), vars)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(Equal("1h 30m"))
+	})
+
+	claimCase := 0
+	DescribeTable("picks the runbook by the claim's cap",
+		func(size string, annotations, labels map[string]string, want string) {
+			checks, runbooks := loadRules()
+			rr := &RunbookReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Engine: newEngine()}
+			for _, c := range checks {
+				create(ctx, c)
+			}
+			for _, rb := range runbooks {
+				create(ctx, rb)
+				_, err := rr.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(rb)})
+				Expect(err).NotTo(HaveOccurred())
+			}
+			claimCase++
+			class := fmt.Sprintf("capacity-%d", claimCase)
+			create(ctx, &storagev1.StorageClass{Name: class, Provisioner: "hostpath.csi.k8s.io",
+				AllowVolumeExpansion: new(true)})
+			q := resource.MustParse(size)
+			pvc := &corev1.PersistentVolumeClaim{Namespace: metav1.NamespaceDefault, Name: class,
+				Annotations: annotations, Labels: labels,
+				Spec: corev1.PersistentVolumeClaimSpec{StorageClassName: new(class),
+					AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+					Resources:   corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: q}}}}
+			create(ctx, pvc)
+			pvc.Status = corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound,
+				Capacity: corev1.ResourceList{corev1.ResourceStorage: q}}
+			Expect(k8sClient.Status().Update(ctx, pvc)).To(Succeed())
+
+			inc := validIncident(class)
+			inc.Spec.CheckRef, inc.Spec.Domain = capacityCheck, "storage"
+			inc.Spec.Target = kur8iov1alpha1.Target{Kind: actions.KindPVC, Namespace: pvc.Namespace, Name: pvc.Name}
+			create(ctx, inc)
+			t := metav1.NewTime(testT0)
+			inc.Status = kur8iov1alpha1.IncidentStatus{Phase: kur8iov1alpha1.IncidentDetected, FaultPresent: true,
+				FirstSeenTime: &t, FaultSince: &t, LastSeenTime: &t, LastCheckedTime: &t,
+				History: []kur8iov1alpha1.HistoryEntry{{Time: t, Phase: kur8iov1alpha1.IncidentDetected}}}
+			Expect(k8sClient.Status().Update(ctx, inc)).To(Succeed())
+
+			ir := &IncidentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Engine: newEngine(),
+				Clock: clocktesting.NewFakePassiveClock(testT0.Add(time.Hour))}
+			_, err := ir.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(inc)})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(inc), inc)).To(Succeed())
+			if want == "" {
+				Expect(inc.Status.UndiagnosedReason).To(Equal(kur8iov1alpha1.UndiagnosedNoMatch), "history: %v", inc.Status.History)
+				h := inc.Status.History
+				Expect(h[len(h)-1].Message).To(ContainSubstring("claim default/"+class), "the reason it cannot grow")
+				return
+			}
+			Expect(inc.Status.Diagnosis).NotTo(BeNil(), "history: %v", inc.Status.History)
+			Expect(inc.Status.Diagnosis.RunbookRef).To(Equal(want))
+		},
+		Entry("below its max-size", "10Gi", map[string]string{kur8iov1alpha1.MaxSizeAnnotation: capSize}, nil,
+			"storage-expand-pvc"),
+		Entry("at its max-size", capSize, map[string]string{kur8iov1alpha1.MaxSizeAnnotation: capSize}, nil,
+			"storage-expand-pvc-past-cap"),
+		Entry("no cap at all", "10Gi", nil, nil, "storage-expand-pvc-past-cap"),
+		Entry("opted out", "10Gi", map[string]string{kur8iov1alpha1.ExpandAnnotation: strconv.FormatBool(false)}, nil, ""),
+		Entry("Argo CD without max-size", "10Gi", nil, map[string]string{"argocd.argoproj.io/instance": "db"}, ""),
+		Entry("Argo CD with max-size", "10Gi", map[string]string{kur8iov1alpha1.MaxSizeAnnotation: capSize},
+			map[string]string{"argocd.argoproj.io/instance": "db"}, "storage-expand-pvc"),
+	)
+})

@@ -59,6 +59,10 @@ type Distribution struct {
 	// the folders themselves are read, not their subfolders, and only the
 	// .crt and .pem files in them.
 	CertDirs []string
+	// KubeletServingCerts are the files that may hold the kubelet's serving
+	// certificate. The agent trusts the kubelet's API only with a
+	// certificate found in one of them.
+	KubeletServingCerts []string
 }
 
 // Etcd is where the node's own etcd member listens and the client
@@ -102,6 +106,9 @@ var all = map[string]Distribution{
 		// kubeconfigs in /etc/kubernetes embed certificates made with
 		// those in pki, so they are not read (they also hold keys).
 		CertDirs: []string{"/etc/kubernetes/pki", "/etc/kubernetes/pki/etcd", "/var/lib/kubelet/pki"},
+		// Self-signed by the kubelet, or from a CSR with serverTLSBootstrap.
+		KubeletServingCerts: []string{"/var/lib/kubelet/pki/kubelet-server-current.pem",
+			"/var/lib/kubelet/pki/kubelet.crt"},
 	},
 	K3s: {
 		Name:       K3s,
@@ -127,6 +134,7 @@ var all = map[string]Distribution{
 		// certificates.
 		CertDirs: []string{"/var/lib/rancher/k3s/server/tls", "/var/lib/rancher/k3s/server/tls/etcd",
 			"/var/lib/rancher/k3s/agent"},
+		KubeletServingCerts: []string{"/var/lib/rancher/k3s/agent/serving-kubelet.crt"},
 	},
 }
 

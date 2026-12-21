@@ -77,6 +77,8 @@ type Request struct {
 	Now      time.Time
 	// Started is when the step started. Pods created later are replacements.
 	Started time.Time
+	// Policy is the cluster Policy, or nil: ExpandPVC reads its cap.
+	Policy *kur8iov1alpha1.Policy
 }
 
 // Default step timeouts.
@@ -138,6 +140,8 @@ func (e *Executor) Run(ctx context.Context, req Request) (Result, error) {
 		return e.deleteVolumeAttachment(ctx, req)
 	case kur8iov1alpha1.ActionRestartProvisioner:
 		return e.restartProvisioner(ctx, req)
+	case kur8iov1alpha1.ActionExpandPVC:
+		return e.expandPVC(ctx, req)
 	case kur8iov1alpha1.ActionRestartSystemdUnit, kur8iov1alpha1.ActionFreeMemory, kur8iov1alpha1.ActionRebootNode,
 		kur8iov1alpha1.ActionRestartStaticPod, kur8iov1alpha1.ActionEtcdDefragment,
 		kur8iov1alpha1.ActionReleaseStaleIPs, kur8iov1alpha1.ActionPlugin:

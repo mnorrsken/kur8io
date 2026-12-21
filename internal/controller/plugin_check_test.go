@@ -19,10 +19,8 @@ package controller
 import (
 	"context"
 	"errors"
-	"maps"
 	"os"
 	"sync"
-	"testing"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -235,43 +233,3 @@ var _ = Describe("Cluster plugins", func() {
 		fake.mu.Unlock()
 	})
 })
-
-func TestPluginTargets(t *testing.T) {
-	base := map[string]any{"ok": true, "error": "", "latencyMs": int64(3)}
-	with := func(targets any) map[string]any {
-		m := map[string]any{"targets": targets}
-		maps.Copy(m, base)
-		return m
-	}
-	item := func(kind, name string) map[string]any { return map[string]any{keyKind: kind, keyName: name} }
-
-	got, complete, err := pluginTargets(base, storePlugin)
-	if err != nil || !complete || len(got) != 1 ||
-		got[0].target != (kur8iov1alpha1.Target{Kind: kindPlugin, Name: storePlugin}) {
-		t.Fatalf("no targets: %+v %v %v", got, complete, err)
-	}
-	got, _, err = pluginTargets(with([]any{map[string]any{keyKind: kindDeploy, keyNamespace: "ns", keyName: "a",
-		fieldNode: "w1", "ok": false}}), storePlugin)
-	if err != nil || len(got) != 1 || got[0].node != "w1" || got[0].result["ok"] != false ||
-		got[0].result["latencyMs"] != int64(3) {
-		t.Fatalf("one target: %+v %v", got, err)
-	}
-	many := make([]any, maxPluginTargets+1)
-	for i := range many {
-		many[i] = item(kindDeploy, string(rune('a'+i%26))+time.Duration(i).String())
-	}
-	if got, complete, err = pluginTargets(with(many), storePlugin); err != nil || complete || len(got) != maxPluginTargets {
-		t.Fatalf("cut: %d %v %v", len(got), complete, err)
-	}
-	for name, bad := range map[string]any{
-		"not a list":    "x",
-		"not a map":     []any{"x"},
-		"no name":       []any{map[string]any{keyKind: kindDeploy}},
-		"twice":         []any{item(kindDeploy, "a"), item(kindDeploy, "a")},
-		"kind too long": []any{item(string(make([]byte, 64)), "a")},
-	} {
-		if _, _, err := pluginTargets(with(bad), storePlugin); err == nil {
-			t.Errorf("%s: no error", name)
-		}
-	}
-}

@@ -50,7 +50,9 @@ const (
 	// the nodes in maintenance).
 	KindCheckNode
 	// KindDiagnosis is a Runbook's diagnosis.when. Variables: incident,
-	// evidence (map of string to string).
+	// evidence (map of string to string), expansion (for a claim as
+	// target, what ExpandPVC would do: size, cap, withinCap, next,
+	// pastCap, past, reason; else an empty map).
 	KindDiagnosis
 	// KindPrecondition is a Runbook step precondition. Variables: incident,
 	// target, targetObject (the live target if it is a Pod or Node, else an
@@ -98,6 +100,7 @@ var kindVariables = map[Kind][]cel.EnvOption{
 	KindDiagnosis: {
 		cel.Variable("incident", cel.DynType),
 		cel.Variable("evidence", cel.MapType(cel.StringType, cel.StringType)),
+		cel.Variable("expansion", cel.MapType(cel.StringType, cel.DynType)),
 	},
 	KindPrecondition: {cel.Variable("incident", cel.DynType), cel.Variable("target", cel.DynType),
 		cel.Variable("targetObject", cel.DynType), cel.Variable("nodeIncidents", cel.ListType(cel.DynType))},
