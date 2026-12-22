@@ -34,6 +34,11 @@ type State struct {
 	LoadState   string // loaded, not-found, masked, ...
 	ActiveState string // active, inactive, failed, activating, ...
 	SubState    string // running, dead, exited, ...
+	// UnitFileState is enabled, disabled, static, masked, ...
+	UnitFileState string
+	// ConditionFailed is true when systemd last skipped the unit because a
+	// Condition of its file did not hold, such as "not in a container".
+	ConditionFailed bool
 }
 
 // Units is what the agent needs from systemd.
@@ -63,14 +68,23 @@ func (c *Client) get(ctx context.Context) (*sdbus.Conn, error) {
 	if c.conn != nil && c.conn.Connected() {
 		return c.conn, nil
 	}
+	// The connection outlives the call that makes it: other checks use it at
+	// the same time and later. ctx only bounds the connecting.
+	connCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, cancel)
 	var conn *sdbus.Conn
 	var err error
 	if _, serr := os.Stat(c.PrivateSocket); c.PrivateSocket != "" && serr == nil {
-		conn, err = sdbus.NewConnection(func() (*godbus.Conn, error) { return dialPrivate(ctx, c.PrivateSocket) })
+		conn, err = sdbus.NewConnection(func() (*godbus.Conn, error) { return dialPrivate(connCtx, c.PrivateSocket) })
 	} else {
-		conn, err = sdbus.NewSystemConnectionContext(ctx)
+		conn, err = sdbus.NewSystemConnectionContext(connCtx)
+	}
+	if !stop() && err == nil {
+		conn.Close()
+		err = context.Cause(ctx)
 	}
 	if err != nil {
+		cancel()
 		return nil, fmt.Errorf("connecting to systemd: %w", err)
 	}
 	c.conn = conn
@@ -102,7 +116,10 @@ func (c *Client) State(ctx context.Context, unit string) (State, error) {
 		return State{}, fmt.Errorf("reading unit %s: %w", unit, err)
 	}
 	str := func(k string) string { s, _ := props[k].(string); return s }
-	return State{LoadState: str("LoadState"), ActiveState: str("ActiveState"), SubState: str("SubState")}, nil
+	met, _ := props["ConditionResult"].(bool)
+	tried, _ := props["ConditionTimestamp"].(uint64)
+	return State{LoadState: str("LoadState"), ActiveState: str("ActiveState"), SubState: str("SubState"),
+		UnitFileState: str("UnitFileState"), ConditionFailed: tried > 0 && !met}, nil
 }
 
 // Restart restarts a unit and waits for systemd's job to finish.
