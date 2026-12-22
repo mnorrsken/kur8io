@@ -29,6 +29,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -173,6 +174,148 @@ func stuckDeployment(ctx context.Context, t *testing.T, name, node string) *apps
 		_ = env.Client.Delete(context.Background(), d, client.PropagationPolicy(metav1.DeletePropagationForeground))
 	})
 	return d
+}
+
+// blockHealthPort makes the kubelet's probes of a host-network pod on node
+// fail, while the process itself keeps working. The returned function takes
+// the block away; it is also gone at the end of the test.
+func blockHealthPort(t *testing.T, node, port string) func() {
+	t.Helper()
+	rule := []string{"INPUT", "-i", "lo", "-p", "tcp", "--dport", port, "-j", "REJECT"}
+	nodeExec(t, node, append([]string{"iptables", "-I"}, rule...)...)
+	unblock := func() { _, _ = onNode(node, append([]string{"iptables", "-D"}, rule...)...) }
+	t.Cleanup(unblock)
+	return unblock
+}
+
+// podGone waits until pod is deleted.
+func podGone(ctx context.Context, t *testing.T, pod *corev1.Pod, timeout time.Duration) {
+	t.Helper()
+	eventually(t, pod.Name+" deleted", timeout, func() (bool, string) {
+		var p corev1.Pod
+		err := env.Client.Get(ctx, client.ObjectKeyFromObject(pod), &p)
+		return apierrors.IsNotFound(err), fmt.Sprintf("get: %v", err)
+	})
+}
+
+// readySystemPod waits for a ready kube-system pod with a label that is not
+// being deleted, on node if it is set, and returns it.
+func readySystemPod(ctx context.Context, t *testing.T, labels client.MatchingLabels, node string) *corev1.Pod {
+	t.Helper()
+	var found *corev1.Pod
+	eventually(t, "ready pod", 5*time.Minute, func() (bool, string) {
+		var pods corev1.PodList
+		if err := env.Client.List(ctx, &pods, client.InNamespace(metav1.NamespaceSystem), labels); err != nil {
+			return false, err.Error()
+		}
+		for i := range pods.Items {
+			p := &pods.Items[i]
+			if p.DeletionTimestamp != nil || node != "" && p.Spec.NodeName != node {
+				continue
+			}
+			for _, c := range p.Status.Conditions {
+				if c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue {
+					found = p
+					return true, p.Name
+				}
+			}
+		}
+		return false, "none"
+	})
+	return found
+}
+
+// TestCiliumAgentNotReady makes the readiness probe of a worker's Cilium
+// agent fail while the agent still answers on its socket, so the plugin sees
+// no fault: the rule on the pod's readiness restarts it.
+func TestCiliumAgentNotReady(t *testing.T) {
+	needTopology(t, "cilium")
+	ctx := context.Background()
+	defer dump(t)
+	labels := client.MatchingLabels{"k8s-app": "cilium"}
+	node := workerNode(ctx, t)
+	agent := readySystemPod(ctx, t, labels, node)
+
+	unblock := blockHealthPort(t, node, "9879")
+	blocked := time.Now()
+	podGone(ctx, t, agent, 9*time.Minute)
+	unblock()
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident {
+		return incidentForTarget(ctx, "cni-cilium-not-ready", agent.Name)
+	}, blocked, 8*time.Minute)
+	if rem.Spec.RunbookRef != "cni-restart-cilium-not-ready" {
+		t.Fatalf("runbook %s ran; want cni-restart-cilium-not-ready", rem.Spec.RunbookRef)
+	}
+	readySystemPod(ctx, t, labels, node)
+}
+
+// TestCiliumOperatorNotReady does the same to the Cilium operator. Its
+// restart is high risk: Kuratio leaves the pod alone until the remediation
+// is approved.
+func TestCiliumOperatorNotReady(t *testing.T) {
+	needTopology(t, "cilium")
+	ctx := context.Background()
+	defer dump(t)
+	labels := client.MatchingLabels{"io.cilium/app": "operator"}
+	// The operator's liveness probe asks the same port and the chart has no
+	// value for it: without this the kubelet restarts it after 30 seconds.
+	operatorLiveness(ctx, t, 180)
+	operator := readySystemPod(ctx, t, labels, "")
+
+	unblock := blockHealthPort(t, operator.Spec.NodeName, "9234")
+	blocked := time.Now()
+	rem := awaitingApproval(ctx, t, func() *kur8iov1alpha1.Incident {
+		return incidentForTarget(ctx, "cni-cilium-operator-not-ready", operator.Name)
+	}, "cni-restart-cilium-operator", blocked, 9*time.Minute)
+	// Long enough for the controller to act, if it wrongly would.
+	time.Sleep(time.Minute)
+	var p corev1.Pod
+	if err := env.Client.Get(ctx, client.ObjectKeyFromObject(operator), &p); err != nil || p.UID != operator.UID ||
+		p.DeletionTimestamp != nil {
+		t.Fatalf("operator pod %s was touched before the approval: %v", operator.Name, err)
+	}
+
+	approve(ctx, t, rem)
+	podGone(ctx, t, operator, 4*time.Minute)
+	unblock()
+	if phase := remediationEnds(ctx, t, rem); phase != kur8iov1alpha1.RemediationSucceeded {
+		t.Fatalf("remediation %s: %+v", phase, rem.Status.Steps)
+	}
+	readySystemPod(ctx, t, labels, "")
+}
+
+// operatorLiveness sets how many times the Cilium operator's liveness probe
+// may fail, waits for the rollout, and puts it back at the end of the test.
+func operatorLiveness(ctx context.Context, t *testing.T, failures int32) {
+	t.Helper()
+	key := client.ObjectKey{Namespace: metav1.NamespaceSystem, Name: "cilium-operator"}
+	set := func(n int32) (was int32, err error) {
+		var d appsv1.Deployment
+		if err := env.Client.Get(ctx, key, &d); err != nil {
+			return 0, err
+		}
+		probe := d.Spec.Template.Spec.Containers[0].LivenessProbe
+		if probe == nil {
+			return 0, fmt.Errorf("%s has no liveness probe", key)
+		}
+		was = probe.FailureThreshold
+		probe.FailureThreshold = n
+		return was, env.Client.Update(ctx, &d)
+	}
+	was, err := set(failures)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = set(was) })
+	eventually(t, "Cilium operator rolled out", 3*time.Minute, func() (bool, string) {
+		var d appsv1.Deployment
+		if err := env.Client.Get(ctx, key, &d); err != nil {
+			return false, err.Error()
+		}
+		s := d.Status
+		return s.ObservedGeneration == d.Generation && s.UpdatedReplicas == *d.Spec.Replicas &&
+			s.Replicas == s.UpdatedReplicas && s.AvailableReplicas == s.UpdatedReplicas, fmt.Sprintf("%+v", s)
+	})
 }
 
 // TestCiliumNodeUnreachable drops cilium-health's probes from one node to
