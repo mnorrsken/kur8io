@@ -26,6 +26,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/events"
@@ -40,6 +41,13 @@ import (
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/safety"
+	"github.com/mnorrsken/kur8io/pkg/decision"
+)
+
+// Reasons of the Policy's NodeAgent condition.
+const (
+	ReasonAgentInstalled = "Installed"
+	ReasonAgentOff       = "TurnedOff"
 )
 
 // PolicyReconciler validates the Policy: maintenance-window schedules and
@@ -52,6 +60,9 @@ type PolicyReconciler struct {
 	Scheme   *runtime.Scheme
 	Clock    clock.PassiveClock
 	Recorder events.EventRecorder
+	// NoAgent is set when Kuratio runs without the node agent. The NodeAgent
+	// condition tells readers of the API.
+	NoAgent bool
 }
 
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=policies,verbs=get;list;watch
@@ -69,6 +80,7 @@ func (r *PolicyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 
 	base := p.DeepCopy()
 	changed := setReady(&p.Status.Conditions, p.Generation, problems)
+	setNodeAgent(&p.Status.Conditions, p.Generation, r.NoAgent)
 	domains, after, err := r.soak(ctx, &p, r.Clock.Now())
 	if err != nil {
 		return ctrl.Result{}, err
@@ -98,6 +110,18 @@ func (r *PolicyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	return ctrl.Result{RequeueAfter: after}, nil
 }
 
+// setNodeAgent sets the NodeAgent condition: whether the node agent is
+// installed, as the controller was told.
+func setNodeAgent(conds *[]metav1.Condition, generation int64, noAgent bool) {
+	c := metav1.Condition{Type: kur8iov1alpha1.ConditionNodeAgent, Status: metav1.ConditionTrue,
+		Reason: ReasonAgentInstalled, Message: "the node agent is installed", ObservedGeneration: generation}
+	if noAgent {
+		c.Status, c.Reason = metav1.ConditionFalse, ReasonAgentOff
+		c.Message = "the node agent is turned off: no node checks, and no repair that needs it"
+	}
+	meta.SetStatusCondition(conds, c)
+}
+
 // soakRecheck is how often a soaking domain is looked at again, to pick up
 // failed or rejected remediations before its soak would end.
 const soakRecheck = time.Hour
@@ -107,7 +131,7 @@ const soakRecheck = time.Hour
 // returns when to look again.
 func (r *PolicyReconciler) soak(ctx context.Context, p *kur8iov1alpha1.Policy,
 	now time.Time) ([]kur8iov1alpha1.DomainStatus, time.Duration, error) {
-	period := safety.SoakPeriod(p)
+	period := decision.SoakPeriod(p)
 	type want struct {
 		key  string
 		mode kur8iov1alpha1.Mode
@@ -119,7 +143,7 @@ func (r *PolicyReconciler) soak(ctx context.Context, p *kur8iov1alpha1.Policy,
 		}
 	}
 	if m := p.Spec.DefaultMode; m == kur8iov1alpha1.ModeSuggest || m == kur8iov1alpha1.ModeEnforce {
-		wants = append(wants, want{safety.SoakAll, m})
+		wants = append(wants, want{decision.SoakAll, m})
 	}
 	if len(wants) == 0 {
 		return nil, 0, nil
@@ -197,7 +221,7 @@ func (r *PolicyReconciler) problems(ctx context.Context,
 		if !ok {
 			continue
 		}
-		key := safety.SoakKey(p, d)
+		key := decision.SoakKey(p, d)
 		if cur := last[key]; cur == nil || rem.Status.CompletionTime.After(cur.Status.CompletionTime.Time) {
 			last[key] = rem
 		}

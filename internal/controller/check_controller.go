@@ -18,7 +18,9 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -97,6 +99,7 @@ type CheckReconciler struct {
 // +kubebuilder:rbac:groups=apiregistration.k8s.io,resources=apiservices,verbs=get;list;watch
 // +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=validatingwebhookconfigurations;mutatingwebhookconfigurations,verbs=get;list;watch
 // +kubebuilder:rbac:groups=certificates.k8s.io,resources=certificatesigningrequests,verbs=get;list;watch
+// +kubebuilder:rbac:groups=policy,resources=poddisruptionbudgets,verbs=get;list;watch
 
 // Reconcile validates a Check and, when it is due, runs it.
 func (r *CheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -150,15 +153,20 @@ func (r *CheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		default:
 			res, err = r.run(ctx, &chk, gvk, now)
 		}
-		if err != nil {
+		switch {
+		case errors.Is(err, pluginclient.ErrStarting):
+			// Not a run: the last result stays.
+			result.RequeueAfter = min(interval, pluginRetry)
+		case err != nil:
 			metrics.CheckRuns.WithLabelValues(chk.Name, string(kur8iov1alpha1.CheckError)).Inc()
 			return ctrl.Result{}, err
+		default:
+			metrics.CheckRuns.WithLabelValues(chk.Name, string(res)).Inc()
+			t := metav1.NewTime(now)
+			chk.Status.LastRunTime = &t
+			chk.Status.LastResult = res
+			result.RequeueAfter = interval
 		}
-		metrics.CheckRuns.WithLabelValues(chk.Name, string(res)).Inc()
-		t := metav1.NewTime(now)
-		chk.Status.LastRunTime = &t
-		chk.Status.LastResult = res
-		result.RequeueAfter = interval
 	}
 
 	if err := r.Status().Patch(ctx, &chk, client.MergeFrom(base)); err != nil {
@@ -227,46 +235,73 @@ func exprKind(src *kur8iov1alpha1.CheckSource) engine.Kind {
 	return engine.KindCheckKubernetes
 }
 
-// run evaluates a Kubernetes-source check on every matching object and
-// writes the observations to incidents.
-func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gvk schema.GroupVersionKind,
-	now time.Time) (kur8iov1alpha1.CheckResult, error) {
-	log := logf.FromContext(ctx)
-	src := chk.Spec.Source.Kubernetes
-	maxObjects := r.MaxObjects
-	if maxObjects <= 0 {
-		maxObjects = DefaultMaxObjects
+// maxObjects is how many objects a check looks at in one run.
+func (r *CheckReconciler) maxObjects() int {
+	if r.MaxObjects <= 0 {
+		return DefaultMaxObjects
 	}
+	return r.MaxObjects
+}
 
-	list := &unstructured.UnstructuredList{}
-	list.SetGroupVersionKind(gvk.GroupVersion().WithKind(gvk.Kind + "List"))
-	opts := []client.ListOption{client.Limit(int64(maxObjects))}
-	if src.Namespace != "" {
-		opts = append(opts, client.InNamespace(src.Namespace))
-	}
+// list reads the objects src selects, at most maxObjects. With more, complete
+// is false: the run is partial and cannot tell which targets are gone.
+func (r *CheckReconciler) list(ctx context.Context, src *kur8iov1alpha1.KubernetesSource, gvk schema.GroupVersionKind,
+	infra []string) (list *unstructured.UnstructuredList, complete bool, err error) {
+	var opts []client.ListOption
 	if src.LabelSelector != nil {
 		sel, err := metav1.LabelSelectorAsSelector(src.LabelSelector)
 		if err != nil {
-			return kur8iov1alpha1.CheckError, fmt.Errorf("source.kubernetes.labelSelector: %w", err)
+			return nil, false, fmt.Errorf("source.kubernetes.labelSelector: %w", err)
 		}
 		opts = append(opts, client.MatchingLabelsSelector{Selector: sel})
 	}
 	if src.FieldSelector != "" {
 		sel, err := fields.ParseSelector(src.FieldSelector)
 		if err != nil {
-			return kur8iov1alpha1.CheckError, fmt.Errorf("source.kubernetes.fieldSelector: %w", err)
+			return nil, false, fmt.Errorf("source.kubernetes.fieldSelector: %w", err)
 		}
 		opts = append(opts, client.MatchingFieldsSelector{Selector: sel})
 	}
-	if err := r.APIReader.List(ctx, list, opts...); err != nil {
-		return kur8iov1alpha1.CheckError, fmt.Errorf("listing %s: %w", gvk, err)
+	namespaces := []string{src.Namespace}
+	if src.InfraNamespaces {
+		namespaces = infra
 	}
-	// With more objects than the cap, the run is partial and cannot tell
-	// which targets are gone.
-	complete := list.GetContinue() == ""
+	list, complete = &unstructured.UnstructuredList{}, true
+	for _, ns := range namespaces {
+		left := r.maxObjects() - len(list.Items)
+		if left <= 0 {
+			return list, false, nil
+		}
+		part := &unstructured.UnstructuredList{}
+		part.SetGroupVersionKind(gvk.GroupVersion().WithKind(gvk.Kind + "List"))
+		if err := r.APIReader.List(ctx, part, slices.Concat(opts,
+			[]client.ListOption{client.InNamespace(ns), client.Limit(int64(left))})...); err != nil {
+			return nil, false, fmt.Errorf("listing %s: %w", gvk, err)
+		}
+		list.Items = append(list.Items, part.Items...)
+		complete = complete && part.GetContinue() == ""
+	}
+	return list, complete, nil
+}
+
+// run evaluates a Kubernetes-source check on every matching object and
+// writes the observations to incidents.
+func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gvk schema.GroupVersionKind,
+	now time.Time) (kur8iov1alpha1.CheckResult, error) {
+	log := logf.FromContext(ctx)
+	src := chk.Spec.Source.Kubernetes
+	pol, err := getPolicy(ctx, r.Client)
+	if err != nil {
+		return kur8iov1alpha1.CheckError, err
+	}
+	infra := incident.InfraNamespaces(pol, r.Namespace)
+	list, complete, err := r.list(ctx, src, gvk, infra)
+	if err != nil {
+		return kur8iov1alpha1.CheckError, err
+	}
 	if !complete {
 		log.Info("Check matches more objects than the cap; evaluating the first ones only",
-			"check", chk.Name, "cap", maxObjects)
+			"check", chk.Name, "cap", r.maxObjects())
 	}
 
 	obs := make([]incident.Observation, 0, len(list.Items))
@@ -283,10 +318,14 @@ func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gv
 		if err := r.List(ctx, &nodes); err != nil {
 			return kur8iov1alpha1.CheckError, fmt.Errorf("listing nodes: %w", err)
 		}
-		nodeNames := make([]string, len(nodes.Items))
+		nodeNames, cordoned := make([]string, len(nodes.Items)), []string{}
 		for i := range nodes.Items {
 			nodeNames[i] = nodes.Items[i].Name
+			if nodes.Items[i].Spec.Unschedulable {
+				cordoned = append(cordoned, nodes.Items[i].Name)
+			}
 		}
+		cluster := map[string]any{"nodeNames": nodeNames, "cordonedNodes": cordoned, "infraNamespaces": infra}
 		var live map[string]involvedObject
 		if src.GetInvolvedObject {
 			var all bool
@@ -313,7 +352,7 @@ func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gv
 					involved = inv.obj.Object
 				}
 			}
-			obs = append(obs, evaluate(ctx, r.Engine, chk, &list.Items[i], now, nodeNames, involved))
+			obs = append(obs, evaluate(ctx, r.Engine, chk, &list.Items[i], now, cluster, involved))
 		}
 		if src.InvolvedObject {
 			obs = mergeByTarget(obs)
@@ -410,10 +449,10 @@ func (r *CheckReconciler) involvedObjects(ctx context.Context,
 }
 
 // evaluate runs faultWhen, and the evidence rules if there is a fault, on one
-// object. nodeNames are the Nodes that exist; involved is the live object an
+// object. cluster holds the variables about the cluster; involved is the live object an
 // Event is about, for getInvolvedObject.
 func evaluate(ctx context.Context, e *engine.Engine, chk *kur8iov1alpha1.Check,
-	obj *unstructured.Unstructured, now time.Time, nodeNames []string, involved map[string]any) incident.Observation {
+	obj *unstructured.Unstructured, now time.Time, cluster, involved map[string]any) incident.Observation {
 	o := incident.Observation{
 		Target: kur8iov1alpha1.Target{Kind: obj.GetKind(), Namespace: obj.GetNamespace(), Name: obj.GetName()},
 	}
@@ -434,8 +473,9 @@ func evaluate(ctx context.Context, e *engine.Engine, chk *kur8iov1alpha1.Check,
 	case o.Target.Kind == kindPod:
 		o.NodeName, _, _ = unstructured.NestedString(obj.Object, "spec", "nodeName")
 	}
-	judge(ctx, e, chk, engine.KindCheckKubernetes,
-		map[string]any{"object": obj.Object, "now": now, "nodeNames": nodeNames, "involved": involved}, &o)
+	vars := maps.Clone(cluster)
+	vars["object"], vars["now"], vars["involved"] = obj.Object, now, involved
+	judge(ctx, e, chk, engine.KindCheckKubernetes, vars, &o)
 	return o
 }
 

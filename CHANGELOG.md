@@ -5,9 +5,51 @@
 ### Added
 - **CloudNativePG plugin** — new domain `database`. `plugins.cnpg.enabled` installs a cluster plugin for PostgreSQL run by CloudNativePG (`plugins.cnpg.namespaces`, default all), on the controller's nodes. `database-cnpg-replica-broken` finds a replica that gets no WAL and does not catch up for 10 minutes, also when CloudNativePG calls the cluster healthy. Runbook `database-cnpg-restart-replica` (low risk) replaces its pod. When its log proves that the data is of no use, `database-cnpg-recreate-damaged-replica`, `-outdated-replica` or `-diverged-replica` (high risk) has the CloudNativePG operator delete the replica with its volumes and copy the primary again; needs CloudNativePG 1.28.2. The plugin checks the reason, the primary and the cluster again right before it acts, and never touches a primary; a ValidatingAdmissionPolicy holds it to that. Detect only: no primary, a cluster that needs a human, missing instances, failing WAL archiving, a failed backup, and the operator being down. The Policy must list the plugin with its actions: `{name: cnpg, actions: [RestartReplica, RecreateReplica]}`. The policy pack `unsafe` does, and so makes replicas again without asking. Fault tests: `make test-fault-cnpg`.
 - **Plugin guide** — [`docs/plugins.md`](docs/plugins.md) says how to build a plugin, with a small sample in `examples/plugin-sample`. The sample has a build tag, so only `make sample-plugin` builds it. AI agents get the same as a skill, `.claude/skills/build-plugin`.
-- **OVN-Kubernetes plugin and rules** — for OVN-Kubernetes as OKD and OpenShift run it. `plugins.ovn.enabled` installs a node plugin with one probe, `NodeHealth`: it reads the metrics that `ovnkube-node` serves on the node's loopback address (`plugins.ovn.ovnkubeMetrics`, `plugins.ovn.ovnMetrics`) and finds a hung `ovnkube`, `northd` or `ovn-controller`. A metric that is missing counts as unknown, not as a fault. Runbooks, all high risk: `cni-restart-ovnkube-node` for that, `cni-restart-ovnkube-node-not-ready` for a pod that stays not ready, and `cni-restart-ovnkube-control-plane` when nobody renews the control plane's Lease. While `ovnkube-node` restarts, new connections from pods to the outside fail for about a second; other traffic of running pods goes on. Open vSwitch down on a node (`cni-ovn-vswitchd-down`, `cni-ovn-ovsdb-down`) is only reported. Kuratio has no OKD adapter yet: keep the other domains in `observe` there. Fault tests on an OKD lab VM: `make test-fault-okd`.
+- **New domain `capacity`: a node's disk that fills up** (milestone 3) — the agent finds a disk that is 80% full, or that will be full within a day at its present speed, before the kubelet evicts pods. In `enforce` it removes images that no container has used for 24 hours, largest first and only until the disk is below 65%, and deletes old files of the systemd journal down to 500 MiB. A pod with more than 1 GiB of logs is reported. New probes `NodeFilesystems` and `ContainerLogs`, new actions `RemoveUnusedImages` and `VacuumJournal`. Apply the CRDs before the upgrade.
+- **Pressure and evictions** — a node under memory, disk or PID pressure for 10 minutes, and 10 evictions in the cluster within 30 minutes, are reported. 10 or more failed pods that a ReplicaSet has already replaced are deleted in `enforce`, an hour after they failed (new action `RemoveFailedPods`). Failed pods of Jobs stay.
+- **Kernel limits and the clock** — a node that uses 80% of its connection tracking table, open files or processes, or has no inotify instances left, is reported with the sysctl to change and a proposed value. When the time service (chrony, systemd-timesyncd, ntpd) does not run, or the clock is 5 seconds off the API servers' on other nodes, the service is restarted in `enforce`. New probes `KernelLimits` and `TimeSync`, new action `RestartTimeSync`.
+- **Limits, quotas and blocked drains** — reported with a proposed value, never changed: infrastructure containers that are OOM-killed or slowed down by their CPU limit, infrastructure pods that no node has room for or that a ResourceQuota or LimitRange refuses, and PodDisruptionBudgets that block every drain. Infrastructure is `kube-system`, Kuratio's own namespace and the new `infraNamespaces` in the Policy. New probe `CPUThrottling`.
+- **For your own Checks** — `infraNamespaces: true` in a Kubernetes source, and the variables `infraNamespaces` and `cordonedNodes`.
 
 ### Changed
+- **The agent mounts `/var/log`** — read-write, to see the sizes of logs and to delete old journal files.
+- **The controller may read PodDisruptionBudgets.**
+
+### Fixed
+- **The agent's connection to systemd closed too early** — it ended with the check that had opened it, so another check or a restart that used it at that moment failed with `use of closed network connection`. It now stays open.
+
+## [0.6.1] - 2026-12-22
+
+> The fault-injection suites were **not run** for this release.
+
+### Changed
+- **A plugin gets a minute to start** — a check whose plugin cannot be reached, as during an update, keeps its last result and tries again. Only after a minute is it an error, with a `PluginFailed` Event (cluster plugins) or a log and journal entry (node plugins).
+
+### Fixed
+- **Old plugin version in `status.plugins`** — a plugin that restarted between two calls kept the version, probes and actions it had before. A new probe or action was then not found until a call failed.
+- **Entries of nodes without a controller in `status.plugins`** — when the controller moved to another node, its cluster plugins stayed listed there and were never updated. The leader now removes them.
+
+## [0.6.0] - 2026-12-22
+
+> The fault-injection suites were **not run** for this release.
+
+### Added
+- **`NodeAgent` condition on the Policy** — `True` when Kuratio is installed with the node agent, `False` with `agent.enabled: false`, so that a UI can see it. It says nothing about the agent's health on a node. Without a Policy it is not reported. No CRD change.
+- **Go package `pkg/decision`** — says what happens to a diagnosed incident as far as the Policy and the Runbook settle it (`Decide`): record, report to a human, skip, wait for approval, or run, with the reason. For other programs that show what comes next, such as Kuratio UI. The controller's safety gate uses the same function.
+
+## [0.5.0] - 2026-12-22
+
+> The fault-injection suites on kind, three control planes and the k3s lab were
+> **not run** for this release. The Cilium suite passed on an earlier commit,
+> before the OVN-Kubernetes rules and the changes for running without the agent.
+> The OVN-Kubernetes tests passed on the OKD lab, also before the latter.
+
+### Added
+- **OVN-Kubernetes plugin and rules** — for OVN-Kubernetes as OKD and OpenShift run it. `plugins.ovn.enabled` installs a node plugin with one probe, `NodeHealth`: it reads the metrics that `ovnkube-node` serves on the node's loopback address (`plugins.ovn.ovnkubeMetrics`, `plugins.ovn.ovnMetrics`) and finds a hung `ovnkube`, `northd` or `ovn-controller`. A metric that is missing counts as unknown, not as a fault. Runbooks, all high risk: `cni-restart-ovnkube-node` for that, `cni-restart-ovnkube-node-not-ready` for a pod that stays not ready, and `cni-restart-ovnkube-control-plane` when nobody renews the control plane's Lease. While `ovnkube-node` restarts, new connections from pods to the outside fail for about a second; other traffic of running pods goes on. Open vSwitch down on a node (`cni-ovn-vswitchd-down`, `cni-ovn-ovsdb-down`) is only reported. Kuratio has no OKD adapter yet: keep the other domains in `observe` there. Fault tests on an OKD lab VM: `make test-fault-okd`.
+- **Running without access to the nodes** — for watching a cluster. `manager.hostNetwork: false` (new) puts the controller on the pod network; it then uses the `kubernetes` Service or `apiServer.extraEndpoints`, and mounts no host folder unless the Ceph plugin is on. Together with `agent.enabled: false` nothing runs as root on the nodes and the namespace can have the Pod Security level `restricted`. The controller then stops working when the CNI does, so the chart refuses `policyPack` `node-recovery` and `unsafe` with it.
+
+### Changed
+- **`agent.enabled: false` is supported** — before, repairs that need the node agent were still proposed, and failed after a timeout. Now the controller knows that the agent is off (new flag `--node-agent`): such an incident is `Undiagnosed` in `suggest` and `enforce`, and such a Remediation is skipped (`NoNodeAgent`). A repair that restarts a control-plane component's pod waits, since nothing knows the health of etcd. The chart leaves out the checks that only the agent runs, and refuses the `flannel`, `cilium` and `ovn` plugins and `policyPack: node-recovery` without the agent.
 - **No kube-proxy restart on OVN-Kubernetes** — it has no kube-proxy, so `kube-proxy-restart-pod` failed there. `kube-proxy-service-unreachable` is now reported at once on such a node. It and the two node network checks have the new evidence `ovn`.
 
 ## [0.4.1] - 2026-12-22

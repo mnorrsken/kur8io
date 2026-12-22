@@ -24,6 +24,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+	"github.com/mnorrsken/kur8io/pkg/decision"
 )
 
 var now = time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
@@ -69,6 +70,10 @@ func baseInput() Input {
 		Steps:  []StepTarget{{Action: kur8iov1alpha1.ActionRestartSystemdUnit}},
 	}
 }
+
+// nodeStep is a step that the node agent runs.
+var nodeStep = []kur8iov1alpha1.Step{{Name: "restart",
+	Action: kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRestartSystemdUnit}}}
 
 // argoInstance is Argo CD's tracking label.
 const argoInstance = "argocd.argoproj.io/instance"
@@ -121,43 +126,43 @@ func TestCheck(t *testing.T) {
 			autoApprove(in, "reboot")
 		}, Proceed, "", time.Time{}},
 		{"all high risk auto-approved", func(in *Input) {
-			autoApprove(in, AutoApproveAll)
+			autoApprove(in, decision.AutoApproveAll)
 		}, Proceed, "", time.Time{}},
 		{"another runbook auto-approved", func(in *Input) {
 			autoApprove(in, "reboot-memory")
 		}, Wait, ReasonAwaitingApproval, time.Time{}},
 		{"auto-approved still waits in suggest", func(in *Input) {
-			autoApprove(in, AutoApproveAll)
+			autoApprove(in, decision.AutoApproveAll)
 			in.Policy.Spec.Domains[0].Mode = kur8iov1alpha1.ModeSuggest
 		}, Wait, ReasonAwaitingApproval, time.Time{}},
 		{"auto-approved still waits during the soak", func(in *Input) {
-			autoApprove(in, AutoApproveAll)
+			autoApprove(in, decision.AutoApproveAll)
 			in.Policy.Spec.SoakPeriod = nil
 		}, Wait, ReasonAwaitingApproval, time.Time{}},
 		{"auto-approved does nothing in observe", func(in *Input) {
-			autoApprove(in, AutoApproveAll)
+			autoApprove(in, decision.AutoApproveAll)
 			in.Policy.Spec.Domains[0].Mode = kur8iov1alpha1.ModeObserve
 		}, Refuse, ReasonModeObserve, time.Time{}},
 		{"a human can still reject an auto-approved one", func(in *Input) {
-			autoApprove(in, AutoApproveAll)
+			autoApprove(in, decision.AutoApproveAll)
 			in.Approval = kur8iov1alpha1.ApprovalRejected
 		}, Refuse, ReasonRejected, time.Time{}},
 		{"auto-approved still respects pause", func(in *Input) {
-			autoApprove(in, AutoApproveAll)
+			autoApprove(in, decision.AutoApproveAll)
 			in.Policy.Spec.Paused = true
 		}, Wait, ReasonPaused, time.Time{}},
 		{"auto-approved still respects one node at a time", func(in *Input) {
-			autoApprove(in, AutoApproveAll)
+			autoApprove(in, decision.AutoApproveAll)
 			in.History.ActiveNodes = []string{"other"}
 		}, Wait, ReasonBlastRadius, time.Time{}},
 		{"auto-approved still needs quorum on a control-plane node", func(in *Input) {
-			autoApprove(in, AutoApproveAll)
+			autoApprove(in, decision.AutoApproveAll)
 			in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionRebootNode}}
 			in.ControlPlane = &Quorum{Members: 1}
 		}, Wait, ReasonQuorum, time.Time{}},
 		{"auto-approved does not list a plugin action", func(in *Input) {
 			usePlugin(in, kur8iov1alpha1.RiskHigh)
-			autoApprove(in, AutoApproveAll)
+			autoApprove(in, decision.AutoApproveAll)
 			in.Policy.Spec.Plugins = nil
 		}, Refuse, ReasonPluginNotAllowed, time.Time{}},
 		// Plugin actions.
@@ -343,6 +348,26 @@ func TestCheck(t *testing.T) {
 			in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionApproveKubeletServingCSR}}
 		}, Proceed, "", time.Time{}},
 
+		// No node agent.
+		{"a node-side step needs the agent", func(in *Input) {
+			in.NoAgent = true
+			in.Runbook.Spec.Steps = nodeStep
+		}, Refuse, ReasonNoAgent, time.Time{}},
+		{"approval does not replace the agent", func(in *Input) {
+			in.NoAgent, in.Approval = true, kur8iov1alpha1.ApprovalApproved
+			in.Runbook.Spec.Steps = nodeStep
+		}, Refuse, ReasonNoAgent, time.Time{}},
+		{"other steps run without the agent", func(in *Input) {
+			in.NoAgent = true
+			in.ControlPlane = &Quorum{Members: 1}
+			in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionRestartPod}}
+		}, Proceed, "", time.Time{}},
+		{"without the agent quorum is not known", func(in *Input) {
+			in.NoAgent = true
+			in.ControlPlane = &Quorum{Members: 3, HealthyOthers: 2}
+			in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionRestartPod, ControlPlanePod: true}}
+		}, Wait, ReasonQuorum, time.Time{}},
+
 		// Blast radius and quorum.
 		{"remediation running on another node", func(in *Input) { in.History.ActiveNodes = []string{"worker-2"} },
 			Wait, ReasonBlastRadius, time.Time{}},
@@ -457,69 +482,6 @@ func TestCheckCombinesFindings(t *testing.T) {
 			t.Fatalf("verdict = %+v, want Wait with no RetryAt", v)
 		}
 	})
-}
-
-func TestRouteFor(t *testing.T) {
-	tests := []struct {
-		mode kur8iov1alpha1.Mode
-		risk kur8iov1alpha1.Risk
-		want Route
-	}{
-		{kur8iov1alpha1.ModeObserve, kur8iov1alpha1.RiskLow, RouteRecord},
-		{kur8iov1alpha1.ModeObserve, kur8iov1alpha1.RiskHigh, RouteRecord},
-		{kur8iov1alpha1.ModeSuggest, kur8iov1alpha1.RiskLow, RouteApproval},
-		{kur8iov1alpha1.ModeSuggest, kur8iov1alpha1.RiskHigh, RouteApproval},
-		{kur8iov1alpha1.ModeEnforce, kur8iov1alpha1.RiskLow, RouteAutomatic},
-		{kur8iov1alpha1.ModeEnforce, kur8iov1alpha1.RiskHigh, RouteApproval},
-		{kur8iov1alpha1.ModeEnforce, "", RouteApproval},
-		{"", kur8iov1alpha1.RiskLow, RouteRecord},
-		{"yolo", kur8iov1alpha1.RiskLow, RouteRecord},
-	}
-	for _, tt := range tests {
-		if got := RouteFor(tt.mode, tt.risk); got != tt.want {
-			t.Errorf("RouteFor(%q, %q) = %s, want %s", tt.mode, tt.risk, got, tt.want)
-		}
-	}
-}
-
-func TestModeFor(t *testing.T) {
-	const other kur8iov1alpha1.Domain = "dns"
-	p := enforcePolicy()
-	if got := ModeFor(nil, domain); got != kur8iov1alpha1.ModeObserve {
-		t.Errorf("no policy: %s", got)
-	}
-	if got := ModeFor(p, domain); got != kur8iov1alpha1.ModeEnforce {
-		t.Errorf("listed domain: %s", got)
-	}
-	p.Spec.DefaultMode = kur8iov1alpha1.ModeSuggest
-	if got := ModeFor(p, other); got != kur8iov1alpha1.ModeSuggest {
-		t.Errorf("default mode: %s", got)
-	}
-	p.Spec.DefaultMode = ""
-	if got := ModeFor(p, other); got != kur8iov1alpha1.ModeObserve {
-		t.Errorf("unset default mode: %s", got)
-	}
-
-	// With a soak period, enforce waits for the status.
-	p.Spec.SoakPeriod = nil
-	p.Spec.DefaultMode = kur8iov1alpha1.ModeEnforce
-	for _, d := range []kur8iov1alpha1.Domain{domain, other} {
-		if got := ModeFor(p, d); got != kur8iov1alpha1.ModeSuggest {
-			t.Errorf("%s before its soak: %s", d, got)
-		}
-	}
-	now := metav1.Now()
-	p.Status.Domains = []kur8iov1alpha1.DomainStatus{{Name: string(domain), EnforceTime: &now}}
-	if got := ModeFor(p, domain); got != kur8iov1alpha1.ModeEnforce {
-		t.Errorf("listed domain after its soak: %s", got)
-	}
-	if got := ModeFor(p, other); got != kur8iov1alpha1.ModeSuggest {
-		t.Errorf("unlisted domain while * soaks: %s", got)
-	}
-	p.Status.Domains = append(p.Status.Domains, kur8iov1alpha1.DomainStatus{Name: SoakAll, EnforceTime: &now})
-	if got := ModeFor(p, other); got != kur8iov1alpha1.ModeEnforce {
-		t.Errorf("unlisted domain after * soaked: %s", got)
-	}
 }
 
 func TestBackoff(t *testing.T) {

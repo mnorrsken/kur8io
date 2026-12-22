@@ -16,8 +16,8 @@ limitations under the License.
 
 // Package actions runs the typed remediation actions that act through the
 // Kubernetes API: RestartPod, RestartServicePods, RolloutRestart, Cordon,
-// Drain, ApproveKubeletServingCSR, DeleteVolumeAttachment and
-// RestartProvisioner. Each one has a
+// Drain, ApproveKubeletServingCSR, DeleteVolumeAttachment,
+// RestartProvisioner, ExpandPVC and RemoveFailedPods. Each one has a
 // dry run that sends the same writes with server-side dry run, so admission
 // and RBAC are checked but nothing changes. RestartSystemdUnit runs on the
 // node and belongs to the node agent.
@@ -102,21 +102,6 @@ func StepTimeout(s *kur8iov1alpha1.Step) time.Duration {
 	return DefaultStepTimeout
 }
 
-// NodeSide reports whether the node agent runs the action. A plugin action
-// with scope Cluster runs in the controller.
-func NodeSide(a kur8iov1alpha1.Action) bool {
-	if a.Type == kur8iov1alpha1.ActionPlugin && a.Plugin != nil && a.Plugin.Scope == kur8iov1alpha1.PluginScopeCluster {
-		return false
-	}
-	switch a.Type {
-	case kur8iov1alpha1.ActionRestartSystemdUnit, kur8iov1alpha1.ActionFreeMemory, kur8iov1alpha1.ActionRebootNode,
-		kur8iov1alpha1.ActionRestartStaticPod, kur8iov1alpha1.ActionEtcdDefragment,
-		kur8iov1alpha1.ActionReleaseStaleIPs, kur8iov1alpha1.ActionPlugin:
-		return true
-	}
-	return false
-}
-
 // Run runs one action, or one round of a RestartPod or Drain.
 func (e *Executor) Run(ctx context.Context, req Request) (Result, error) {
 	a := req.Action
@@ -138,13 +123,16 @@ func (e *Executor) Run(ctx context.Context, req Request) (Result, error) {
 		return e.drain(ctx, req)
 	case kur8iov1alpha1.ActionDeleteVolumeAttachment:
 		return e.deleteVolumeAttachment(ctx, req)
+	case kur8iov1alpha1.ActionRemoveFailedPods:
+		return e.removeFailedPods(ctx, req)
 	case kur8iov1alpha1.ActionRestartProvisioner:
 		return e.restartProvisioner(ctx, req)
 	case kur8iov1alpha1.ActionExpandPVC:
 		return e.expandPVC(ctx, req)
 	case kur8iov1alpha1.ActionRestartSystemdUnit, kur8iov1alpha1.ActionFreeMemory, kur8iov1alpha1.ActionRebootNode,
 		kur8iov1alpha1.ActionRestartStaticPod, kur8iov1alpha1.ActionEtcdDefragment,
-		kur8iov1alpha1.ActionReleaseStaleIPs, kur8iov1alpha1.ActionPlugin:
+		kur8iov1alpha1.ActionReleaseStaleIPs, kur8iov1alpha1.ActionRemoveUnusedImages,
+		kur8iov1alpha1.ActionVacuumJournal, kur8iov1alpha1.ActionRestartTimeSync, kur8iov1alpha1.ActionPlugin:
 		return Result{}, ErrNodeSide
 	default:
 		return Result{}, fmt.Errorf("unknown action %q", a.Type)

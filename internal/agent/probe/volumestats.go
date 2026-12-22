@@ -49,6 +49,16 @@ const maxClaimPods = 5
 
 // summary is the part of the kubelet's /stats/summary this probe reads.
 type summary struct {
+	Node struct {
+		Fs     *fsStats `json:"fs"`
+		Rlimit struct {
+			MaxPID  *int64 `json:"maxpid"`
+			CurProc *int64 `json:"curproc"`
+		} `json:"rlimit"`
+		Runtime struct {
+			ImageFs *fsStats `json:"imageFs"`
+		} `json:"runtime"`
+	} `json:"node"`
 	Pods []struct {
 		PodRef struct {
 			Name      string `json:"name"`
@@ -66,6 +76,15 @@ type summary struct {
 			InodesUsed     *uint64 `json:"inodesUsed"`
 		} `json:"volume"`
 	} `json:"pods"`
+}
+
+// fsStats is a filesystem as the kubelet sees it. usedBytes is left out: for
+// the images' filesystem it counts the images only.
+type fsStats struct {
+	CapacityBytes  *uint64 `json:"capacityBytes"`
+	AvailableBytes *uint64 `json:"availableBytes"`
+	Inodes         *uint64 `json:"inodes"`
+	InodesFree     *uint64 `json:"inodesFree"`
 }
 
 // volumeStats asks the node's kubelet for /stats/summary, with the agent's
@@ -88,30 +107,40 @@ type summary struct {
 // are: the run is an error, not a node without claims.
 func volumeStats(ctx context.Context, env *Env, now time.Time, r Result) {
 	r["volumes"] = int64(0)
+	s, err := kubeletSummary(ctx, env, r)
+	if err != nil {
+		r.fail(err)
+		return
+	}
+	targets := claimTargets(ctx, env.Samples, now, s)
+	env.Samples.forgetTrends(now.Add(-2 * trendWindow))
+	r["volumes"], r["targets"] = int64(len(targets)), targets
+}
+
+// kubeletSummary asks the node's kubelet for /stats/summary, and adds url to
+// r unless that is nil.
+func kubeletSummary(ctx context.Context, env *Env, r Result) (*summary, error) {
 	base := env.KubeletURL
 	if base == "" {
 		base = DefaultKubeletURL
 	}
 	url := strings.TrimSuffix(base, "/") + "/stats/summary"
-	r["url"] = url
+	if r != nil {
+		r["url"] = url
+	}
 	resp, err := kubeletGet(ctx, env, url)
 	if err != nil {
-		r.fail(err)
-		return
+		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		r.fail(fmt.Errorf("the kubelet answered status %d", resp.StatusCode))
-		return
+		return nil, fmt.Errorf("the kubelet answered status %d", resp.StatusCode)
 	}
 	var s summary
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxSummaryBody)).Decode(&s); err != nil {
-		r.fail(fmt.Errorf("reading the kubelet's stats summary: %w", err))
-		return
+		return nil, fmt.Errorf("reading the kubelet's stats summary: %w", err)
 	}
-	targets := claimTargets(ctx, env.Samples, now, &s)
-	env.Samples.forgetTrends(now.Add(-2 * trendWindow))
-	r["volumes"], r["targets"] = int64(len(targets)), targets
+	return &s, nil
 }
 
 // claimTargets makes one target per claim. A claim mounted by several pods
@@ -134,12 +163,12 @@ func claimTargets(ctx context.Context, samples *Samples, now time.Time, s *summa
 			}
 			used, avail := float64(*v.UsedBytes), float64(*v.AvailableBytes)
 			t := map[string]any{
-				"kind": "PersistentVolumeClaim", "namespace": v.PVCRef.Namespace, "name": v.PVCRef.Name,
+				fieldKind: "PersistentVolumeClaim", fieldNamespace: v.PVCRef.Namespace, fieldName: v.PVCRef.Name,
 				"pods":          []string{p.PodRef.Name},
 				"capacityBytes": int64(*v.CapacityBytes), "usedBytes": int64(*v.UsedBytes),
 				"availableBytes": int64(*v.AvailableBytes),
 				"inodes":         int64(0), "inodesUsed": int64(0),
-				"usedPercent": percent(used, used+avail), "inodesUsedPercent": 0.0,
+				fieldUsedPercent: percent(used, used+avail), "inodesUsedPercent": 0.0,
 				"fullInSeconds": int64(-1),
 			}
 			if v.Inodes != nil && v.InodesUsed != nil {

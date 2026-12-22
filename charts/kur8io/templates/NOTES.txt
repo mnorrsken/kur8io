@@ -18,10 +18,27 @@ incidents and diagnoses but changes nothing until the cluster Policy sets a
 domain to suggest or enforce.
 {{- end }}
 
+{{ if .Values.agent.enabled -}}
 The controller and the agent run on the host network and the agent as root,
 so the namespace must allow privileged pods:
 
   kubectl label namespace {{ .Release.Namespace }} pod-security.kubernetes.io/enforce=privileged
+{{- else -}}
+The node agent is off: nothing checks the nodes or etcd, and Kuratio proposes
+no repair that needs the agent.
+{{- if or (include "kur8io.managerHostNetwork" .) .Values.plugins.ceph.enabled .Values.plugins.cnpg.enabled }}
+
+A pod on the host network or with host folders needs a namespace that allows
+privileged pods:
+
+  kubectl label namespace {{ .Release.Namespace }} pod-security.kubernetes.io/enforce=privileged
+{{- end }}
+{{- end }}
+{{- if not (include "kur8io.managerHostNetwork" .) }}
+
+The controller is on the pod network, so it stops working when the CNI does.
+Use this to watch a cluster, with every domain in observe.
+{{- end }}
 
 Check that the controller is running:
 

@@ -92,8 +92,9 @@ spec:
               faultWhen:
                 description: |-
                   faultWhen is true when the fault is present. For a Kubernetes source it
-                  sees `object`, the API object, `now` and `nodeNames`, the names of the
-                  Nodes that exist; with aggregate, `objects`,
+                  sees `object`, the API object, `now`, `nodeNames`, the names of the
+                  Nodes that exist, `cordonedNodes`, those marked unschedulable, and
+                  `infraNamespaces`, the infrastructure namespaces; with aggregate, `objects`,
                   all of them, and `now`. For a Node source it sees `result`, the probe
                   result, `node`, the Node object, and `maintenanceNodes`, the names of
                   the nodes in maintenance (Policy status.maintenance); a Plugin source
@@ -262,6 +263,11 @@ spec:
                           incidents of the others stay as they are. Needs involvedObject, and
                           read access to the objects' kinds.
                         type: boolean
+                      infraNamespaces:
+                        description: |-
+                          infraNamespaces limits the objects to the infrastructure namespaces:
+                          kube-system, Kuratio's own and the Policy's spec.infraNamespaces.
+                        type: boolean
                       involvedObject:
                         description: |-
                           involvedObject makes an Event's involvedObject the incident's target,
@@ -348,6 +354,9 @@ spec:
                     - message: getInvolvedObject needs involvedObject
                       rule: '!has(self.getInvolvedObject) || !self.getInvolvedObject
                         || (has(self.involvedObject) && self.involvedObject)'
+                    - message: infraNamespaces and namespace exclude each other
+                      rule: '!has(self.infraNamespaces) || !self.infraNamespaces ||
+                        !has(self.namespace)'
                   node:
                     description: |-
                       node selects the probe the node agent runs. The node is the target of
@@ -436,6 +445,11 @@ spec:
                         - HostLocalIPAM
                         - VolumeMounts
                         - VolumeStats
+                        - NodeFilesystems
+                        - ContainerLogs
+                        - KernelLimits
+                        - TimeSync
+                        - CPUThrottling
                         type: string
                       timeout:
                         default: 5s

@@ -64,7 +64,7 @@ const (
 )
 
 // NodeProbe is a typed probe the node agent runs on the host network.
-// +kubebuilder:validation:Enum=KubeletHealthz;ContainerRuntime;CNIConfig;SystemdUnit;HTTP;TCP;DNS;Memory;APIServerReadyz;Etcd;ServiceProxy;Certificates;APIServerFlowControl;HostLocalIPAM;VolumeMounts;VolumeStats
+// +kubebuilder:validation:Enum=KubeletHealthz;ContainerRuntime;CNIConfig;SystemdUnit;HTTP;TCP;DNS;Memory;APIServerReadyz;Etcd;ServiceProxy;Certificates;APIServerFlowControl;HostLocalIPAM;VolumeMounts;VolumeStats;NodeFilesystems;ContainerLogs;KernelLimits;TimeSync;CPUThrottling
 type NodeProbe string
 
 const (
@@ -103,6 +103,24 @@ const (
 	// PersistentVolumeClaims are, and names each claim as a target of its
 	// own.
 	ProbeVolumeStats NodeProbe = "VolumeStats"
+	// ProbeNodeFilesystems asks the node's kubelet how full its own
+	// filesystem and the images' are, and reads how large the systemd
+	// journal is.
+	ProbeNodeFilesystems NodeProbe = "NodeFilesystems"
+	// ProbeContainerLogs reads how large the log files of the node's pods
+	// are, and names each pod as a target of its own.
+	ProbeContainerLogs NodeProbe = "ContainerLogs"
+	// ProbeKernelLimits reads how much of the node's connection tracking
+	// table, open files, processes and inotify instances is used.
+	ProbeKernelLimits NodeProbe = "KernelLimits"
+	// ProbeTimeSync finds the node's time synchronization service, and
+	// compares the node's clock with those of the API servers on other
+	// nodes.
+	ProbeTimeSync NodeProbe = "TimeSync"
+	// ProbeCPUThrottling reads how often the containers of the
+	// infrastructure namespaces on the node had to wait because of their
+	// CPU limit, and names each of their pods as a target of its own.
+	ProbeCPUThrottling NodeProbe = "CPUThrottling"
 )
 
 // CheckSource says what a check observes.
@@ -275,6 +293,7 @@ type EndpointsSource struct {
 // them; the chart grants it per domain.
 // +kubebuilder:validation:XValidation:rule="!has(self.involvedObject) || !self.involvedObject || (self.apiVersion == 'v1' && self.kind == 'Event' && !has(self.aggregate))",message="involvedObject needs apiVersion v1, kind Event and no aggregate"
 // +kubebuilder:validation:XValidation:rule="!has(self.getInvolvedObject) || !self.getInvolvedObject || (has(self.involvedObject) && self.involvedObject)",message="getInvolvedObject needs involvedObject"
+// +kubebuilder:validation:XValidation:rule="!has(self.infraNamespaces) || !self.infraNamespaces || !has(self.namespace)",message="infraNamespaces and namespace exclude each other"
 type KubernetesSource struct {
 	// apiVersion of the objects, such as v1 or apiregistration.k8s.io/v1.
 	// +required
@@ -293,6 +312,11 @@ type KubernetesSource struct {
 	// +optional
 	// +kubebuilder:validation:MaxLength=63
 	Namespace string `json:"namespace,omitempty"`
+
+	// infraNamespaces limits the objects to the infrastructure namespaces:
+	// kube-system, Kuratio's own and the Policy's spec.infraNamespaces.
+	// +optional
+	InfraNamespaces bool `json:"infraNamespaces,omitempty"`
 
 	// labelSelector limits the objects by label.
 	// +optional
@@ -443,8 +467,9 @@ type CheckSpec struct {
 	For metav1.Duration `json:"for,omitzero"`
 
 	// faultWhen is true when the fault is present. For a Kubernetes source it
-	// sees `object`, the API object, `now` and `nodeNames`, the names of the
-	// Nodes that exist; with aggregate, `objects`,
+	// sees `object`, the API object, `now`, `nodeNames`, the names of the
+	// Nodes that exist, `cordonedNodes`, those marked unschedulable, and
+	// `infraNamespaces`, the infrastructure namespaces; with aggregate, `objects`,
 	// all of them, and `now`. For a Node source it sees `result`, the probe
 	// result, `node`, the Node object, and `maintenanceNodes`, the names of
 	// the nodes in maintenance (Policy status.maintenance); a Plugin source

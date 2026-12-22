@@ -196,6 +196,7 @@ func setup() error {
 			{Name: "api-machinery", Mode: kur8iov1alpha1.ModeEnforce},
 			{Name: "storage", Mode: kur8iov1alpha1.ModeEnforce},
 			{Name: "database", Mode: kur8iov1alpha1.ModeEnforce},
+			{Name: "capacity", Mode: kur8iov1alpha1.ModeEnforce},
 		}
 		if env.Topology == topologyOKD {
 			// Kuratio has no OKD adapter yet and sees faults in the control

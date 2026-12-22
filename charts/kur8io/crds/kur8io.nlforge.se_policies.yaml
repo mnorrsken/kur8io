@@ -159,6 +159,19 @@ spec:
                     type: object
                     x-kubernetes-map-type: atomic
                 type: object
+              infraNamespaces:
+                description: |-
+                  infraNamespaces are namespaces with infrastructure workloads, such as
+                  rook-ceph or an ingress controller's. The rules about resource limits
+                  and quotas look at these, and always at kube-system and Kuratio's own
+                  namespace.
+                items:
+                  maxLength: 63
+                  pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                  type: string
+                maxItems: 64
+                type: array
+                x-kubernetes-list-type: set
               maintenanceWindows:
                 description: maintenanceWindows are recurring periods with no actions.
                 items:

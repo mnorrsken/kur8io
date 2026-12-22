@@ -1,0 +1,179 @@
+# Built-in rules: a node's disk fills up.
+#
+# The agent asks its node's kubelet (/stats/summary) how full two
+# filesystems are: the kubelet's own (logs, emptyDir volumes) and the one
+# with the container images. Often they are the same; then only the node
+# check counts. A filesystem is a fault when 80% of its space or 90% of its
+# inodes is used, or when 70% is used and, at the rate of the last 30 to 60
+# minutes, it will be full within a day. By default the kubelet starts to
+# remove images itself at 85%, and sets DiskPressure and evicts pods when
+# less than 10% (node) or 15% (images) is free.
+#
+# RemoveUnusedImages removes images that no container on the node, running
+# or stopped, has used for 24 hours, largest first, until the disk is below
+# 65%. The agent counts the hours while it runs. An image that is pinned in
+# the runtime is never removed.
+# VacuumJournal deletes the oldest archived files of the systemd journal
+# until 500Mi are left. The last 24 hours stay.
+#
+# A full disk that neither helps is announced as Undiagnosed, with the pods
+# that have the most logs in the evidence.
+#
+# Fault test: test/fault/capacity_test.go (kind).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: capacity-image-filesystem-filling
+spec:
+  domain: capacity
+  interval: 1m
+  for: 5m
+  source:
+    type: Node
+    node:
+      probe: NodeFilesystems
+  faultWhen: >-
+    !result.shared && (result.image.usedPercent >= 80.0 || result.image.inodesUsedPercent >= 90.0 ||
+    (result.image.usedPercent >= 70.0 && result.image.fullInSeconds >= 0 && result.image.fullInSeconds < 86400))
+  evidence:
+    - name: used
+      expression: >-
+        string(int(result.image.usedPercent)) + '% of ' + string(result.image.capacityBytes / 1073741824) + 'Gi (' +
+        string(result.image.availableBytes / 1073741824) + 'Gi free)'
+    - name: inodes
+      expression: "string(int(result.image.inodesUsedPercent)) + '% of ' + string(result.image.inodes)"
+    - name: full-in
+      expression: >-
+        result.image.fullInSeconds < 0 ? 'not growing' :
+        string(result.image.fullInSeconds / 3600) + 'h ' + string(result.image.fullInSeconds % 3600 / 60) + 'm'
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: capacity-node-filesystem-filling
+spec:
+  domain: capacity
+  interval: 1m
+  for: 5m
+  source:
+    type: Node
+    node:
+      probe: NodeFilesystems
+  faultWhen: >-
+    result.node.usedPercent >= 80.0 || result.node.inodesUsedPercent >= 90.0 ||
+    (result.node.usedPercent >= 70.0 && result.node.fullInSeconds >= 0 && result.node.fullInSeconds < 86400)
+  evidence:
+    - name: used
+      expression: >-
+        string(int(result.node.usedPercent)) + '% of ' + string(result.node.capacityBytes / 1073741824) + 'Gi (' +
+        string(result.node.availableBytes / 1073741824) + 'Gi free)'
+    - name: inodes
+      expression: "string(int(result.node.inodesUsedPercent)) + '% of ' + string(result.node.inodes)"
+    - name: full-in
+      expression: >-
+        result.node.fullInSeconds < 0 ? 'not growing' :
+        string(result.node.fullInSeconds / 3600) + 'h ' + string(result.node.fullInSeconds % 3600 / 60) + 'm'
+    - name: holds-images
+      expression: "result.shared ? 'yes' : 'no'"
+    - name: journal-mib
+      expression: "string(result.journalBytes / 1048576)"
+    - name: largest-logs
+      expression: "result.largestLogs.join(', ')"
+---
+# A pod whose logs take more than 1Gi: the kubelet's log rotation (10Mi, 5
+# files per container by default) is off, set very high, or does not keep up.
+# Only reported: rotation is a setting of the kubelet, and the logs are data.
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: capacity-container-logs-large
+spec:
+  domain: capacity
+  interval: 5m
+  for: 15m
+  source:
+    type: Node
+    node:
+      probe: ContainerLogs
+  faultWhen: "result.bytes > 1073741824"
+  evidence:
+    - name: size
+      expression: "string(result.bytes / 1048576) + 'Mi'"
+    - name: largest-container
+      expression: "result.container + ' ' + string(result.containerBytes / 1048576) + 'Mi'"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: capacity-remove-unused-images
+spec:
+  domain: capacity
+  diagnosis:
+    name: image-filesystem-filling
+    checks: [capacity-image-filesystem-filling]
+  risk: low
+  steps:
+    - name: remove-unused-images
+      action:
+        type: RemoveUnusedImages
+        removeUnusedImages:
+          unusedFor: 24h
+          targetPercent: 65
+      timeout: 15m
+  verification:
+    delay: 1m
+    retries: 3
+  cooldown: 1h
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: capacity-free-node-disk
+spec:
+  domain: capacity
+  diagnosis:
+    name: node-filesystem-with-images-filling
+    checks: [capacity-node-filesystem-filling]
+    when: "evidence['holds-images'] == 'yes'"
+  risk: low
+  steps:
+    - name: vacuum-journal
+      action:
+        type: VacuumJournal
+        vacuumJournal:
+          maxMiB: 500
+      timeout: 5m
+    - name: remove-unused-images
+      action:
+        type: RemoveUnusedImages
+        removeUnusedImages:
+          unusedFor: 24h
+          targetPercent: 65
+      timeout: 15m
+  verification:
+    delay: 1m
+    retries: 3
+  cooldown: 1h
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: capacity-vacuum-journal
+spec:
+  domain: capacity
+  diagnosis:
+    name: node-filesystem-journal-large
+    checks: [capacity-node-filesystem-filling]
+    when: "evidence['holds-images'] == 'no' && int(evidence['journal-mib']) > 500"
+  risk: low
+  steps:
+    - name: vacuum-journal
+      action:
+        type: VacuumJournal
+        vacuumJournal:
+          maxMiB: 500
+      timeout: 5m
+  verification:
+    delay: 1m
+    retries: 3
+  cooldown: 1h

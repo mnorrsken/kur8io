@@ -59,3 +59,51 @@ API server endpoints for --api-endpoints: the endpoints, then the extra ones.
 {{- define "kur8io.apiEndpoints" -}}
 {{- concat (.Values.apiServer.endpoints | default list) (.Values.apiServer.extraEndpoints | default list) | join "," -}}
 {{- end }}
+
+{{/*
+"true" when the controller runs on the host network. Only an explicit false
+turns it off: values kept from an older chart (helm upgrade --reuse-values)
+do not have the key.
+*/}}
+{{- define "kur8io.managerHostNetwork" -}}
+{{- if ne (toString .Values.manager.hostNetwork) "false" }}true{{ end }}
+{{- end }}
+
+{{/*
+The controller's API server endpoints. On the pod network the node's own
+addresses are left out: there 127.0.0.1 is the pod. With no endpoint left it
+uses the kubernetes Service.
+*/}}
+{{- define "kur8io.managerApiEndpoints" -}}
+{{- if include "kur8io.managerHostNetwork" . }}
+{{- include "kur8io.apiEndpoints" . }}
+{{- else }}
+{{- $eps := list }}
+{{- range concat (.Values.apiServer.endpoints | default list) (.Values.apiServer.extraEndpoints | default list) }}
+{{- if not (regexMatch "^(local$|localhost:|127\\.|\\[::1\\]:)" .) }}
+{{- $eps = append $eps . }}
+{{- end }}
+{{- end }}
+{{- join "," $eps }}
+{{- end }}
+{{- end }}
+
+{{/*
+Combinations that would look installed but not work, or not be safe.
+*/}}
+{{- define "kur8io.validate" -}}
+{{- $pack := .Values.policyPack | default "none" }}
+{{- if and (not (include "kur8io.managerHostNetwork" .)) (has $pack (list "node-recovery" "unsafe")) }}
+{{- fail (printf "policyPack %s needs manager.hostNetwork: on the pod network the controller depends on what it would repair" $pack) }}
+{{- end }}
+{{- if not .Values.agent.enabled }}
+{{- if eq $pack "node-recovery" }}
+{{- fail "policyPack node-recovery needs agent.enabled: the node agent runs its repairs" }}
+{{- end }}
+{{- range $name := list "flannel" "cilium" "ovn" }}
+{{- if dig $name "enabled" false ($.Values.plugins | default dict) }}
+{{- fail (printf "plugins.%s needs agent.enabled: only the node agent calls it" $name) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

@@ -225,6 +225,43 @@ spec:
                           - action
                           - plugin
                           type: object
+                        removeFailedPods:
+                          description: removeFailedPods tunes RemoveFailedPods.
+                          properties:
+                            olderThan:
+                              default: 1h
+                              description: olderThan is how long ago a pod must have
+                                failed.
+                              type: string
+                              x-kubernetes-validations:
+                              - message: olderThan must be between 1m and 720h
+                                rule: duration(self) >= duration('1m') && duration(self)
+                                  <= duration('720h')
+                          type: object
+                        removeUnusedImages:
+                          description: removeUnusedImages tunes RemoveUnusedImages.
+                          properties:
+                            targetPercent:
+                              default: 65
+                              description: |-
+                                targetPercent is how full the images' filesystem may be when the step
+                                stops removing.
+                              format: int32
+                              maximum: 95
+                              minimum: 10
+                              type: integer
+                            unusedFor:
+                              default: 24h
+                              description: |-
+                                unusedFor is how long no container, running or stopped, may have used
+                                an image. The node agent counts while it runs: after a restart of the
+                                agent the count begins again.
+                              type: string
+                              x-kubernetes-validations:
+                              - message: unusedFor must be between 1m and 720h
+                                rule: duration(self) >= duration('1m') && duration(self)
+                                  <= duration('720h')
+                          type: object
                         restartPod:
                           description: |-
                             restartPod deletes pods so their controller recreates them. Without
@@ -373,7 +410,23 @@ spec:
                           - DeleteVolumeAttachment
                           - RestartProvisioner
                           - ExpandPVC
+                          - RemoveUnusedImages
+                          - VacuumJournal
+                          - RemoveFailedPods
+                          - RestartTimeSync
                           type: string
+                        vacuumJournal:
+                          description: vacuumJournal tunes VacuumJournal.
+                          properties:
+                            maxMiB:
+                              default: 500
+                              description: |-
+                                maxMiB is how large the journal may be, in MiB, when the step stops
+                                deleting.
+                              format: int32
+                              minimum: 50
+                              type: integer
+                          type: object
                       required:
                       - type
                       type: object
@@ -398,6 +451,12 @@ spec:
                         rule: (self.type == 'Plugin') == has(self.plugin)
                       - message: expandPVC is only allowed for type ExpandPVC
                         rule: '!has(self.expandPVC) || self.type == ''ExpandPVC'''
+                      - message: removeUnusedImages is only allowed for type RemoveUnusedImages
+                        rule: '!has(self.removeUnusedImages) || self.type == ''RemoveUnusedImages'''
+                      - message: vacuumJournal is only allowed for type VacuumJournal
+                        rule: '!has(self.vacuumJournal) || self.type == ''VacuumJournal'''
+                      - message: removeFailedPods is only allowed for type RemoveFailedPods
+                        rule: '!has(self.removeFailedPods) || self.type == ''RemoveFailedPods'''
                     name:
                       description: name of the step, unique in the runbook.
                       pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$

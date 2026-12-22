@@ -133,8 +133,8 @@ func TestSystemdUnit(t *testing.T) {
 		ok      bool
 		errPart string
 	}{
-		{fakeUnits{state: systemd.State{LoadState: "loaded", ActiveState: "active", SubState: "running"}}, true, ""},
-		{fakeUnits{state: systemd.State{LoadState: "loaded", ActiveState: "failed", SubState: "failed"}}, false, "is failed"},
+		{fakeUnits{state: systemd.State{LoadState: loaded, ActiveState: "active", SubState: "running"}}, true, ""},
+		{fakeUnits{state: systemd.State{LoadState: loaded, ActiveState: "failed", SubState: "failed"}}, false, "is failed"},
 		{fakeUnits{state: systemd.State{LoadState: "not-found", ActiveState: "inactive"}}, false, "is not-found"},
 		{fakeUnits{err: errors.New("no bus")}, false, "no bus"},
 		{nil, false, "not available"},

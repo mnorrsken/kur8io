@@ -120,6 +120,10 @@ const (
 	// plugin steps, is True when a node agent has found the plugin with the
 	// probe or action. It does not change Ready: a plugin can start later.
 	ConditionPlugins = "Plugins"
+	// ConditionNodeAgent on the Policy is True when Kuratio is installed with
+	// the node agent, False when it is turned off. It says nothing about the
+	// agent's health on a node. A Kuratio before v0.6.0 does not set it.
+	ConditionNodeAgent = "NodeAgent"
 )
 
 // PauseAnnotation on a Node, a Namespace or the Policy stops all actions on

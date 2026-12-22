@@ -25,6 +25,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -224,6 +225,20 @@ func MaintenanceNames(p *kur8iov1alpha1.Policy) []string {
 		out = append(out, m.Node)
 	}
 	return out
+}
+
+// InfraNamespaces returns the infrastructure namespaces, sorted:
+// kube-system, Kuratio's own and those the Policy, which may be nil, names.
+func InfraNamespaces(p *kur8iov1alpha1.Policy, own string) []string {
+	out := []string{metav1.NamespaceSystem}
+	if own != "" {
+		out = append(out, own)
+	}
+	if p != nil {
+		out = append(out, p.Spec.InfraNamespaces...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 func create(ctx context.Context, c client.Client, check *kur8iov1alpha1.Check, o Observation,

@@ -42,7 +42,8 @@ type Kind int
 const (
 	// KindCheckKubernetes is faultWhen, an evidence rule or nodeName of a
 	// Check with a Kubernetes source. Variables: object, now (timestamp of
-	// the run), nodeNames (names of the Nodes that exist), involved (the live
+	// the run), nodeNames (names of the Nodes that exist), cordonedNodes, infraNamespaces
+	// (the infrastructure namespaces, see the Policy), involved (the live
 	// object an Event is about, with getInvolvedObject; else an empty map).
 	KindCheckKubernetes Kind = iota
 	// KindCheckNode is faultWhen or an evidence rule of a Check with a Node
@@ -94,6 +95,8 @@ func (k Kind) String() string {
 var kindVariables = map[Kind][]cel.EnvOption{
 	KindCheckKubernetes: {cel.Variable("object", cel.DynType), cel.Variable("now", cel.TimestampType),
 		cel.Variable("nodeNames", cel.ListType(cel.StringType)),
+		cel.Variable("cordonedNodes", cel.ListType(cel.StringType)),
+		cel.Variable("infraNamespaces", cel.ListType(cel.StringType)),
 		cel.Variable("involved", cel.MapType(cel.StringType, cel.DynType))},
 	KindCheckNode: {cel.Variable("result", cel.DynType), cel.Variable("node", cel.DynType),
 		cel.Variable("maintenanceNodes", cel.ListType(cel.StringType))},

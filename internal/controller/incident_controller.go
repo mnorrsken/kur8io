@@ -42,7 +42,7 @@ import (
 	"github.com/mnorrsken/kur8io/internal/engine"
 	"github.com/mnorrsken/kur8io/internal/incident"
 	"github.com/mnorrsken/kur8io/internal/metrics"
-	"github.com/mnorrsken/kur8io/internal/safety"
+	"github.com/mnorrsken/kur8io/pkg/decision"
 )
 
 // Defaults for reopen handling.
@@ -77,6 +77,9 @@ type IncidentReconciler struct {
 	// APIReader reads claims and StorageClasses for the expansion variable
 	// without a cache; nil means Client.
 	APIReader client.Reader
+	// NoAgent is set when Kuratio runs without the node agent. An incident
+	// whose runbook needs it is then left to a human.
+	NoAgent bool
 }
 
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=incidents,verbs=get;list;watch;create
@@ -310,6 +313,9 @@ func (r *IncidentReconciler) escalate(ctx context.Context, inc *kur8iov1alpha1.I
 		return false, err
 	}
 	rb := matches[0]
+	if r.NoAgent && decision.NeedsAgent(rb) {
+		return false, nil
+	}
 	st.Diagnosis = &kur8iov1alpha1.DiagnosisResult{Name: rb.Spec.Diagnosis.Name, RunbookRef: rb.Name}
 	st.RemediationRef = ""
 	incident.SetPhase(st, now, kur8iov1alpha1.IncidentDiagnosed,
@@ -360,7 +366,8 @@ func (r *IncidentReconciler) diagnosisVars(ctx context.Context, inc *kur8iov1alp
 }
 
 // remediate creates the Remediation for a diagnosed incident, unless the
-// domain's mode only records.
+// domain's mode only records. A runbook that needs the node agent when there
+// is none makes the incident Undiagnosed, so a human is told.
 func (r *IncidentReconciler) remediate(ctx context.Context, inc *kur8iov1alpha1.Incident, now time.Time) error {
 	st := &inc.Status
 	if st.Diagnosis == nil {
@@ -377,8 +384,12 @@ func (r *IncidentReconciler) remediate(ctx context.Context, inc *kur8iov1alpha1.
 	if err != nil {
 		return err
 	}
-	risk := safety.Risk(&rb, policy)
-	if safety.RouteFor(safety.ModeFor(policy, inc.Spec.Domain), risk) == safety.RouteRecord {
+	d := decision.Decide(decision.Input{Policy: policy, Runbook: &rb, NoAgent: r.NoAgent})
+	switch d.Next {
+	case decision.Record:
+		return nil
+	case decision.Report:
+		undiagnosed(st, now, kur8iov1alpha1.UndiagnosedNoMatch, d.Message)
 		return nil
 	}
 
@@ -393,7 +404,7 @@ func (r *IncidentReconciler) remediate(ctx context.Context, inc *kur8iov1alpha1.
 			IncidentRef:       inc.Name,
 			RunbookRef:        rb.Name,
 			RunbookGeneration: rb.Generation,
-			Risk:              risk,
+			Risk:              d.Risk,
 			Target:            inc.Spec.Target,
 			NodeName:          inc.Spec.NodeName,
 		},

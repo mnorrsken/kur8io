@@ -276,4 +276,43 @@ var _ = Describe("Incident Controller", func() {
 		observe(ctx, inc, false, testT0)
 		Expect(reconcileIncident(inc).Status.Phase).To(Equal(kur8iov1alpha1.IncidentResolved))
 	})
+
+	Context("without the node agent", func() {
+		BeforeEach(func() { r.NoAgent = true })
+		restartPod := func(rb *kur8iov1alpha1.Runbook) {
+			rb.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRestartPod}
+		}
+
+		It("leaves an incident whose runbook needs the agent to a human", func() {
+			withPolicy(ctx, kur8iov1alpha1.ModeEnforce)
+			readyRunbook(ctx, "rb-noagent", "noagent-check", nil)
+			inc := reconcileIncident(faultyIncident(ctx, "inc-noagent", "noagent-check", testT0))
+			Expect(inc.Status.Phase).To(Equal(kur8iov1alpha1.IncidentUndiagnosed))
+			Expect(inc.Status.UndiagnosedReason).To(Equal(kur8iov1alpha1.UndiagnosedNoMatch))
+			Expect(inc.Status.RemediationRef).To(BeEmpty())
+			Expect(inc.Status.Diagnosis.RunbookRef).To(Equal("rb-noagent"))
+			Expect(inc.Status.History[len(inc.Status.History)-1].Message).To(ContainSubstring("needs the node agent"))
+		})
+
+		It("still records the diagnosis in observe mode", func() {
+			readyRunbook(ctx, "rb-noagent-observe", "noagent-observe-check", nil)
+			inc := reconcileIncident(faultyIncident(ctx, "inc-noagent-observe", "noagent-observe-check", testT0))
+			Expect(inc.Status.Phase).To(Equal(kur8iov1alpha1.IncidentDiagnosed))
+		})
+
+		It("proposes a repair that needs no agent, but not a last resort that does", func() {
+			withPolicy(ctx, kur8iov1alpha1.ModeSuggest)
+			readyRunbook(ctx, "rb-noagent-pod", "noagent-pod-check", restartPod)
+			readyRunbook(ctx, "rb-noagent-last", "noagent-pod-check", func(rb *kur8iov1alpha1.Runbook) {
+				rb.Spec.LastResort, rb.Spec.Risk = true, kur8iov1alpha1.RiskHigh
+			})
+			inc := reconcileIncident(faultyIncident(ctx, "inc-noagent-pod", "noagent-pod-check", testT0))
+			Expect(inc.Status.RemediationRef).NotTo(BeEmpty())
+			setRemediationPhase(remediationOf(inc), kur8iov1alpha1.RemediationFailed)
+			inc = reconcileIncident(inc)
+			Expect(inc.Status.Phase).To(Equal(kur8iov1alpha1.IncidentUndiagnosed))
+			Expect(inc.Status.UndiagnosedReason).To(Equal(kur8iov1alpha1.UndiagnosedVerificationFailed))
+			Expect(inc.Status.Diagnosis.RunbookRef).To(Equal("rb-noagent-pod"))
+		})
+	})
 })

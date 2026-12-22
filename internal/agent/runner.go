@@ -20,6 +20,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -220,6 +221,10 @@ func (r *Runner) RunCheck(ctx context.Context, c *kur8iov1alpha1.Check, node *co
 			return
 		}
 		out, err := r.Plugins.Probe(ctx, r.Store.Get().Policy, src.Plugin)
+		if errors.Is(err, pluginclient.ErrStarting) {
+			log.Info("Check waits for its plugin", "reason", err.Error())
+			return
+		}
 		if err != nil {
 			r.checkError(log, c.Name, err)
 			return

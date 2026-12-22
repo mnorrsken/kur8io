@@ -46,6 +46,7 @@ import (
 	"github.com/mnorrsken/kur8io/internal/metrics"
 	"github.com/mnorrsken/kur8io/internal/pluginclient"
 	"github.com/mnorrsken/kur8io/internal/safety"
+	"github.com/mnorrsken/kur8io/pkg/decision"
 )
 
 // Reasons of the Progressing condition, besides the safety-gate reasons.
@@ -96,6 +97,9 @@ type RemediationReconciler struct {
 	// Plugins calls the cluster plugins on this controller's node, for
 	// Plugin steps with scope Cluster. Nil calls none.
 	Plugins *pluginclient.Registry
+	// NoAgent is set when Kuratio runs without the node agent: node-side
+	// steps are refused.
+	NoAgent bool
 }
 
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=remediations,verbs=get;list;watch;delete
@@ -483,7 +487,14 @@ func (r *RemediationReconciler) continueStep(ctx context.Context, ru *run, s *ku
 		countStep(spec, s, rem.Spec.DryRun)
 		return ctrl.Result{}, true
 	}
-	if actions.NodeSide(spec.Action) {
+	if decision.NodeSide(spec.Action) && r.NoAgent {
+		// A dry run, or a step that began before the agent was turned off.
+		s.Phase, s.CompletionTime = kur8iov1alpha1.StepFailed, &t
+		s.Message = "the node agent, which runs this step, is turned off"
+		countStep(spec, s, rem.Spec.DryRun)
+		return ctrl.Result{}, true
+	}
+	if decision.NodeSide(spec.Action) {
 		// The node agent runs it and sets the step's phase.
 		s.Message = "waiting for the node agent on node " + rem.Spec.NodeName
 		return ctrl.Result{RequeueAfter: deadline.Sub(now)}, false
@@ -614,6 +625,7 @@ func (r *RemediationReconciler) gate(ctx context.Context, ru *run) (safety.Verdi
 		Runbook:  ru.rb,
 		Target:   rem.Spec.Target,
 		Approval: rem.Spec.Approval,
+		NoAgent:  r.NoAgent,
 	}
 	if rem.Spec.NodeName != "" {
 		var node corev1.Node

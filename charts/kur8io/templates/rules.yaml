@@ -4,7 +4,9 @@ domain is moved out of observe in the cluster Policy.
 
 A Check with a Plugin source is installed only when that plugin is enabled
 (plugins.<name>.enabled), and so is a Runbook whose checks are all such
-skipped Checks. Other rules in the same file are installed as usual.
+skipped Checks. The same goes for a Check with a Node source without the node agent
+(agent.enabled: false), which is what runs it. Other rules in the same file
+are installed as usual.
 */ -}}
 {{- if .Values.rules.enabled }}
 {{- $docs := list }}
@@ -13,10 +15,13 @@ skipped Checks. Other rules in the same file are installed as usual.
 {{- $docs = append $docs $doc }}
 {{- end }}
 {{- end }}
-{{- /* Pass 1: the plugin Checks of plugins that are not enabled. */}}
+{{- /* Pass 1: the Checks nobody would run. */}}
 {{- $skipped := dict }}
 {{- range $doc := $docs }}
 {{- $o := fromYaml $doc }}
+{{- if and (eq ($o.kind | default "") "Check") (eq (dig "spec" "source" "type" "" $o) "Node") (not $.Values.agent.enabled) }}
+{{- $_ := set $skipped $o.metadata.name true }}
+{{- end }}
 {{- if and (eq ($o.kind | default "") "Check") (eq (dig "spec" "source" "type" "" $o) "Plugin") }}
 {{- $plugin := dig "spec" "source" "plugin" "plugin" "" $o }}
 {{- if not (dig $plugin "enabled" false ($.Values.plugins | default dict)) }}

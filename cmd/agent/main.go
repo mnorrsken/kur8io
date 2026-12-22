@@ -48,6 +48,7 @@ import (
 	"github.com/mnorrsken/kur8io/internal/agent/watchdog"
 	"github.com/mnorrsken/kur8io/internal/apiserver"
 	"github.com/mnorrsken/kur8io/internal/engine"
+	"github.com/mnorrsken/kur8io/internal/incident"
 	"github.com/mnorrsken/kur8io/internal/pluginclient"
 	"github.com/mnorrsken/kur8io/internal/version"
 	"github.com/mnorrsken/kur8io/pkg/plugin/sdk"
@@ -169,6 +170,12 @@ func run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, ap
 	if dialer != nil {
 		runner.Env.DirectEndpoints = dialer.Direct
 	}
+	runner.Env.InfraNamespaces = func() []string {
+		return incident.InfraNamespaces(st.Get().Policy, os.Getenv("POD_NAMESPACE"))
+	}
+	ops.ImageFilesystem = func(ctx context.Context) (used, inodes float64, err error) {
+		return probe.ImageFilesystem(ctx, runner.Env)
+	}
 	a := &agent.Agent{
 		NodeName: nodeName,
 		Scheme:   scheme,
@@ -201,6 +208,7 @@ func run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, ap
 		}
 	}
 	go func() { _ = runner.Run(ctx) }()
+	go ops.WatchImages(ctrl.LoggerInto(ctx, log))
 	return a.RunAPI(ctx)
 }
 

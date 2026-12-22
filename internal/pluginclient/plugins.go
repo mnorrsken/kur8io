@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
@@ -45,6 +46,15 @@ import (
 // describeTimeout bounds a Describe call.
 const describeTimeout = 5 * time.Second
 
+// startGrace is how long a plugin that cannot be reached counts as starting:
+// an update pulls its image and starts it, which takes a while on a small
+// node.
+const startGrace = time.Minute
+
+// ErrStarting is returned for a plugin that has not been reachable for less
+// than startGrace. The caller should try again, not warn.
+var ErrStarting = errors.New("the plugin may still be starting")
+
 // Registry holds a connection to each plugin socket found in Dir.
 type Registry struct {
 	// Dir holds the sockets; empty means sdk.DefaultSocketDir.
@@ -54,14 +64,20 @@ type Registry struct {
 	// Scope is Cluster for the controller's registry: calls then name no
 	// node, and Scan reports the plugins with that scope. Empty means Node.
 	Scope kur8iov1alpha1.PluginScope
+	// Now is the clock; nil means time.Now.
+	Now func() time.Time
 
 	mu      sync.Mutex
 	plugins map[string]*plugin
+	// unreachable is since when a plugin cannot be reached.
+	unreachable map[string]time.Time
 }
 
 type plugin struct {
 	client pb.PluginClient
 	conn   *grpc.ClientConn
+	// sock is the socket file. A plugin makes a new one when it starts.
+	sock fs.FileInfo
 	// desc is nil until Describe answers, and again after a call fails, so
 	// a restarted plugin is described anew.
 	desc *pb.DescribeResponse
@@ -100,6 +116,33 @@ func (r *Registry) Close() {
 	}
 }
 
+// sameSocket reports whether a and b are the same socket file. A new file
+// can get the inode of the one it replaces, but not its time.
+func sameSocket(a, b fs.FileInfo) bool {
+	return os.SameFile(a, b) && a.ModTime().Equal(b.ModTime())
+}
+
+// notReached marks err, for a plugin that cannot be reached, with ErrStarting
+// during the first startGrace. The caller holds the lock.
+func (r *Registry) notReached(name string, err error) error {
+	now := time.Now
+	if r.Now != nil {
+		now = r.Now
+	}
+	since, ok := r.unreachable[name]
+	if !ok {
+		if r.unreachable == nil {
+			r.unreachable = map[string]time.Time{}
+		}
+		since = now()
+		r.unreachable[name] = since
+	}
+	if now().Sub(since) < startGrace {
+		return fmt.Errorf("%w: %w", ErrStarting, err)
+	}
+	return err
+}
+
 // get returns the plugin's connection and description, describing it if
 // needed. It errs when there is no socket or the plugin does not answer.
 func (r *Registry) get(ctx context.Context, name string) (*plugin, *pb.DescribeResponse, error) {
@@ -109,13 +152,18 @@ func (r *Registry) get(ctx context.Context, name string) (*plugin, *pb.DescribeR
 		r.plugins = map[string]*plugin{}
 	}
 	p := r.plugins[name]
-	if fi, err := os.Stat(path); err != nil || fi.Mode().Type() != fs.ModeSocket {
-		if p != nil {
-			_ = p.conn.Close()
-			delete(r.plugins, name)
-		}
+	fi, err := os.Stat(path)
+	found := err == nil && fi.Mode().Type() == fs.ModeSocket
+	if p != nil && (!found || !sameSocket(p.sock, fi)) {
+		// It stopped, or restarted, maybe with another version.
+		_ = p.conn.Close()
+		delete(r.plugins, name)
+		p = nil
+	}
+	if !found {
+		err = r.notReached(name, fmt.Errorf("no socket %s: the plugin does not run on node %s", path, r.NodeName))
 		r.mu.Unlock()
-		return nil, nil, fmt.Errorf("no socket %s: the plugin does not run on node %s", path, r.NodeName)
+		return nil, nil, err
 	}
 	if p == nil {
 		client, conn, err := sdk.Dial(path)
@@ -123,7 +171,7 @@ func (r *Registry) get(ctx context.Context, name string) (*plugin, *pb.DescribeR
 			r.mu.Unlock()
 			return nil, nil, fmt.Errorf("connecting to %s: %w", path, err)
 		}
-		p = &plugin{client: client, conn: conn}
+		p = &plugin{client: client, conn: conn, sock: fi}
 		r.plugins[name] = p
 	}
 	desc := p.desc
@@ -134,8 +182,9 @@ func (r *Registry) get(ctx context.Context, name string) (*plugin, *pb.DescribeR
 
 	dctx, cancel := context.WithTimeout(ctx, describeTimeout)
 	defer cancel()
-	desc, err := p.client.Describe(dctx, &pb.DescribeRequest{})
+	desc, err = p.client.Describe(dctx, &pb.DescribeRequest{})
 	count(name, "Describe", err)
+	unreachable := status.Code(err) == codes.Unavailable
 	switch {
 	case err != nil:
 		err = fmt.Errorf("describing plugin %s: %s", name, message(err))
@@ -146,6 +195,11 @@ func (r *Registry) get(ctx context.Context, name string) (*plugin, *pb.DescribeR
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if unreachable {
+		err = r.notReached(name, err)
+	} else {
+		delete(r.unreachable, name)
+	}
 	if err != nil {
 		p.desc, p.err = nil, err
 		return nil, nil, err

@@ -65,7 +65,8 @@ affinity: {}
 apiServer:
   # "local" is the API server on the node itself: 127.0.0.1:6443, and for
   # the agent on k3s also k3s's load balancer on 127.0.0.1:6444. An empty
-  # list (and no extraEndpoints) falls back to the kubernetes Service.
+  # list (and no extraEndpoints) falls back to the kubernetes Service. The
+  # controller skips local addresses with manager.hostNetwork: false.
   endpoints: [local]
   # Tried after the local ones. The agent also learns the API servers from
   # the kubernetes EndpointSlice and keeps them on disk, and tries the
@@ -92,8 +93,16 @@ manager:
   leaderElect: true
   # Log level for the zap logger: debug, info or error.
   logLevel: info
-  # The controller runs on the host network; /healthz and /readyz listen on
-  # 127.0.0.1 at this port.
+  # The host network keeps the controller working when the CNI is what is
+  # broken. false puts it on the pod network, to watch a cluster without any
+  # access to the nodes (with agent.enabled: false). It then stops working
+  # with the CNI, and with kube-proxy unless apiServer.extraEndpoints lists the
+  # API servers, and a fault in its own network can look like broken CoreDNS
+  # pods. So leave every domain in observe: policyPack node-recovery and
+  # unsafe are refused.
+  hostNetwork: true
+  # /healthz and /readyz listen at this port, on 127.0.0.1 when on the host
+  # network.
   healthPort: 8081
   priorityClassName: system-cluster-critical
 
@@ -102,6 +111,11 @@ manager:
 # runs node-side remediation steps. It runs as root without capabilities,
 # which systemd needs to accept a restart over D-Bus.
 agent:
+  # false leaves it out, so nothing of Kuratio runs as root: no checks of the
+  # nodes and etcd, no repair on a node, nothing while the API is down. The
+  # rules for those checks are not installed, and an incident whose repair
+  # needs the agent is only reported. Not with the flannel, cilium and ovn
+  # plugins, or policyPack node-recovery.
   enabled: true
   # kubeadm, k3s or auto (detected from the Node). On k3s, set k3s so k3s's
   # own CNI directory and its etcd client certificate are mounted.
@@ -156,8 +170,8 @@ agent:
 
 # Plugins: a DaemonSet each, on the host network, with its own
 # ServiceAccount. A node plugin (flannel, cilium, ovn) serves probes on
-# /run/kur8io/plugins/<name>.sock for the node agent; a cluster plugin (ceph)
-# on /run/kur8io/cluster-plugins/<name>.sock for the controller. Only the
+# /run/kur8io/plugins/<name>.sock for the node agent; a cluster plugin (ceph,
+# cnpg) on /run/kur8io/cluster-plugins/<name>.sock for the controller. Only the
 # plugins the Policy lists in spec.plugins are called, so enable one here and
 # list it there:
 #   spec:

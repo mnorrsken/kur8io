@@ -97,6 +97,14 @@ type Env struct {
 	// Sandboxes lists the node's pod sandbox IDs; nil means asking the
 	// container runtime. For tests.
 	Sandboxes func(context.Context) (map[string]bool, error)
+	// Inotify reports whether root has no inotify instances or watches
+	// left, for KernelLimits; nil tries. For tests.
+	Inotify func() (noInstances, noWatches bool, err error)
+	// InfraNamespaces are the namespaces CPUThrottling looks at.
+	InfraNamespaces func() []string
+	// Containers lists the node's running containers; nil means asking the
+	// container runtime. For tests.
+	Containers func(context.Context) ([]*runtimeapi.Container, error)
 }
 
 // firstExisting returns the first of paths that exists under root.
@@ -126,7 +134,8 @@ func Known(p kur8iov1alpha1.NodeProbe) bool {
 		kur8iov1alpha1.ProbeCNIConfig, kur8iov1alpha1.ProbeMemory, kur8iov1alpha1.ProbeAPIServerReadyz,
 		kur8iov1alpha1.ProbeEtcd, kur8iov1alpha1.ProbeServiceProxy, kur8iov1alpha1.ProbeCertificates,
 		kur8iov1alpha1.ProbeAPIServerFlowControl, kur8iov1alpha1.ProbeHostLocalIPAM, kur8iov1alpha1.ProbeVolumeMounts,
-		kur8iov1alpha1.ProbeVolumeStats:
+		kur8iov1alpha1.ProbeVolumeStats, kur8iov1alpha1.ProbeNodeFilesystems, kur8iov1alpha1.ProbeContainerLogs,
+		kur8iov1alpha1.ProbeKernelLimits, kur8iov1alpha1.ProbeTimeSync, kur8iov1alpha1.ProbeCPUThrottling:
 		return true
 	}
 	return false
@@ -183,6 +192,16 @@ func Run(ctx context.Context, env *Env, src *kur8iov1alpha1.NodeSource) Result {
 		volumeMounts(env, r)
 	case kur8iov1alpha1.ProbeVolumeStats:
 		volumeStats(ctx, env, time.Now(), r)
+	case kur8iov1alpha1.ProbeNodeFilesystems:
+		nodeFilesystems(ctx, env, time.Now(), r)
+	case kur8iov1alpha1.ProbeContainerLogs:
+		containerLogs(env, r)
+	case kur8iov1alpha1.ProbeKernelLimits:
+		kernelLimits(ctx, env, r)
+	case kur8iov1alpha1.ProbeTimeSync:
+		timeSync(ctx, env, r)
+	case kur8iov1alpha1.ProbeCPUThrottling:
+		cpuThrottling(ctx, env, time.Now(), r)
 	default:
 		r.fail(fmt.Errorf("unknown probe %q", src.Probe))
 	}

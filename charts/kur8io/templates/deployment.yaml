@@ -1,3 +1,7 @@
+{{- include "kur8io.validate" . }}
+{{- $host := include "kur8io.managerHostNetwork" . }}
+{{- /* The cluster plugins' sockets are in a host folder. */}}
+{{- $sockets := or $host .Values.plugins.ceph.enabled .Values.plugins.cnpg.enabled }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -33,8 +37,9 @@ spec:
       {{- end }}
       serviceAccountName: {{ include "kur8io.serviceAccountName" . }}
       # Host network and the node's resolver: the controller must work with
-      # the CNI and CoreDNS down.
-      hostNetwork: true
+      # the CNI and CoreDNS down. manager.hostNetwork: false gives up the
+      # first.
+      hostNetwork: {{ if $host }}true{{ else }}false{{ end }}
       dnsPolicy: Default
       {{- with .Values.manager.priorityClassName }}
       priorityClassName: {{ . }}
@@ -49,8 +54,9 @@ spec:
           command: ["/manager"]
           args:
             - --leader-elect={{ .Values.manager.leaderElect }}
-            - --health-probe-bind-address=127.0.0.1:{{ .Values.manager.healthPort }}
-            - --api-endpoints={{ include "kur8io.apiEndpoints" . }}
+            - --health-probe-bind-address={{ if $host }}127.0.0.1{{ end }}:{{ .Values.manager.healthPort }}
+            - --api-endpoints={{ include "kur8io.managerApiEndpoints" . }}
+            - --node-agent={{ .Values.agent.enabled }}
             {{- if .Values.metrics.enabled }}
             - --metrics-bind-address=:{{ .Values.metrics.port }}
             {{- else }}
@@ -75,22 +81,25 @@ spec:
             {{- end }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
+          # host is always set: one that is only left out stays when another
+          # tool (Helm, Argo CD) set it before.
           livenessProbe:
             httpGet:
-              host: 127.0.0.1
+              host: {{ if $host }}127.0.0.1{{ else }}""{{ end }}
               path: /healthz
               port: health
             initialDelaySeconds: 15
             periodSeconds: 20
           readinessProbe:
             httpGet:
-              host: 127.0.0.1
+              host: {{ if $host }}127.0.0.1{{ else }}""{{ end }}
               path: /readyz
               port: health
             initialDelaySeconds: 5
             periodSeconds: 10
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
+          {{- if $sockets }}
           volumeMounts:
             # Sockets of the cluster plugins (group podSecurityContext.runAsGroup).
             - name: cluster-plugins
@@ -101,6 +110,7 @@ spec:
           hostPath:
             path: /run/kur8io/cluster-plugins
             type: DirectoryOrCreate
+      {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
