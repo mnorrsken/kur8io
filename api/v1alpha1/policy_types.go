@@ -204,6 +204,17 @@ type PolicySpec struct {
 	// volumeExpansion limits how far ExpandPVC grows claims.
 	// +optional
 	VolumeExpansion VolumeExpansion `json:"volumeExpansion,omitzero"`
+
+	// infraNamespaces are namespaces with infrastructure workloads, such as
+	// rook-ceph or an ingress controller's. The rules about resource limits
+	// and quotas look at these, and always at kube-system and Kuratio's own
+	// namespace.
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MaxLength=63
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	InfraNamespaces []string `json:"infraNamespaces,omitempty"`
 }
 
 // VolumeExpansion limits how far ExpandPVC grows PersistentVolumeClaims.

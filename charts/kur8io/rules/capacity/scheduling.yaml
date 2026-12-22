@@ -1,0 +1,115 @@
+# Built-in rules: infrastructure pods that cannot be placed or made, and
+# PodDisruptionBudgets that block every drain.
+#
+# The first two only look at the infrastructure namespaces: kube-system,
+# Kuratio's own and those in the Policy's spec.infraNamespaces.
+#
+# A PodDisruptionBudget that wants all of its pods healthy never lets one be
+# evicted, so a drain of their node waits for ever. It is reported in the
+# infrastructure namespaces, and in every namespace while a node is
+# cordoned: then it may be what the drain waits for. Budgets that an
+# operator made and owns are left out; it knows how to move its pods.
+#
+# Only reported, with a proposal. Kuratio never changes requests, quotas or
+# PodDisruptionBudgets.
+#
+# Fault test: test/fault/sizing_test.go (kind).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: capacity-infra-pod-unschedulable
+spec:
+  domain: capacity
+  interval: 1m
+  for: 10m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Pod
+      infraNamespaces: true
+      fieldSelector: status.phase=Pending
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && has(object.status.conditions) && object.status.conditions.exists(c,
+    c.type == 'PodScheduled' && c.status == 'False' && has(c.reason) && c.reason == 'Unschedulable' &&
+    has(c.message) && c.message.matches('Insufficient |Too many pods'))
+  evidence:
+    - name: message
+      expression: >-
+        object.status.conditions.filter(c, c.type == 'PodScheduled' && has(c.message)).map(c, c.message).join('')
+    - name: proposed
+      expression: >-
+        'free on one node, or lower the requests: cpu ' +
+        string(int(object.spec.containers.map(s, has(s.resources.requests) && has(s.resources.requests.cpu) ?
+        quantity(s.resources.requests.cpu).asApproximateFloat() * 1000.0 : 0.0).sum())) + 'm, memory ' +
+        string(int(object.spec.containers.map(s, has(s.resources.requests) && has(s.resources.requests.memory) ?
+        quantity(s.resources.requests.memory).asApproximateFloat() / 1048576.0 : 0.0).sum())) + 'Mi'
+    - name: owner
+      expression: >-
+        has(object.metadata.ownerReferences) ? object.metadata.ownerReferences.map(o, o.kind + '/' + o.name).join(', ') : 'none'
+---
+# A ReplicaSet, DaemonSet, StatefulSet or Job whose pods the API server
+# refuses. Its controller tries again up to every 17 minutes, hence 20.
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: capacity-infra-quota-blocks-pods
+spec:
+  domain: capacity
+  interval: 1m
+  for: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Event
+      infraNamespaces: true
+      fieldSelector: reason=FailedCreate
+      involvedObject: true
+  faultWhen: >-
+    has(object.message) &&
+    object.message.matches('exceeded quota: |failed quota: |(maximum|minimum) [a-z.-]+ usage per |limit to request ratio') &&
+    now - (has(object.lastTimestamp) && object.lastTimestamp != null ?
+    timestamp(object.lastTimestamp) : timestamp(object.eventTime)) < duration('20m')
+  evidence:
+    - name: message
+      expression: object.message
+    - name: proposed
+      expression: >-
+        object.message.contains('exceeded quota: ') ?
+        'raise ResourceQuota ' + object.message.find('exceeded quota: [^,]+').replace('exceeded quota: ', '') +
+        ' by up to: ' + object.message.find('requested: .*, used: ').replace('requested: ', '').replace(', used: ', '') :
+        (object.message.contains('failed quota: ') ?
+        'set the requests or limits that the quota asks for, or a LimitRange with defaults' :
+        'change the LimitRange, or the requests and limits of the pods, to fit')
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: capacity-pdb-blocks-drain
+spec:
+  domain: capacity
+  interval: 1m
+  for: 30m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: policy/v1
+      kind: PodDisruptionBudget
+  faultWhen: >-
+    (object.metadata.namespace in infraNamespaces || size(cordonedNodes) > 0) &&
+    has(object.status.expectedPods) && object.status.expectedPods > 0 &&
+    object.status.disruptionsAllowed == 0 && object.status.desiredHealthy >= object.status.expectedPods &&
+    !(has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(o, has(o.controller) && o.controller))
+  evidence:
+    - name: budget
+      expression: >-
+        (has(object.spec.minAvailable) ? 'minAvailable ' + string(object.spec.minAvailable) :
+        (has(object.spec.maxUnavailable) ? 'maxUnavailable ' + string(object.spec.maxUnavailable) : 'none')) +
+        ', pods ' + string(object.status.expectedPods)
+    - name: cordoned-nodes
+      expression: "cordonedNodes.join(', ')"
+    - name: proposed
+      expression: >-
+        object.status.expectedPods > 1 ? 'maxUnavailable: 1' :
+        'run 2 replicas with maxUnavailable: 1; with one replica a drain stops it'

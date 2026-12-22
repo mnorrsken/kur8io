@@ -1,0 +1,87 @@
+# Built-in rules: kernel limits, and the node's clock.
+#
+# The agent reads how much is used of the connection tracking table, the
+# open files of the whole node and its processes, and tries whether root can
+# still open a few inotify instances (a full inotify limit shows as "too
+# many open files" in kubelet, containerd and many pods). From 80% on, the
+# node is reported, with the sysctl that raises the limit and twice its
+# present value as a proposal. Kuratio does not set it: sysctls belong to
+# whatever configures the node, and would be lost with the next reboot.
+#
+# The clock: the time synchronization service (chrony, systemd-timesyncd,
+# ntpd) is enabled and does not run, or the node's clock is 5 seconds or
+# more away from those of the API servers on other nodes. Certificates,
+# Leases and etcd need clocks that agree. RestartTimeSync restarts the
+# service. A node without such a service (many virtual machines get their
+# time from the host) is only reported, when its clock is off.
+#
+# Fault test: test/fault/kernel_test.go (kind: a stopped service, the limit
+# lowered; the k3s lab: a clock that is wrong).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: capacity-kernel-limit-near
+spec:
+  domain: capacity
+  interval: 1m
+  for: 5m
+  source:
+    type: Node
+    node:
+      probe: KernelLimits
+  faultWhen: "result.limits.exists(l, l.usedPercent >= 80.0)"
+  evidence:
+    - name: near-limit
+      expression: >-
+        result.limits.filter(l, l.usedPercent >= 80.0).map(l, l.name + ' ' + string(l.used) + ' of ' + string(l.max))
+        .join(', ')
+    - name: proposed
+      expression: >-
+        result.limits.filter(l, l.usedPercent >= 80.0).map(l, 'sysctl ' + l.sysctl + '=' + string(l.proposed)).join(', ')
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: capacity-clock-not-synchronized
+spec:
+  domain: capacity
+  interval: 1m
+  for: 10m
+  source:
+    type: Node
+    node:
+      probe: TimeSync
+      timeout: 10s
+  faultWhen: >-
+    (result.unit != '' && result.unitState != 'active') || result.offsetSeconds >= 5.0 || result.offsetSeconds <= -5.0
+  evidence:
+    - name: service
+      expression: "result.unit == '' ? 'none' : result.unit"
+    - name: service-state
+      expression: result.unitState
+    - name: seconds-ahead
+      expression: >-
+        string(int(result.offsetSeconds)) + ' (compared with ' + string(result.servers) + ' API servers)'
+    - name: synchronized
+      expression: string(result.synchronized)
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: capacity-restart-time-sync
+spec:
+  domain: capacity
+  diagnosis:
+    name: time-sync-service-not-working
+    checks: [capacity-clock-not-synchronized]
+    when: "evidence['service'] != 'none'"
+  risk: low
+  steps:
+    - name: restart-time-sync
+      action:
+        type: RestartTimeSync
+      timeout: 2m
+  verification:
+    delay: 1m
+    retries: 5
+  cooldown: 1h

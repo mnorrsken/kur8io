@@ -6,7 +6,7 @@ capacity, networking) with built-in rules. Application workloads are out of scop
 
 The design in the Gypsum wiki is the source of truth: page `Kuratio` (overview,
 architecture, safety model, open questions, decisions) and `Kuratio Milestone 1
-Core Systems` to `... 6 Platform Extensions` (current: 2 Storage, on a branch).
+Core Systems` to `... 6 Platform Extensions` (current: 3 Resources and Capacity).
 Read the page for the area you touch first. Wiki skills hold cross-repo rules.
 
 ## Build and test
@@ -100,6 +100,9 @@ bounded, redacted evidence bundle and a notification; then a human acts.
 - PVC expansion: +50% (min 1Gi) to a Policy cap (none by default) or max-size annotation;
   opt-out annotation; past the cap with approval. CSI, low risk: restart not-ready driver pods
   (node pods too), delete a VolumeAttachment of a Node gone 10 min, restart a stuck provisioner.
+- Capacity: unused images go automatically only after 24h without a container, largest first, until the
+  disk is below 65%. Requests, limits, quotas and PDBs are never changed: the incident shows a proposed
+  value. Infrastructure namespaces are a Policy list (default `kube-system` and Kuratio's own).
 
 ## Open questions (do not decide these in code)
 

@@ -13,6 +13,7 @@ This folder describes the rules, one folder per domain.
 | [`dns`](dns/README.md) | CoreDNS and upstream DNS |
 | [`api-machinery`](api-machinery/README.md) | Webhooks, aggregated APIs, namespaces |
 | [`storage`](storage/README.md) | [CSI drivers and volumes](storage/csi.md) · [Claims that fill up](storage/capacity.md) · [Rook-Ceph](storage/ceph.md) |
+| [`capacity`](capacity/README.md) | [Disks, images and logs](capacity/disk.md) · [Pressure and evictions](capacity/pressure.md) · [Kernel limits and the clock](capacity/kernel.md) · [Limits, quotas and blocked drains](capacity/sizing.md) |
 
 ## How to read the pages
 

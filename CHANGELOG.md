@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Added
+- **New domain `capacity`: a node's disk that fills up** (milestone 3) — the agent finds a disk that is 80% full, or that will be full within a day at its present speed, before the kubelet evicts pods. In `enforce` it removes images that no container has used for 24 hours, largest first and only until the disk is below 65%, and deletes old files of the systemd journal down to 500 MiB. A pod with more than 1 GiB of logs is reported. New probes `NodeFilesystems` and `ContainerLogs`, new actions `RemoveUnusedImages` and `VacuumJournal`. Apply the CRDs before the upgrade.
+- **Pressure and evictions** — a node under memory, disk or PID pressure for 10 minutes, and 10 evictions in the cluster within 30 minutes, are reported. 10 or more failed pods that a ReplicaSet has already replaced are deleted in `enforce`, an hour after they failed (new action `RemoveFailedPods`). Failed pods of Jobs stay.
+- **Kernel limits and the clock** — a node that uses 80% of its connection tracking table, open files or processes, or has no inotify instances left, is reported with the sysctl to change and a proposed value. When the time service (chrony, systemd-timesyncd, ntpd) does not run, or the clock is 5 seconds off the API servers' on other nodes, the service is restarted in `enforce`. New probes `KernelLimits` and `TimeSync`, new action `RestartTimeSync`.
+- **Limits, quotas and blocked drains** — reported with a proposed value, never changed: infrastructure containers that are OOM-killed or slowed down by their CPU limit, infrastructure pods that no node has room for or that a ResourceQuota or LimitRange refuses, and PodDisruptionBudgets that block every drain. Infrastructure is `kube-system`, Kuratio's own namespace and the new `infraNamespaces` in the Policy. New probe `CPUThrottling`.
+- **For your own Checks** — `infraNamespaces: true` in a Kubernetes source, and the variables `infraNamespaces` and `cordonedNodes`.
+
+### Changed
+- **The agent mounts `/var/log`** — read-write, to see the sizes of logs and to delete old journal files.
+- **The controller may read PodDisruptionBudgets.**
+
+### Fixed
+- **The agent's connection to systemd closed too early** — it ended with the check that had opened it, so another check or a restart that used it at that moment failed with `use of closed network connection`. It now stays open.
+
 ## [0.6.1] - 2026-12-22
 
 > The fault-injection suites were **not run** for this release.

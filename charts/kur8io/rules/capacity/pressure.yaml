@@ -1,0 +1,134 @@
+# Built-in rules: nodes under pressure, evictions, and the pods they leave.
+#
+# The kubelet sets MemoryPressure, DiskPressure or PIDPressure on its node,
+# taints it so that new pods stay away, and evicts pods until it is well
+# again. That mostly helps within minutes. A node that is still under
+# pressure after 10 minutes is reported. Not cordoned or drained: the taint
+# already keeps new pods away, and a drain would move the load to the next
+# node.
+#
+# Ten evictions in the cluster within 30 minutes are reported too: pods go
+# from node to node, or come back and are evicted again.
+#
+# Evicted pods, and pods a node shutdown ended, stay as Failed objects after
+# their ReplicaSet has made new ones. From 10 of them on, RemoveFailedPods
+# deletes those that failed more than an hour ago. Failed pods of Jobs stay.
+#
+# These two checks look at the whole cluster; their target, the namespace
+# kube-system, stands for it.
+#
+# Fault test: test/fault/pressure_test.go (kind).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: capacity-node-pressure
+spec:
+  domain: capacity
+  interval: 1m
+  for: 10m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Node
+  faultWhen: >-
+    has(object.status.conditions) && object.status.conditions.exists(c,
+    c.type in ['MemoryPressure', 'DiskPressure', 'PIDPressure'] && c.status == 'True')
+  evidence:
+    - name: pressure
+      expression: >-
+        object.status.conditions.filter(c, c.type in ['MemoryPressure', 'DiskPressure', 'PIDPressure'] &&
+        c.status == 'True').map(c, c.type + ' since ' + c.lastTransitionTime).join(', ')
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: capacity-eviction-storm
+spec:
+  domain: capacity
+  interval: 1m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Pod
+      fieldSelector: status.phase=Failed
+      aggregate:
+        apiVersion: v1
+        kind: Namespace
+        name: kube-system
+  faultWhen: >-
+    objects.filter(p, has(p.status.reason) && p.status.reason == 'Evicted' && has(p.status.conditions) &&
+      p.status.conditions.exists(c, has(c.lastTransitionTime) && c.lastTransitionTime != null &&
+      now - timestamp(c.lastTransitionTime) < duration('30m'))).size() >= 10
+  evidence:
+    - name: evicted-in-30m
+      expression: >-
+        string(objects.filter(p, has(p.status.reason) && p.status.reason == 'Evicted' && has(p.status.conditions) &&
+          p.status.conditions.exists(c, has(c.lastTransitionTime) && c.lastTransitionTime != null &&
+          now - timestamp(c.lastTransitionTime) < duration('30m'))).size())
+    - name: pods
+      # Cut to the evidence limit.
+      expression: >-
+        objects.filter(p, has(p.status.reason) && p.status.reason == 'Evicted' && has(p.status.conditions) &&
+          p.status.conditions.exists(c, has(c.lastTransitionTime) && c.lastTransitionTime != null &&
+          now - timestamp(c.lastTransitionTime) < duration('30m')))
+        .map(p, p.metadata.namespace + '/' + p.metadata.name + ' on ' + (has(p.spec.nodeName) ? p.spec.nodeName : '?'))
+        .join(', ')
+---
+# 70 minutes here and an hour in the action, so that the action always finds
+# the pods the check counted.
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: capacity-failed-pods-left
+spec:
+  domain: capacity
+  interval: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Pod
+      fieldSelector: status.phase=Failed
+      aggregate:
+        apiVersion: v1
+        kind: Namespace
+        name: kube-system
+  faultWhen: >-
+    objects.filter(p, !has(p.metadata.deletionTimestamp) && has(p.metadata.ownerReferences) &&
+      p.metadata.ownerReferences.exists(o, o.kind == 'ReplicaSet' && has(o.controller) && o.controller) &&
+      now - timestamp(p.metadata.creationTimestamp) > duration('70m') &&
+      (!has(p.status.conditions) || p.status.conditions.all(c, !has(c.lastTransitionTime) ||
+      c.lastTransitionTime == null || now - timestamp(c.lastTransitionTime) > duration('70m')))).size() >= 10
+  evidence:
+    - name: failed-pods
+      expression: "string(objects.size())"
+    - name: reasons
+      expression: >-
+        string(objects.filter(p, has(p.status.reason) && p.status.reason == 'Evicted').size()) + ' evicted, ' +
+        string(objects.filter(p, !has(p.status.reason) || p.status.reason != 'Evicted').size()) + ' other'
+    - name: pods
+      expression: "objects.map(p, p.metadata.namespace + '/' + p.metadata.name).join(', ')"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: capacity-remove-failed-pods
+spec:
+  domain: capacity
+  diagnosis:
+    name: failed-pods-left
+    checks: [capacity-failed-pods-left]
+  risk: low
+  steps:
+    - name: remove-failed-pods
+      action:
+        type: RemoveFailedPods
+        removeFailedPods:
+          olderThan: 1h
+      timeout: 5m
+  verification:
+    delay: 30s
+    retries: 3
+  cooldown: 30m

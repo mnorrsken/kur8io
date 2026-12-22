@@ -42,9 +42,13 @@ const statsSummary = `{"node":{"nodeName":"w1"},"pods":[
   {"name":"src","pvcRef":{"name":"data-db-0","namespace":"app"},
    "capacityBytes":1000,"usedBytes":%d,"availableBytes":%d}]}]}`
 
-func TestVolumeStats(t *testing.T) {
+const kubeletCertFile = "/var/lib/kubelet/pki/kubelet.crt"
+
+// fakeKubelet serves /stats/summary for the agent's token and returns the
+// environment of an agent on its node.
+func fakeKubelet(t *testing.T, summary func() string) *Env {
+	t.Helper()
 	cert, certPEM := apiServerCert(t)
-	used := int64(400)
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Header.Get("Authorization") != bearer:
@@ -52,22 +56,26 @@ func TestVolumeStats(t *testing.T) {
 		case r.URL.Path != "/stats/summary":
 			http.NotFound(w, r)
 		default:
-			_, _ = fmt.Fprintf(w, statsSummary, used, 900-used, used, 900-used)
+			_, _ = fmt.Fprint(w, summary())
 		}
 	}))
 	srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
 	srv.StartTLS()
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
 	host, sa := t.TempDir(), t.TempDir()
 	writeTestFile(t, filepath.Join(sa, "token"), []byte("agent-token\n"))
-	certFile := "/var/lib/kubelet/pki/kubelet.crt"
 	other, _ := apiServerCert(t)
 	// The kubelet's file holds its certificate after another (its CA).
-	writeTestFile(t, filepath.Join(host, certFile),
+	writeTestFile(t, filepath.Join(host, kubeletCertFile),
 		append(pem.EncodeToMemory(&pem.Block{Type: pemCertificate, Bytes: other.Certificate[0]}), certPEM...))
-	env := &Env{HostRoot: host, KubeletURL: srv.URL, ServiceAccountDir: sa, Samples: NewSamples(),
-		Distro: distro.Distribution{KubeletServingCerts: []string{"/var/lib/kubelet/pki/missing.pem", certFile}}}
+	return &Env{HostRoot: host, KubeletURL: srv.URL, ServiceAccountDir: sa, Samples: NewSamples(),
+		Distro: distro.Distribution{KubeletServingCerts: []string{"/var/lib/kubelet/pki/missing.pem", kubeletCertFile}}}
+}
+
+func TestVolumeStats(t *testing.T) {
+	used := int64(400)
+	env := fakeKubelet(t, func() string { return fmt.Sprintf(statsSummary, used, 900-used, used, 900-used) })
 	ctx := WithCheck(context.Background(), "volumes")
 	t0 := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 
@@ -98,7 +106,8 @@ func TestVolumeStats(t *testing.T) {
 	}
 
 	// A kubelet whose certificate is not on the node is not trusted.
-	writeTestFile(t, filepath.Join(host, certFile), pem.EncodeToMemory(&pem.Block{Type: pemCertificate,
+	other, _ := apiServerCert(t)
+	writeTestFile(t, filepath.Join(env.HostRoot, kubeletCertFile), pem.EncodeToMemory(&pem.Block{Type: pemCertificate,
 		Bytes: other.Certificate[0]}))
 	r := Result{"ok": true}
 	volumeStats(ctx, env, t0, r)
