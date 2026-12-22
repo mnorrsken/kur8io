@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-22
+
+> The full fault-injection suites were **not run** for this release. The tests of the new domain `capacity` pass on kind; the one with a wrong clock (k3s lab) was not run.
+
 ### Added
 - **CloudNativePG plugin** — new domain `database`. `plugins.cnpg.enabled` installs a cluster plugin for PostgreSQL run by CloudNativePG (`plugins.cnpg.namespaces`, default all), on the controller's nodes. `database-cnpg-replica-broken` finds a replica that gets no WAL and does not catch up for 10 minutes, also when CloudNativePG calls the cluster healthy. Runbook `database-cnpg-restart-replica` (low risk) replaces its pod. When its log proves that the data is of no use, `database-cnpg-recreate-damaged-replica`, `-outdated-replica` or `-diverged-replica` (high risk) has the CloudNativePG operator delete the replica with its volumes and copy the primary again; needs CloudNativePG 1.28.2. The plugin checks the reason, the primary and the cluster again right before it acts, and never touches a primary; a ValidatingAdmissionPolicy holds it to that. Detect only: no primary, a cluster that needs a human, missing instances, failing WAL archiving, a failed backup, and the operator being down. The Policy must list the plugin with its actions: `{name: cnpg, actions: [RestartReplica, RecreateReplica]}`. The policy pack `unsafe` does, and so makes replicas again without asking. Fault tests: `make test-fault-cnpg`.
 - **Plugin guide** — [`docs/plugins.md`](docs/plugins.md) says how to build a plugin, with a small sample in `examples/plugin-sample`. The sample has a build tag, so only `make sample-plugin` builds it. AI agents get the same as a skill, `.claude/skills/build-plugin`.
