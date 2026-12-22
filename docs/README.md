@@ -1,0 +1,46 @@
+# Kuratio documentation
+
+Install, Policy, safety rules and daily use are in the [main README](../README.md).
+This folder describes the rules, one folder per domain.
+
+| Domain | Pages |
+| --- | --- |
+| [`node`](node/README.md) | [Kubelet and container runtime](node/kubelet-and-runtime.md) · [Memory and watchdog](node/memory.md) · [Certificates](node/certificates.md) |
+| [`control-plane`](control-plane/README.md) | API server, scheduler, controller-manager |
+| [`etcd`](etcd/README.md) | Members, database size, disk |
+| [`cni`](cni/README.md) | [Flannel](cni/flannel.md) · [Cilium](cni/cilium.md) |
+| [`kube-proxy`](kube-proxy/README.md) | Service rules on each node |
+| [`dns`](dns/README.md) | CoreDNS and upstream DNS |
+| [`api-machinery`](api-machinery/README.md) | Webhooks, aggregated APIs, namespaces |
+| [`storage`](storage/README.md) | [CSI drivers and volumes](storage/csi.md) · [Claims that fill up](storage/capacity.md) · [Rook-Ceph](storage/ceph.md) |
+
+## How to read the pages
+
+Every domain page has the same parts.
+
+**Checks** are what Kuratio looks at:
+
+- **For** is how long the fault must last before anything happens. A `-` means at
+  once; the check then often has its own waiting time, which the text says.
+- **Then** is what follows: the name of the runbook, or *report* when there is
+  none. A report is an `Undiagnosed` incident, which also sends a
+  [notification](../README.md#notifications).
+
+**Runbooks** are what Kuratio can do:
+
+- **Risk** low runs by itself in a domain in `enforce`. High waits for approval,
+  unless the Policy names the runbook in `autoApprove`.
+- **Cooldown** is the least time between two runs on the same target.
+- **Offline** means the node agent may run it on its own node
+  [when the API is down](../README.md#when-the-api-is-down).
+
+**When it is reported** says what you can do about a fault that Kuratio leaves to
+you.
+
+To see the exact condition of a check, or the steps of a runbook, read the files
+in [`charts/kur8io/rules`](../charts/kur8io/rules), or ask the cluster:
+
+```sh
+kubectl get check.kur8io.nlforge.se <name> -o yaml
+kubectl get runbook.kur8io.nlforge.se <name> -o yaml
+```

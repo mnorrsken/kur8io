@@ -13,6 +13,7 @@ Read the page for the area you touch first. Wiki skills hold cross-repo rules.
 
 - `make test` (envtest) first; `make verify` adds lint, vuln, chart and build.
 - Kubebuilder v4 layout, but the manager is `cmd/manager`, not `cmd/main.go`.
+- A new or changed rule also changes its page in `docs/<domain>/`.
 - Metrics: client_golang on controller-runtime's `/metrics`, not the wiki skill's way.
 - `charts/kur8io/crds/` and `files/manager-role.yaml` are copies made by
   `make helm-sync`; change the Go markers, never the copies.

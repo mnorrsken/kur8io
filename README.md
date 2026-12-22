@@ -1,190 +1,540 @@
 # Kuratio (kur8io)
 
 Kuratio is an offline-first Kubernetes operator that detects and repairs faults
-in cluster infrastructure: control plane, etcd, kubelet, container runtime, CNI
-and DNS. It works from built-in rules and needs nothing outside the cluster.
-Application workloads are out of scope.
+in cluster infrastructure: nodes, the control plane, etcd, the CNI, kube-proxy,
+DNS, admission webhooks and storage. It works from built-in rules and needs
+nothing outside the cluster. Application workloads are out of scope.
 
-> **Status: pre-alpha.** The API (`kur8io.nlforge.se/v1alpha1`) and the
-> controller and node agent are in place, with built-in rules for the control
-> plane, etcd, kubelet, container runtime, CNI, kube-proxy, DNS and the API
-> machinery (milestone 1), with plugins for Flannel and Cilium. Storage rules
-> for any CSI driver and for Rook-Ceph are in progress (milestone 2). Many of them only detect
-> and leave the repair to a human. Every domain starts in `observe`, so a new
-> install changes nothing in the cluster.
+> **Status: pre-alpha.** The API (`kur8io.nlforge.se/v1alpha1`) may still
+> change. The rules for nodes, control plane, etcd, CNI, kube-proxy, DNS and API
+> machinery are in place (milestone 1). Storage, with Rook-Ceph, is in progress
+> (milestone 2). A new install changes nothing in the cluster.
 
-## Principles
+Contents: [What it covers](#what-it-covers) ·
+[How it works](#how-it-works) · [Install](#install) ·
+[First steps](#first-steps) · [Policy](#policy) ·
+[Safety](#safety) · [Daily use](#daily-use) ·
+[When the API is down](#when-the-api-is-down) · [Plugins](#plugins) ·
+[Your own rules](#your-own-rules) · [Troubleshooting](#troubleshooting) ·
+[Development](#development)
 
-- **Offline first.** Detection, diagnosis and repair run from shipped rules. An
-  LLM is never required.
-- **Bounded actions.** Every repair is a typed, pre-written action with
-  preconditions and verification. Nothing runs free-form commands.
-- **Changes nothing by default.** Every domain starts in `observe` mode and is
-  promoted by hand to `suggest` (remediations wait for approval) or `enforce`
-  (low-risk runbooks run automatically). `enforce` takes effect only after the
-  domain has run 7 days in `suggest` with no failed or rejected remediation
-  (`spec.soakPeriod`); `kubectl get policy cluster -o yaml` shows how far each
-  domain has come under `status.domains`.
-- **Works without the API.** When a node agent has reached no API server for
-  5 minutes, it may run a runbook marked `offline: true` on its own node,
-  control-plane nodes included: low risk, node-side steps only
-  (`RestartSystemdUnit`, `RestartStaticPod`, `FreeMemory`, `RebootNode`), the
-  domain in `enforce` in its cached Policy, and the same safety gate
-  (cooldown, pause, soak). If
-  that does not end the fault, it may run the matching `lastResort` runbook,
-  such as a reboot, without approval. It writes what it did to its journal and
-  posts an Event on the node when the API is back.
-- **A node hung on memory comes back.** The agent frees memory by killing the
-  BestEffort or Burstable pod that uses the most (never static pods,
-  `kube-system` or Kuratio's own), then reboots the node as a last resort. A
-  node too hung for the agent is rebooted by the kernel watchdog the agent
-  feeds (chart value `agent.watchdog.enabled`, off by default; needs a
-  watchdog driver such as `softdog` on the nodes and makes the agent
-  privileged).
-- **The control plane restarts one instance at a time.** On kubeadm, an API
-  server that stays not ready, or a scheduler or controller-manager with no
-  active leader (its Lease not renewed), is restarted through the container
-  runtime, as after a crash, only while the other control-plane nodes keep
-  quorum. On a single control plane the safety gate holds it (approval does
-  not lift that) and a human acts.
-- **etcd one member at a time.** A hung or crashed etcd member is restarted,
-  and a member whose database nears its quota while mostly free space is
-  defragmented, only while the other members keep quorum. A member that sees
-  no leader, a database full of live data, and the `NOSPACE` alarm go to a
-  human. Restore from a snapshot is never automatic. To defragment, the agent
-  reads the etcd client certificate on control-plane nodes (kubeadm's
-  healthcheck client, k3s's etcd client).
-- **kube-proxy is checked from the node.** The agent connects to the
-  kubernetes Service's ClusterIP and to the API servers directly. When only
-  the ClusterIP fails, the node's kube-proxy is restarted (its pod on
-  kubeadm, k3s-agent on k3s), which writes its rules again.
-- **CoreDNS is asked pod by pod.** The controller sends DNS queries straight
-  to each ready CoreDNS pod IP (new Check source `Endpoints`), not through
-  the Service. A pod that takes a TCP connection on port 53 but does not
-  answer is deleted, so its Deployment makes a new one. A pod it cannot reach
-  at all, and an upstream DNS that fails, go to a human.
-- **Maintenance is not a fault.** A cordoned node (`kubectl drain`), and a
-  node back from a reboot for less than 5 minutes (Policy
-  `spec.settlePeriod`), gets no new incident, and
-  the Cilium rule does not report other nodes that cannot reach it. Faults
-  that were already open stay open. `kubectl get policy cluster -o yaml`
-  lists these nodes under `status.maintenance`. A node cordoned for more than
-  2 hours is reported, so one that never came back is not forgotten.
-- **Some faults are only reported.** Crash loops of control-plane pods,
-  kube-proxy and CoreDNS, CoreDNS with too few replicas, pods the scheduler
-  never looked at, a namespace stuck in `Terminating`, an API server that
-  throttles with 429, a slow etcd disk, and kubeadm certificates that expire
-  within 30 days become Undiagnosed incidents. Kuratio never scales CoreDNS and never
-  removes finalizers.
-- **Webhooks are checked with dry runs.** Every minute the controller creates
-  a Pod and a ConfigMap with dry run in its own namespace (nothing is stored).
-  A webhook the API server cannot call is a fault, and so is an aggregated
-  APIService that is unavailable. The pods of its Service are restarted one
-  at a time, unless the Service has no endpoints. Kuratio never turns a
-  webhook to fail open.
-- **The CNI is checked through plugins.** A plugin is a DaemonSet that
-  serves probes (and later actions) to the node agent over a Unix socket
-  (gRPC, `v1alpha1`). The chart ships two, off by default:
-  `plugins.flannel.enabled` (Flannel as a DaemonSet or inside k3s: subnet
-  file, its interface, routes to the other nodes' pods, MTU) and
-  `plugins.cilium.enabled` (the Cilium agent's status, IPAM use, and
-  cilium-health's view of the other nodes). The agent calls a plugin only
-  when the Policy lists it:
+## What it covers
 
-  ```yaml
-  spec:
-    plugins:
-      - name: cilium
-  ```
+Each domain has its own folder in [`docs`](docs/README.md), with every check,
+every repair, and what to do about the faults Kuratio only reports.
 
-  A broken Flannel or Cilium agent on a node is restarted, a node with
-  `NetworkUnavailable` gets the same repair as one whose network is not
-  ready, and host-local IP addresses held by containers that are gone are
-  released. A pod stuck on sandbox creation is recreated once the node's CNI
-  is healthy and only while the pod is still stuck. A full pod range, nodes
-  that cannot reach each other, and an MTU mismatch go to a human; the Cilium
-  operator is restarted only with approval.
-- **Approvals are narrow.** A kubelet serving CSR that waits 5 minutes is
-  approved only after a human approves the remediation, and only when the node
-  asked for its own names. On k3s, expiring certificates are renewed by
-  restarting k3s-agent or k3s, also only with approval. kubeadm certificates
-  are detect only.
-- **Storage is checked for any CSI driver.** A CSI driver pod (found by its
-  sidecar images) not ready for 5 minutes is restarted, node pods too, unless
-  it is crash-looping. These pods are found from the kubelet's probe and
-  back-off Events, so the cost follows the failing pods, not the cluster size. A pod that cannot mount its volume for 10 minutes is
-  recreated once its node has no other storage incident. A VolumeAttachment
-  whose node has been gone 10 minutes is deleted. A claim that waits 10
-  minutes for a provisioner that gives no answer gets the provisioner's leader
-  pod restarted (found by its leader-election Lease). A provisioner that
-  answers with an error, a driver not registered on a node, an attach that
-  fails, a detach that hangs, a claim or volume that has been terminating
-  for an hour, and a volume whose filesystem failed (remounted read-only, or
-  ext4 with errors recorded) go to a human.
-- **Claims that fill up are grown, within a cap you set.** The agent asks
-  its kubelet how full each claim on its node is. One that is 90% full (space
-  or inodes), or half full and set to fill within a day, grows by half its
-  size, at least 1Gi, up to its cap: the claim's `kur8io.nlforge.se/max-size`
-  annotation, or the Policy's `spec.volumeExpansion.maxSize`. There is no
-  cap by default, so nothing grows until you set one. Past the cap, or with
-  none, a human approves each step. `kur8io.nlforge.se/expand: "false"` turns
-  it off for a claim; one that Argo CD, Flux or an owner manages grows only
-  with the max-size annotation, and never past it.
-- **Ceph run by Rook is checked through a plugin.** `plugins.ceph.enabled`
-  installs it next to the controller, which calls it once the Policy lists
-  it. It reads the CephCluster and the Ceph mgr's metrics and has no Ceph
-  key:
+| Domain | Repairs by itself (in `enforce`) | Asks first, or only reports |
+| --- | --- | --- |
+| [`node`](docs/node/README.md) | A hung kubelet, k3s-agent or container runtime; a node out of memory | Reboot, k3s server restart, certificates, kubelet CSRs, a node left cordoned |
+| [`control-plane`](docs/control-plane/README.md) | An API server that stays not ready; a scheduler or controller-manager without a leader (kubeadm) | Crash loops, throttling (429), pods nobody schedules |
+| [`etcd`](docs/etcd/README.md) | A hung member; a fragmented database | No leader, a full database, `NOSPACE`, a slow disk |
+| [`cni`](docs/cni/README.md) | A broken Flannel, Cilium or kindnet agent on a node; leaked pod addresses; stuck pods | Cilium operator, nodes that cannot reach each other, full pod ranges, MTU |
+| [`kube-proxy`](docs/kube-proxy/README.md) | Lost Service rules on a node | Crash loops |
+| [`dns`](docs/dns/README.md) | A CoreDNS pod that is stuck | Upstream DNS, forwarding loops, missing replicas |
+| [`api-machinery`](docs/api-machinery/README.md) | A webhook or aggregated API whose pods hang | Namespaces stuck in `Terminating` |
+| [`storage`](docs/storage/README.md) | Hung CSI drivers and provisioners, stale attachments, claims that fill up (within a cap), crashed Ceph daemons | Failed filesystems, stuck claims, Ceph health |
 
-  ```yaml
-  spec:
-    plugins:
-      - name: ceph
-        actions: [RestartDaemon]
-  ```
+Supported distributions: **kubeadm** and **k3s**. CNIs with their own rules:
+**Flannel** and **Cilium**.
 
-  An OSD or monitor that crashed gets a new pod, but only while every
-  placement group is active without it. Ceph's health, a pool that is 80%
-  full and placement groups with too few copies go to a human.
+## How it works
 
-## API
+```mermaid
+flowchart LR
+  subgraph every node
+    A[Node agent]
+    NP[Node plugins<br/>flannel, cilium]
+  end
+  subgraph control-plane nodes
+    C[Controller<br/>leader-elected]
+    CP[Cluster plugins<br/>ceph]
+  end
+  API[(API server)]
+  A -- probes and results --> API
+  C -- reads objects, decides --> API
+  API -- approved steps --> A
+  A --- NP
+  C --- CP
+```
 
-All kinds are cluster-scoped.
+- The **controller** is a Deployment on the control-plane nodes. It reads
+  Kubernetes objects, opens incidents, matches them with runbooks, checks the
+  safety rules and runs the steps that need only the API.
+- The **node agent** is a DaemonSet on every node. It probes its own node and
+  runs the steps that need the host, such as restarting the kubelet.
+- **Plugins** add checks for one product. They are off by default.
+- Controller and agent use the host network and connect to the API servers
+  directly, not through the `kubernetes` Service. So they keep working when
+  the CNI, kube-proxy or DNS is what is broken.
 
-| Kind | Purpose |
-| --- | --- |
-| `Check` | What to observe, from which source, and how often |
-| `Runbook` | Maps a diagnosis to ordered, typed actions with risk level, verification and cooldown |
-| `Incident` | One detected fault: evidence, diagnosis, state history |
-| `Remediation` | One run of a runbook; waits for approval when the policy or risk requires it |
-| `Policy` | The singleton `cluster`: mode per domain, rate limits, maintenance windows, exclusions, allowed plugins |
+A fault goes through these stages:
+
+1. **Detect.** A `Check` finds a fault that lasts as long as its `for`. An
+   `Incident` is opened, one per check and faulty object.
+2. **Diagnose.** Kuratio looks for the one `Runbook` that fits the incident and
+   its evidence.
+3. **Remediate.** It creates a `Remediation`, which waits for approval or runs,
+   as the `Policy` says. Every action is a typed one with its own checks.
+   Nothing runs free-form commands.
+4. **Verify.** The check must pass again. If it does not, a last-resort runbook
+   may follow (such as a reboot), or a human is told.
+
+The five kinds, all cluster-scoped:
+
+| Kind | Purpose | Who writes it |
+| --- | --- | --- |
+| `Check` | What to observe, how often, and when it is a fault | The chart, or you |
+| `Runbook` | The actions for one diagnosis, with risk, verification and cooldown | The chart, or you |
+| `Policy` | What Kuratio may do. There is one, named `cluster` | You, or a [policy pack](#policy-packs) |
+| `Incident` | One fault: evidence, diagnosis, history | Kuratio |
+| `Remediation` | One run of a runbook, and your approval | Kuratio; you approve |
 
 Examples are in [`config/samples`](config/samples).
 
-## Helm chart
+## Install
 
 ```sh
+kubectl create namespace kur8io-system
+kubectl label namespace kur8io-system pod-security.kubernetes.io/enforce=privileged
+
 helm install kur8io oci://ghcr.io/mnorrsken/charts/kur8io --version <version> \
-  --namespace kur8io-system --create-namespace
+  --namespace kur8io-system
 ```
 
-No Secret and no required values. The controller and the node agent run on the
-host network and the agent mounts host paths, so the namespace needs the label
-`pod-security.kubernetes.io/enforce=privileged`. The image is
-`ghcr.io/mnorrsken/kur8io` (linux/amd64, linux/arm64). CRDs are installed from
-the chart's `crds/` folder on first install only; Helm does not upgrade them, so
-apply `charts/kur8io/crds/` by hand after an upgrade that changes them.
+No Secret and no value is required. The label is needed because the controller
+and the agent run on the host network and the agent mounts host paths. The image
+is `ghcr.io/mnorrsken/kur8io` (linux/amd64, linux/arm64).
+
+Values that most installs look at (all of them, with comments, are in
+[`values.yaml`](charts/kur8io/values.yaml)):
+
+| Value | Default | When to change it |
+| --- | --- | --- |
+| `policyPack` | `none` | To start with a ready-made [Policy](#policy-packs) |
+| `replicaCount` | `2` | `1` with a single control-plane node |
+| `agent.distribution` | `auto` | `k3s` on k3s, so its CNI folder and etcd certificate are mounted |
+| `apiServer.extraEndpoints` | `[]` | Control-plane addresses or a VIP, so kubeadm workers find the API on the very first start |
+| `plugins.<name>.enabled` | `false` | `flannel`, `cilium` or `ceph`, see [Plugins](#plugins) |
+| `agent.watchdog.enabled` | `false` | To reboot nodes that hang completely, see [Memory and watchdog](docs/node/memory.md#the-watchdog) |
+| `metrics.enabled` | `false` | To scrape the controller, see [Metrics](#metrics) |
+
+### Upgrade
+
+Helm installs CRDs only on the first install and never upgrades them. Apply them
+by hand first, from the chart of the new version:
+
+```sh
+helm pull oci://ghcr.io/mnorrsken/charts/kur8io --version <version> --untar
+kubectl apply --server-side --force-conflicts -f kur8io/crds/
+helm upgrade kur8io oci://ghcr.io/mnorrsken/charts/kur8io --version <version> \
+  --namespace kur8io-system --reuse-values
+```
+
+### Uninstall
+
+`helm uninstall kur8io -n kur8io-system` removes the workloads, the rules and a
+Policy that came from a policy pack. The CRDs, and the incidents in them, stay
+until you delete the CRDs.
+
+## First steps
+
+After the install, every domain is in `observe`: Kuratio records and does
+nothing else. Look at what it finds for some days:
+
+```sh
+kubectl get checks.kur8io.nlforge.se          # result of every check
+kubectl get incidents.kur8io.nlforge.se       # faults, open and past
+kubectl describe incident.kur8io.nlforge.se <name>
+```
+
+Then make a Policy and let one domain propose repairs:
+
+```yaml
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Policy
+metadata:
+  name: cluster        # the only name allowed
+spec:
+  defaultMode: observe
+  domains:
+    - name: node
+      mode: suggest
+```
+
+A fault in `node` now makes a Remediation that waits for you
+([Approve](#approve-a-repair)). When you like what it proposes, change the mode
+to `enforce`. Low-risk repairs then run by themselves once the domain has been
+through 7 days of `suggest` without a failed or rejected repair.
+
+## Policy
+
+### Modes
+
+| Mode | Low-risk runbooks | High-risk runbooks |
+| --- | --- | --- |
+| `observe` (default) | Only an incident is recorded | Only an incident is recorded |
+| `suggest` | Wait for approval | Wait for approval |
+| `enforce` | Run by themselves | Wait for approval, unless named in `autoApprove` |
+
+`enforce` starts to count after `soakPeriod` (7 days). Until then the domain acts
+as `suggest`, and a failed or rejected repair starts the 7 days again. See how
+far each domain has come:
+
+```sh
+kubectl get policy.kur8io.nlforge.se cluster -o jsonpath='{.status.domains}'
+```
+
+### Policy packs
+
+`--set policyPack=<name>` installs a ready-made Policy:
+
+| Pack | What Kuratio does by itself |
+| --- | --- |
+| `none` (default) | Nothing: the chart makes no Policy, and every domain observes |
+| `observe` | Nothing: a Policy in which every domain observes |
+| `node-recovery` | Brings back nodes that stop responding: restarts the kubelet, k3s-agent or container runtime, kills the pod that uses the most memory and, if that did not help, reboots the node. Made for nodes nobody can reach, such as headless Raspberry Pis |
+| `unsafe` | Everything, without asking: also reboots nodes for network faults, restarts k3s servers, approves kubelet certificates and grows claims without a limit |
+
+- `node-recovery` and `unsafe` act from the first day, with no week in
+  `suggest`.
+- The [safety limits](#safety) hold in every pack. So a cluster's only
+  control-plane node is not rebooted while its API works.
+- A node that hangs so hard that the agent cannot run is only brought back by
+  the [watchdog](docs/node/memory.md#the-watchdog), which no pack turns on.
+- There can be only one Policy: delete one made by hand before choosing a pack.
+  Going back to `none` deletes the pack's Policy.
+- On an install that is older than the packs, [apply the CRDs](#upgrade) first.
+
+### All settings
+
+| Field of `spec` | Default | What it does |
+| --- | --- | --- |
+| `defaultMode` | `observe` | Mode of the domains not in `domains` |
+| `domains[]` | none | `name` and `mode` of one domain |
+| `soakPeriod` | `168h` | Time in `suggest` before `enforce` counts; `0s` turns it off |
+| `autoApprove` | none | High-risk runbooks that run without approval in a domain in `enforce`; `"*"` means all of them |
+| `settlePeriod` | `5m` | How long a node counts as in maintenance after it is Ready again |
+| `paused` | `false` | Stops all actions; incidents are still recorded |
+| `rateLimits.maxActionsPerHour` | `6` | Repairs started per hour in the whole cluster (at most 100) |
+| `rateLimits.backoffBase`, `backoffMax` | `1m`, `1h` | Wait after a failed repair on a target; doubles each time |
+| `rateLimits.circuitBreakerFailures` | `3` | Failed repairs in a row that disable a runbook for a target |
+| `maintenanceWindows[]` | none | `name`, `schedule` (cron, UTC) and `duration` with no actions |
+| `exclusions` | none | `nodeSelector` and `namespaces` that Kuratio never acts on |
+| `notification` | none | Where to [tell a human](#notifications) |
+| `plugins[]` | none | [Plugins](#plugins) that may be called, and the actions they may run |
+| `volumeExpansion.maxSize` | none | How large a [claim](docs/storage/capacity.md) may grow without approval |
+
+A fuller example:
+
+```yaml
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Policy
+metadata:
+  name: cluster
+spec:
+  defaultMode: suggest
+  domains:
+    - name: node
+      mode: enforce
+    - name: dns
+      mode: enforce
+  autoApprove: [node-reboot-memory]
+  volumeExpansion:
+    maxSize: 100Gi
+  maintenanceWindows:
+    - name: weekly-patching
+      schedule: "0 2 * * 0"
+      duration: 3h
+  exclusions:
+    nodeSelector:
+      matchLabels:
+        kur8io.nlforge.se/exclude: "true"
+  notification:
+    alertmanagerURL: http://alertmanager.monitoring:9093
+  plugins:
+    - name: cilium
+```
+
+## Safety
+
+These rules hold in every mode and in every policy pack:
+
+- **One node at a time.** No repair starts on a node while one runs on another.
+- **Quorum first.** Nothing on a control-plane node that could take it down
+  runs unless the other control-plane nodes are healthy and still a majority.
+  With one or two control-plane nodes that is never the case, and approval does
+  not change it.
+- **Limits.** Six repairs an hour, a cooldown per runbook and target, and a
+  longer wait after each failure. After three failures in a row the runbook is
+  disabled for that target.
+- **Other owners are respected.** Kuratio does not change objects that Argo CD,
+  Flux or another controller manages. The exception is a claim whose owner put
+  the max-size annotation on it.
+- **Every repair is verified**, and every step can run as a dry run.
+- **Least privilege.** No cluster-admin; each plugin has its own ServiceAccount.
+  An agent can write only the incidents of its own node.
+- **Never automatic, in any mode:** restoring etcd from a snapshot, removing
+  finalizers, deleting data, and lowering the redundancy of a degraded storage
+  backend.
+
+High-risk runbooks need approval, with two exceptions: the ones you name in
+`autoApprove`, and a last resort that the agent runs on its own node
+[when the API is down](#when-the-api-is-down).
+
+**Maintenance is not a fault.** A cordoned node (`kubectl drain`, `kubectl
+cordon`), and a node that became Ready less than 5 minutes ago, gets no new
+incident. Faults that were already open stay open. The nodes are listed under
+`status.maintenance` of the Policy.
+
+## Daily use
+
+### Read an incident
+
+```sh
+kubectl get incidents.kur8io.nlforge.se
+kubectl get incident.kur8io.nlforge.se <name> -o yaml
+```
+
+| Phase | Meaning |
+| --- | --- |
+| `Detected` | The fault is seen, but not yet for as long as the check's `for` |
+| `Diagnosed` | A runbook fits. In `observe` it stays here; else see its Remediation |
+| `Remediating`, `Verifying` | A repair runs, or its result is being checked |
+| `Resolved` | The fault is gone |
+| `Undiagnosed` | A human must look; `status.undiagnosedReason` says why |
+
+| `undiagnosedReason` | Meaning |
+| --- | --- |
+| `NoMatch` | No runbook fits. Normal for the faults Kuratio only reports |
+| `Conflict` | More than one runbook fits, so none runs |
+| `VerificationFailed` | The repair ran, and the fault is still there |
+| `Reopened` | The fault came back three times, each within an hour of a repair |
+
+`status.evidence` holds what the check saw. An Undiagnosed incident also has
+`status.bundle`: the object's state, its last Events and the runbooks that were
+considered. Text that looks like a secret is removed from both.
+
+### Approve a repair
+
+```sh
+kubectl get remediations.kur8io.nlforge.se      # PHASE AwaitingApproval
+kubectl get remediation.kur8io.nlforge.se <name> -o yaml
+
+# yes
+kubectl patch remediation.kur8io.nlforge.se <name> --type merge -p '{"spec":{"approval":"Approved"}}'
+# no
+kubectl patch remediation.kur8io.nlforge.se <name> --type merge -p '{"spec":{"approval":"Rejected"}}'
+```
+
+Approval does not lift the safety rules. If the repair still waits, its
+`Progressing` condition says what holds it: `Cooldown`, `RateLimit`,
+`MaintenanceWindow`, `Paused`, `BlastRadius` (another node is being repaired) or
+`QuorumAtRisk`.
+
+### Pause
+
+```sh
+# everything
+kubectl annotate policy.kur8io.nlforge.se cluster kur8io.nlforge.se/pause=true
+# one node, or one namespace
+kubectl annotate node <node> kur8io.nlforge.se/pause=true
+kubectl annotate namespace <namespace> kur8io.nlforge.se/pause=true
+# go on again
+kubectl annotate policy.kur8io.nlforge.se cluster kur8io.nlforge.se/pause-
+```
+
+Incidents are still recorded. Without a Policy there is nothing to pause.
+
+### Switch a runbook on again
+
+After three failures in a row a runbook is disabled for that one target (reason
+`CircuitOpen`). Fix the cause, then clear it:
+
+```sh
+kubectl get runbook.kur8io.nlforge.se <runbook> -o jsonpath='{.status.breakers}'
+kubectl patch runbook.kur8io.nlforge.se <runbook> --subresource=status --type merge \
+  -p '{"status":{"breakers":[]}}'
+```
+
+### Notifications
+
+Kuratio tells a human when an incident becomes `Undiagnosed`, and when a safety
+rule has held a repair for 30 minutes. It sends to a webhook, to Alertmanager,
+or to both:
+
+```yaml
+spec:
+  notification:
+    webhookURL:              # a key of a Secret in Kuratio's namespace
+      name: kur8io-webhook
+      key: url
+    alertmanagerURL: http://alertmanager.monitoring:9093
+```
+
+- The webhook gets a JSON body with the incident, its evidence and the `kubectl`
+  command to look at it. `status` is `undiagnosed`, `held` or `resolved`.
+- The alerts are named `KuratioUndiagnosed` and `KuratioRemediationHeld`.
+
+### Metrics
+
+`metrics.enabled=true` serves the controller's metrics over HTTPS on port 8443. A
+scraper needs a token that may read them: bind it to the
+`<fullname>-metrics-reader` ClusterRole. `metrics.serviceMonitor.enabled=true`
+makes a ServiceMonitor, and a PodMonitor for the agents. The agents always serve
+theirs over HTTP on port 8083 of the node (`agent.metricsPort: 0` turns it off).
+
+| Metric | Counts |
+| --- | --- |
+| `kur8io_incident_transitions_total` | Phase changes of incidents, by domain, phase and reason |
+| `kur8io_remediations_finished_total` | Finished repairs, by runbook and phase |
+| `kur8io_remediation_steps_total` | Finished steps, by action and phase |
+| `kur8io_verification_runs_total` | Verifications, by runbook and result |
+| `kur8io_safety_gate_verdicts_total`, `kur8io_safety_gate_findings_total` | Decisions of the safety rules, and why |
+| `kur8io_circuit_breakers_opened_total` | Runbooks disabled for a target |
+| `kur8io_notifications_total` | Notices sent, by channel and result |
+| `kur8io_check_runs_total`, `kur8io_check_evaluation_errors_total` | Check runs in the controller, and errors |
+| `kur8io_cel_evaluation_duration_seconds` | Time spent on rule expressions |
+| `kur8io_agent_check_runs_total` | Check runs on each node, by check and result |
+| `kur8io_agent_api_syncs_total` | Results the agent wrote to the API |
+| `kur8io_plugin_calls_total` | Calls to plugins |
+
+## When the API is down
+
+The agent keeps the rules and the Policy on disk and goes on probing its own
+node. Once it has reached no API server for **5 minutes**, it may repair that node
+by itself:
+
+- Only its own node, control-plane nodes included.
+- Only runbooks marked `offline`, in a domain that is in `enforce`.
+- The low-risk one first. If the fault is still there after its verification
+  time, the matching last resort (a reboot) follows, without approval.
+- Pause, cooldown and maintenance windows still count.
+
+| Offline runbook | Domain |
+| --- | --- |
+| `node-restart-kubelet`, `node-restart-k3s-agent`, `node-restart-containerd`, `node-restart-crio` | `node` |
+| `node-free-memory`, then `node-reboot-memory` | `node` |
+| `control-plane-restart-apiserver` | `control-plane` |
+| `etcd-restart-member` | `etcd` |
+
+What it did is in the journal on the node, and becomes an Event on the Node
+(reason `OfflineRemediation`) when the API is back:
+
+```sh
+sudo tail /var/lib/kur8io/journal.jsonl
+kubectl get events --field-selector reason=OfflineRemediation
+```
+
+## Plugins
+
+A plugin is a DaemonSet that serves checks, and sometimes actions, over a Unix
+socket on the node. It answers questions; it never decides anything.
+
+| Plugin | Called by | Adds |
+| --- | --- | --- |
+| `flannel` | Node agent | [Flannel's backend on each node](docs/cni/flannel.md) |
+| `cilium` | Node agent | [The Cilium agent, its addresses and its view of the other nodes](docs/cni/cilium.md) |
+| `ceph` | Controller | [Ceph run by Rook](docs/storage/ceph.md) |
+
+A plugin needs two switches: the chart installs it, and the Policy lets Kuratio
+call it. Its actions must be listed too.
+
+```yaml
+# Helm values
+plugins:
+  ceph:
+    enabled: true
+---
+# Policy
+spec:
+  plugins:
+    - name: ceph
+      actions: [RestartDaemon]
+```
+
+A policy pack lists the enabled plugins for you; only `unsafe` lists their
+actions. `kubectl get policy.kur8io.nlforge.se cluster -o yaml` shows which
+plugins were found, on which nodes, under `status.plugins`.
+
+To write your own, see [`pkg/plugin/sdk`](pkg/plugin/sdk) and the interface in
+[`proto`](proto). The three plugins in [`internal/plugins`](internal/plugins) are
+examples.
+
+## Your own rules
+
+`Check` and `Runbook` are normal objects, so you can add your own next to the
+built-in ones. Conditions are [CEL](https://cel.dev) expressions. A mistake in one
+shows in the `Ready` condition of the object.
+
+```yaml
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: node-chrony-stopped
+spec:
+  domain: node
+  interval: 1m
+  for: 5m
+  source:
+    type: Node
+    node:
+      probe: SystemdUnit
+      unit: chrony.service
+  faultWhen: "!result.ok"
+  evidence:
+    - name: error
+      expression: result.error
+```
+
+With no runbook for it, this check only reports. Sources a check can use:
+
+| Source | Runs in | Looks at |
+| --- | --- | --- |
+| `Kubernetes` | Controller | API objects and Events |
+| `Node` | Agent | The node: `KubeletHealthz`, `ContainerRuntime`, `CNIConfig`, `SystemdUnit`, `HTTP`, `TCP`, `DNS`, `Memory`, `APIServerReadyz`, `APIServerFlowControl`, `Etcd`, `ServiceProxy`, `Certificates`, `HostLocalIPAM`, `VolumeMounts`, `VolumeStats` |
+| `Endpoints` | Controller | Each ready pod of a Service, asked directly |
+| `Admission` | Controller | Admission webhooks, with creates that are dry runs |
+| `Plugin` | Agent or controller | A probe of a plugin |
+
+The files in [`charts/kur8io/rules`](charts/kur8io/rules) are the best examples.
+Do not edit a built-in rule in the cluster: a later `helm upgrade` may undo it. Make
+a copy with another name. The agent restarts only the units it knows (kubelet, containerd, CRI-O,
+k3s, k3s-agent), whatever a runbook says.
+
+## Troubleshooting
+
+| You see | Look at |
+| --- | --- |
+| Incidents, but no Remediations | The domain is in `observe`, or there is no Policy |
+| `enforce` is set, but repairs wait for approval | The soak: `status.domains` of the Policy. Or the runbook is high risk |
+| A Remediation waits although it is approved | Its `Progressing` condition |
+| A Remediation is `Skipped` | The fault cleared, the runbook changed, or a safety rule refused it; the condition says which |
+| No plugin incidents | `status.plugins` of the Policy, and the `Plugins` condition of the Check |
+| No results from a node | The agent's log: `kubectl -n kur8io-system logs -l app.kubernetes.io/component=agent` |
+| The agent cannot restart units | AppArmor: keep `agent.appArmorProfile.type: Unconfined`, or allow D-Bus to systemd |
 
 ## Development
 
 ```sh
-make test     # envtest: unit and API validation tests
-make verify   # test, lint, govulncheck, chart lint, build
+make test     # unit and API tests against envtest
+make verify   # test, lint, govulncheck, chart lint, build: run before a commit
 make run      # run the manager against the current kube context
 ```
 
 Requires Go, Helm and Docker. Generated files (`config/crd/bases`,
 `config/rbac/role.yaml`, and their copies in the chart via `make helm-sync`) are
 never edited by hand.
+
+No rule is merged without a test that causes the real fault:
+
+| Target | Cluster |
+| --- | --- |
+| `make test-fault` | kind, one control plane and two workers |
+| `make test-fault-ha` | kind, three control planes |
+| `make test-fault-cilium` | kind with Cilium |
+| `make test-fault-k3s` | k3s on lab VMs, with Rook-Ceph; not in CI |
+
+`FAULT_ARGS='-run TestName'` runs a part of `test-fault`.
 
 ## License
 

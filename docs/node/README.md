@@ -1,0 +1,63 @@
+# Domain `node`
+
+The kubelet, the container runtime, memory, certificates and cordoned nodes.
+
+- [Kubelet and container runtime](kubelet-and-runtime.md)
+- [Memory and watchdog](memory.md)
+- [Certificates](certificates.md)
+
+## Checks
+
+| Check | Fault | For | Then |
+| --- | --- | --- | --- |
+| `node-kubelet-healthz` | The kubelet does not answer on its health port | 30s | `node-restart-kubelet`, on k3s `node-restart-k3s-agent` or `node-restart-k3s-server` |
+| `node-container-runtime` | The container runtime does not answer, or says it is not ready | 60s | `node-restart-containerd` or `node-restart-crio`, on k3s as above |
+| `node-kubelet-pleg-unhealthy` | The kubelet says "PLEG is not healthy" | 1m | The same as for the runtime |
+| `node-memory-exhausted` | Less than 3% memory left, or the node thrashes | 2m | `node-free-memory`, then `node-reboot-memory` |
+| `node-certificates-expiring` | A certificate on the node expires within 30 days | - | k3s: `node-renew-k3s-agent-certificates` or `node-renew-k3s-server-certificates`. kubeadm: report |
+| `node-kubelet-csr-pending` | A kubelet's certificate request has waited 5 minutes | - | Serving certificate: `node-approve-kubelet-serving-csr`. Else: report |
+| `node-cordoned-too-long` | A node has been cordoned for more than 2 hours | - | report |
+
+## Runbooks
+
+| Runbook | What it does | Risk | Cooldown | Offline |
+| --- | --- | --- | --- | --- |
+| `node-restart-kubelet` | Restarts `kubelet.service` | low | 30m | yes |
+| `node-restart-containerd` | Restarts `containerd.service` | low | 30m | yes |
+| `node-restart-crio` | Restarts `crio.service` | low | 30m | yes |
+| `node-restart-k3s-agent` | Restarts `k3s-agent.service` | low | 30m | yes |
+| `node-restart-k3s-server` | Restarts `k3s.service` | high | 1h | no |
+| `node-free-memory` | Kills the pod that uses the most memory | low | 5m | yes |
+| `node-reboot-memory` | Reboots the node, only after `node-free-memory` failed | high | 1h | yes |
+| `node-renew-k3s-agent-certificates` | Restarts `k3s-agent.service` | high | 24h | no |
+| `node-renew-k3s-server-certificates` | Restarts `k3s.service` | high | 24h | no |
+| `node-approve-kubelet-serving-csr` | Approves the request, after strict checks | high | 1m | no |
+
+On a control-plane node the restarts of units and the reboot also need the other
+control-plane nodes to keep quorum. With one control-plane node they wait, and
+approval does not change that. The reboot without the API is the exception.
+
+## Cordoned nodes
+
+A cordoned node is in maintenance: Kuratio opens no new incident on it. A node that
+somebody forgot to uncordon would then be out of sight, so
+`node-cordoned-too-long` reports it after 2 hours. The evidence says since when it
+has been cordoned. Kuratio never uncordons a node.
+
+```sh
+kubectl uncordon <node>
+```
+
+## Nodes nobody can reach
+
+For headless Raspberry Pis and similar, the
+[policy pack `node-recovery`](../../README.md#policy-packs) puts this domain in
+`enforce` and lets `node-reboot-memory` run without approval. Turn on
+[the watchdog](memory.md#the-watchdog) too, for nodes that hang completely.
+
+## Tests
+
+`kubelet_test.go`, `k3s_test.go`, `runtime_test.go`, `pleg_test.go`,
+`memory_test.go`, `certificates_test.go`, `kubelet_csr_test.go`, `offline_test.go`
+and `maintenance_test.go` in [`test/fault`](../../test/fault). The runbooks that
+restart a k3s server have no such test yet: with one server, that stops the API.
