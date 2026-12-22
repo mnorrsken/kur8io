@@ -1,7 +1,8 @@
 # Kuratio documentation
 
 Install, Policy, safety rules and daily use are in the [main README](../README.md).
-This folder describes the rules, one folder per domain.
+This folder describes the rules, one folder per domain. To add your own checks and
+repairs for a product, see [Build a plugin](plugins.md).
 
 | Domain | Pages |
 | --- | --- |
@@ -13,6 +14,7 @@ This folder describes the rules, one folder per domain.
 | [`dns`](dns/README.md) | CoreDNS and upstream DNS |
 | [`api-machinery`](api-machinery/README.md) | Webhooks, aggregated APIs, namespaces |
 | [`storage`](storage/README.md) | [CSI drivers and volumes](storage/csi.md) · [Claims that fill up](storage/capacity.md) · [Rook-Ceph](storage/ceph.md) |
+| [`database`](database/README.md) | [PostgreSQL by CloudNativePG](database/cnpg.md) |
 
 ## How to read the pages
 

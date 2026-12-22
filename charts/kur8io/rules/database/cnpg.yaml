@@ -1,0 +1,309 @@
+# Built-in rules for PostgreSQL run by CloudNativePG. They need the cnpg plugin
+# (plugins.cnpg.enabled, and "cnpg" in the Policy's spec.plugins, with
+# actions [RestartReplica, RecreateReplica] to let the repairs run). The
+# controller calls it. database-cnpg-operator-down needs no plugin.
+#
+# database-cnpg-replica-broken: a replica gets no WAL from the primary, and
+# does not get on without it, for 10 minutes. CloudNativePG often still calls
+# such a cluster healthy, and the replica's pod ready. What follows depends
+# on what the server's log proves:
+# - nothing: database-cnpg-restart-replica deletes the pod, low risk, if the
+#   server runs. The volumes stay.
+# - damaged: files are missing or cannot be read, as after a power loss.
+# - outdated: the primary has thrown away WAL the replica still needs, and no
+#   archive has it.
+# - diverged: the replica has WAL the primary never had, as after a failover.
+#   It may hold writes that the failover lost, so this is a runbook of its
+#   own: approve the others and still look at this one yourself.
+# In the last three cases a restart does not help. The CloudNativePG operator
+# is asked to delete the replica with its volumes and copy the primary again.
+# High risk: a human approves it, or the Policy names the runbook in
+# autoApprove. The plugin proves the reason again right before, and refuses
+# unless the primary is healthy, no switchover or upgrade runs, and no other
+# instance of the cluster is being replaced. It never touches a primary.
+# Of several broken replicas of one cluster only one gets an incident at a
+# time (evidence waiting names the others), and one that cannot be repaired
+# right now, such as in a failover, waits: an incident is diagnosed once.
+#
+# database-cnpg-no-primary, -blocked, -instances-missing, -archiving-failing,
+# -backup-failed: detect only. What to do about them depends on the cluster,
+# and choosing a new primary is CloudNativePG's own work.
+#
+# Restoring a backup and promoting an instance are never automatic.
+#
+# Fault test: test/fault/cnpg_test.go (kind with CloudNativePG).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: database-cnpg-replica-broken
+spec:
+  domain: database
+  interval: 1m
+  for: 10m
+  source:
+    type: Plugin
+    plugin:
+      plugin: cnpg
+      probe: Replicas
+      scope: Cluster
+      # The probe looks twice at a replica without the primary's WAL.
+      timeout: 45s
+  faultWhen: result.broken
+  evidence:
+    - name: cluster
+      expression: result.cluster
+    - name: state
+      expression: result.state
+    - name: reason
+      expression: "result.reason == '' ? 'unknown' : result.reason"
+    - name: detail
+      expression: result.detail
+    - name: safe-to-repair
+      expression: "result.safe ? 'yes' : result.unsafeReason"
+    - name: waiting
+      expression: result.waiting
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: database-cnpg-restart-replica
+spec:
+  domain: database
+  diagnosis:
+    name: cnpg-replica-stuck
+    checks: [database-cnpg-replica-broken]
+    when: >-
+      'state' in evidence && evidence['state'] == 'not-streaming' &&
+      'reason' in evidence && evidence['reason'] == 'unknown' &&
+      'safe-to-repair' in evidence && evidence['safe-to-repair'] == 'yes'
+  risk: low
+  steps:
+    - name: restart-replica
+      action:
+        type: Plugin
+        plugin:
+          plugin: cnpg
+          action: RestartReplica
+          scope: Cluster
+      timeout: 2m
+  verification:
+    delay: 3m
+    retries: 10
+  cooldown: 1h
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: database-cnpg-recreate-damaged-replica
+spec:
+  domain: database
+  diagnosis:
+    name: cnpg-replica-damaged
+    checks: [database-cnpg-replica-broken]
+    when: >-
+      'reason' in evidence && evidence['reason'] == 'damaged' &&
+      'safe-to-repair' in evidence && evidence['safe-to-repair'] == 'yes'
+  risk: high
+  steps:
+    - name: recreate-replica
+      action:
+        type: Plugin
+        plugin:
+          plugin: cnpg
+          action: RecreateReplica
+          scope: Cluster
+          params:
+            reason: damaged
+      timeout: 5m
+  verification:
+    # Passes once the new copy is being made. How long that takes depends on
+    # the size; one that fails is a fault again.
+    delay: 3m
+    retries: 10
+  cooldown: 6h
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: database-cnpg-recreate-outdated-replica
+spec:
+  domain: database
+  diagnosis:
+    name: cnpg-replica-outdated
+    checks: [database-cnpg-replica-broken]
+    when: >-
+      'reason' in evidence && evidence['reason'] == 'outdated' &&
+      'safe-to-repair' in evidence && evidence['safe-to-repair'] == 'yes'
+  risk: high
+  steps:
+    - name: recreate-replica
+      action:
+        type: Plugin
+        plugin:
+          plugin: cnpg
+          action: RecreateReplica
+          scope: Cluster
+          params:
+            reason: outdated
+      timeout: 5m
+  verification:
+    delay: 3m
+    retries: 10
+  cooldown: 6h
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: database-cnpg-recreate-diverged-replica
+spec:
+  domain: database
+  diagnosis:
+    name: cnpg-replica-diverged
+    checks: [database-cnpg-replica-broken]
+    when: >-
+      'reason' in evidence && evidence['reason'] == 'diverged' &&
+      'safe-to-repair' in evidence && evidence['safe-to-repair'] == 'yes'
+  risk: high
+  steps:
+    - name: recreate-replica
+      action:
+        type: Plugin
+        plugin:
+          plugin: cnpg
+          action: RecreateReplica
+          scope: Cluster
+          params:
+            reason: diverged
+      timeout: 5m
+  verification:
+    delay: 3m
+    retries: 10
+  cooldown: 6h
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: database-cnpg-no-primary
+spec:
+  domain: database
+  interval: 30s
+  for: 5m
+  source:
+    type: Plugin
+    plugin:
+      plugin: cnpg
+      probe: Clusters
+      scope: Cluster
+  faultWhen: result.primaryProblem != ''
+  evidence:
+    - name: problem
+      expression: result.primaryProblem
+    - name: phase
+      expression: "result.phase + (result.phaseReason == '' ? '' : ': ' + result.phaseReason)"
+    - name: ready
+      expression: string(int(result.readyInstances)) + ' of ' + string(int(result.instances))
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: database-cnpg-blocked
+spec:
+  domain: database
+  interval: 1m
+  for: 5m
+  source:
+    type: Plugin
+    plugin:
+      plugin: cnpg
+      probe: Clusters
+      scope: Cluster
+  faultWhen: result.blocked
+  evidence:
+    - name: phase
+      expression: "result.phase + (result.phaseReason == '' ? '' : ': ' + result.phaseReason)"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: database-cnpg-instances-missing
+spec:
+  domain: database
+  interval: 1m
+  for: 1h
+  source:
+    type: Plugin
+    plugin:
+      plugin: cnpg
+      probe: Clusters
+      scope: Cluster
+  faultWhen: result.readyInstances < result.instances
+  evidence:
+    - name: ready
+      expression: string(int(result.readyInstances)) + ' of ' + string(int(result.instances))
+    - name: phase
+      expression: "result.phase + (result.phaseReason == '' ? '' : ': ' + result.phaseReason)"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: database-cnpg-archiving-failing
+spec:
+  domain: database
+  interval: 1m
+  for: 15m
+  source:
+    type: Plugin
+    plugin:
+      plugin: cnpg
+      probe: Clusters
+      scope: Cluster
+  faultWhen: result.archivingProblem != ''
+  evidence:
+    - name: problem
+      expression: result.archivingProblem
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: database-cnpg-backup-failed
+spec:
+  domain: database
+  interval: 1m
+  for: 5m
+  source:
+    type: Plugin
+    plugin:
+      plugin: cnpg
+      probe: Clusters
+      scope: Cluster
+  faultWhen: result.backupProblem != ''
+  evidence:
+    - name: problem
+      expression: result.backupProblem
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: database-cnpg-operator-down
+spec:
+  domain: database
+  interval: 30s
+  # Long enough for an upgrade or a node drain.
+  for: 10m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: apps/v1
+      kind: Deployment
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/name: cloudnative-pg
+  faultWhen: >-
+    (has(object.status.availableReplicas) ? object.status.availableReplicas : 0) == 0
+  evidence:
+    - name: wanted
+      expression: "string(has(object.spec.replicas) ? object.spec.replicas : 1)"
+    - name: conditions
+      expression: >-
+        has(object.status.conditions) ? object.status.conditions.filter(c, c.status != 'True')
+        .map(c, c.type + ': ' + (has(c.message) ? c.message : '')).join('; ') : ''

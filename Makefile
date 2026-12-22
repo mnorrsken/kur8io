@@ -107,7 +107,7 @@ test-e2e: setup-test-e2e manifests generate fmt vet ## Run the e2e tests. Expect
 
 FAULT_CLUSTER ?= kur8io-fault
 # An image that is in Docker already: the kind tests (test-e2e, test-fault,
-# -ha, -cilium) then use it and build none. CI sets it.
+# -ha, -cilium, -cnpg) then use it and build none. CI sets it.
 PREBUILT_IMG ?=
 FAULT_IMG ?= kur8io:fault
 FAULT_SERVER_IMG ?= kur8io-fault-server:dev
@@ -152,6 +152,20 @@ test-fault-cilium: ## Run the Cilium fault tests on a fresh kind cluster with Ci
 	$(KIND) load docker-image $(FAULT_IMG) $(FAULT_SERVER_IMG) --name $(FAULT_CLUSTER)-cilium
 	KIND_CLUSTER=$(FAULT_CLUSTER)-cilium FAULT_TOPOLOGY=cilium IMG=$(FAULT_IMG) FAULT_SERVER_IMG=$(FAULT_SERVER_IMG) \
 		go test -tags=fault ./test/fault/ -v -count=1 -timeout 60m
+
+CNPG_VERSION ?= 1.31.0
+
+.PHONY: test-fault-cnpg
+test-fault-cnpg: ## Run the CloudNativePG fault tests on a fresh kind cluster with its operator.
+	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-cnpg >/dev/null 2>&1 || true
+	$(KIND) create cluster --name $(FAULT_CLUSTER)-cnpg --config test/fault/kind.yaml
+	kubectl --context kind-$(FAULT_CLUSTER)-cnpg apply --server-side \
+		-f https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v$(CNPG_VERSION)/cnpg-$(CNPG_VERSION).yaml
+	kubectl --context kind-$(FAULT_CLUSTER)-cnpg -n cnpg-system rollout status deployment/cnpg-controller-manager --timeout 5m
+	$(if $(PREBUILT_IMG),$(CONTAINER_TOOL) tag $(PREBUILT_IMG) $(FAULT_IMG),$(CONTAINER_TOOL) build -t $(FAULT_IMG) .)
+	$(KIND) load docker-image $(FAULT_IMG) --name $(FAULT_CLUSTER)-cnpg
+	KIND_CLUSTER=$(FAULT_CLUSTER)-cnpg FAULT_TOPOLOGY=cnpg IMG=$(FAULT_IMG) \
+		go test -tags=fault ./test/fault/ -v -count=1 -timeout 90m -run '^TestCNPG'
 
 K3S_LAB_SERVER ?= 10.14.20.20
 K3S_LAB_HOSTS ?= 10.14.20.20 10.14.20.21
@@ -273,6 +287,13 @@ build-installer: manifests generate kustomize ## Generate a consolidated YAML wi
 	mkdir -p dist
 	cd config/manager && "$(KUSTOMIZE)" edit set image controller=${IMG}
 	"$(KUSTOMIZE)" build config/default > dist/install.yaml
+
+SAMPLE_PLUGIN_IMG ?= kur8io-plugin-sample:dev
+.PHONY: sample-plugin
+sample-plugin: ## Test the sample plugin (docs/plugins.md) and build its image. No other target does.
+	go vet -tags sample ./examples/plugin-sample
+	go test -tags sample -count=1 ./examples/plugin-sample
+	$(CONTAINER_TOOL) build -f examples/plugin-sample/Dockerfile -t $(SAMPLE_PLUGIN_IMG) .
 
 ##@ Deployment
 

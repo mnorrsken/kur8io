@@ -1,0 +1,93 @@
+# The sample plugin with its rules. Apply it in Kuratio's namespace:
+#   kubectl -n kur8io-system apply -f examples/plugin-sample/sample.yaml
+# and add this to the Policy, or nothing calls it:
+#   spec:
+#     domains:
+#       - {name: sample, mode: enforce}
+#     plugins:
+#       - {name: sample, actions: [RemoveMarker]}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: kur8io-plugin-sample
+  labels: &labels
+    app.kubernetes.io/name: kur8io-plugin-sample
+spec:
+  selector:
+    matchLabels: *labels
+  template:
+    metadata:
+      labels: *labels
+    spec:
+      # It does not talk to the API server. A plugin that does gets a
+      # ServiceAccount of its own, with only the rights it needs.
+      automountServiceAccountToken: false
+      # Works with the pod network down.
+      hostNetwork: true
+      tolerations:
+        - operator: Exists
+      securityContext:
+        # Only root can use the socket directory.
+        runAsUser: 0
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: plugin
+          image: kur8io-plugin-sample:dev
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 5m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - {name: sockets, mountPath: /run/kur8io/plugins}
+            - {name: marker, mountPath: /run/kur8io-sample}
+      volumes:
+        - name: sockets
+          hostPath: {path: /run/kur8io/plugins, type: DirectoryOrCreate}
+        - name: marker
+          hostPath: {path: /run/kur8io-sample, type: DirectoryOrCreate}
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: sample-marker
+spec:
+  domain: sample
+  interval: 30s
+  for: 1m
+  source:
+    type: Plugin
+    plugin:
+      plugin: sample
+      probe: Marker
+  faultWhen: "!result.ok"
+  evidence:
+    - name: reason
+      expression: result.reason
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: sample-remove-marker
+spec:
+  domain: sample
+  diagnosis:
+    name: sample-marker-exists
+    checks: [sample-marker]
+  risk: low
+  steps:
+    - name: remove-marker
+      action:
+        type: Plugin
+        plugin:
+          plugin: sample
+          action: RemoveMarker
+      timeout: 1m
+  verification:
+    delay: 10s
+  cooldown: 5m

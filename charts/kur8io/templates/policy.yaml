@@ -33,7 +33,7 @@ spec:
   autoApprove: [node-reboot-memory]
   {{- end }}
   {{- $p := .Values.plugins }}
-  {{- if or $p.flannel.enabled $p.cilium.enabled $p.ovn.enabled $p.ceph.enabled }}
+  {{- if or $p.flannel.enabled $p.cilium.enabled $p.ovn.enabled $p.ceph.enabled $p.cnpg.enabled }}
   plugins:
     {{- if $p.flannel.enabled }}
     - name: flannel
@@ -48,6 +48,12 @@ spec:
     - name: ceph
       {{- if eq $pack "unsafe" }}
       actions: [RestartDaemon]
+      {{- end }}
+    {{- end }}
+    {{- if $p.cnpg.enabled }}
+    - name: cnpg
+      {{- if eq $pack "unsafe" }}
+      actions: [RestartReplica, RecreateReplica]
       {{- end }}
     {{- end }}
   {{- end }}

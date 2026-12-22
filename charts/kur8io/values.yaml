@@ -181,6 +181,22 @@ plugins:
         memory: 32Mi
       limits:
         memory: 128Mi
+  cnpg:
+    # PostgreSQL clusters run by CloudNativePG. Runs on the controller's
+    # nodes; reads the Clusters and their instances' pods, logs and status
+    # (port 8000: a NetworkPolicy must let the control-plane nodes in). May
+    # delete a replica's pod, and mark a replica so that the CloudNativePG
+    # operator makes it again. No database password.
+    enabled: false
+    # Namespaces with Clusters, such as [databases]. Empty means all: the
+    # plugin then gets its rights in every namespace.
+    namespaces: []
+    resources:
+      requests:
+        cpu: 5m
+        memory: 32Mi
+      limits:
+        memory: 256Mi
   flannel:
     # Flannel as a DaemonSet or built into k3s. Reads Nodes (their pod
     # ranges) and the node's /run/flannel, /sys and /proc.

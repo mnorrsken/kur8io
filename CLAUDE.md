@@ -2,7 +2,8 @@
 
 Offline-first Kubernetes operator that detects and repairs faults in cluster
 infrastructure (control plane, etcd, kubelet, runtime, CNI, DNS; later storage,
-capacity, networking) with built-in rules. Application workloads are out of scope.
+capacity, networking) with built-in rules. Application workloads are out of scope,
+except PostgreSQL replicas run by CloudNativePG (domain `database`).
 
 The design in the Gypsum wiki is the source of truth: page `Kuratio` (overview,
 architecture, safety model, open questions, decisions) and `Kuratio Milestone 1
@@ -68,12 +69,14 @@ Read the page for the area you touch first. Wiki skills hold cross-repo rules.
   cap, exponential backoff. Circuit breaker disables a runbook for a target
   after repeated failed verifications and escalates.
 - **Ownership:** never patch resources managed by GitOps or another operator (except
-  expanding a PVC with the max-size annotation). Prefer restarts: no desired-state change.
+  expanding a PVC with the max-size annotation, and marking a CloudNativePG replica
+  `unrecoverable`, that operator's own request interface). Prefer restarts: no desired-state change.
 - **Pause** (window, annotation) stops all; **dry run**, **verify** every action.
 - **Audit:** Events, incident history, Prometheus metrics, agent journal.
 - **Least privilege:** no cluster-admin; one ServiceAccount and RBAC per plugin.
 - **Never automatic:** etcd restore from snapshot, finalizer removal, data
-  deletion or lowering redundancy on a degraded storage backend.
+  deletion or lowering redundancy on a degraded storage backend. A CloudNativePG
+  replica with proven useless data is made again: high risk, never a primary.
 - **The operator must not depend on what it repairs.** It must detect and act
   with the CNI down and with one API server down.
 - **No rule merges without a fault-injection test** (kind, k3s; run pre-release).

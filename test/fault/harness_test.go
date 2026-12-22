@@ -25,7 +25,8 @@ limitations under the License.
 // and loads the image, and runs this package. The tests expect that fresh
 // cluster: cooldowns and old incidents from an earlier run would change the
 // outcome. `make test-fault-ha` runs three control planes, `make
-// test-fault-cilium` kind with Cilium, `make test-fault-k3s` the k3s lab
+// test-fault-cilium` kind with Cilium, `make test-fault-cnpg` kind with the
+// CloudNativePG operator, `make test-fault-k3s` the k3s lab
 // VMs (with Flannel or Cilium, as the lab was installed), and `make
 // test-fault-okd` the OKD lab VM (OVN-Kubernetes).
 package fault
@@ -58,6 +59,7 @@ import (
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/plugins/ceph"
+	"github.com/mnorrsken/kur8io/internal/plugins/cnpg"
 )
 
 const (
@@ -79,7 +81,8 @@ var env struct {
 	Image   string
 	// Topology is "basic" (one control plane, test/fault/kind.yaml), "ha"
 	// (three, test/fault/kind-ha.yaml) or "cilium" (test/fault/kind-cilium.yaml
-	// with Cilium instead of kindnet) on kind, or "k3s" or "okd": the lab VMs
+	// with Cilium instead of kindnet) or "cnpg" (kind.yaml with the
+	// CloudNativePG operator) on kind, or "k3s" or "okd": the lab VMs
 	// of the ansible workspace's cluster/playbooks/k3s-lab.yml and
 	// okd-lab.yml, reached over SSH. Each test needs one of them.
 	Topology string
@@ -192,6 +195,7 @@ func setup() error {
 			{Name: "kube-proxy", Mode: kur8iov1alpha1.ModeEnforce},
 			{Name: "api-machinery", Mode: kur8iov1alpha1.ModeEnforce},
 			{Name: "storage", Mode: kur8iov1alpha1.ModeEnforce},
+			{Name: "database", Mode: kur8iov1alpha1.ModeEnforce},
 		}
 		if env.Topology == topologyOKD {
 			// Kuratio has no OKD adapter yet and sees faults in the control
@@ -213,6 +217,12 @@ func setup() error {
 		if env.Ceph {
 			pol.Spec.Plugins = append(pol.Spec.Plugins, kur8iov1alpha1.PluginPolicy{Name: ceph.Name,
 				Actions: []kur8iov1alpha1.PluginCall{ceph.ActionRestartDaemon}})
+		}
+		if env.Topology == topologyCNPG {
+			pol.Spec.Plugins = append(pol.Spec.Plugins, kur8iov1alpha1.PluginPolicy{Name: cnpg.Name,
+				Actions: []kur8iov1alpha1.PluginCall{cnpg.ActionRestartReplica, cnpg.ActionRecreateReplica}})
+			// The other reasons to make a replica again wait for approval.
+			pol.Spec.AutoApprove = []string{fmt.Sprintf(cnpgRecreate, cnpg.ClassDamaged)}
 		}
 	})
 	return err
@@ -378,6 +388,9 @@ func install(root string, extra []string, replicas string) error {
 	}
 	if env.Ceph {
 		values = append(values, "plugins.ceph.enabled=true")
+	}
+	if env.Topology == topologyCNPG {
+		values = append(values, "plugins.cnpg.enabled=true")
 	}
 	if env.CNI == "kindnet" {
 		// kindnet keeps its host-local allocations in /run/cni-ipam-state.
