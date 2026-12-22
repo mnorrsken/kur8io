@@ -19,6 +19,8 @@ Read the page for the area you touch first. Wiki skills hold cross-repo rules.
   `make helm-sync`; change the Go markers, never the copies.
 - Release: a `v*` tag runs `release.yml` (image, chart to ghcr); it fails
   without a CHANGELOG heading `## [X.Y.Z] - YYYY-MM-DD`. `make scan`: Trivy.
+- For now (2026-12-22) releases are semi-internal builds and do not wait for the
+  fault suites (`make test-fault*`, CI `Fault Tests`); the CHANGELOG says so.
 
 ## Facts
 

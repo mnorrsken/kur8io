@@ -4,6 +4,10 @@
 
 ## [0.4.0] - 2026-12-22
 
+> The full fault-injection suites (kind, three control planes, Cilium, k3s) were
+> **not run** for this release. The Ceph rules and the `node-recovery` reboot
+> were tested one by one on the k3s lab.
+
 ### Added
 - **Documentation** — a new README (install, policy, safety, daily use, troubleshooting) and a folder per domain in `docs/`, with every check and runbook and what to do about the faults Kuratio only reports.
 - **Policy packs** — chart value `policyPack` installs a ready-made Policy: `observe` (everything observes), `node-recovery` (only brings back nodes that stop responding: restarts the kubelet, k3s-agent or runtime, frees memory, reboots as the last step) or `unsafe` (runs every runbook without asking). `none`, the default, installs no Policy, as before. New Policy field `spec.autoApprove` names high-risk runbooks that run without approval in a domain in `enforce` (`"*"` for all); it is empty by default, and blast radius, quorum, rate limits, cooldown and the circuit breaker hold as before. Apply the CRDs by hand before using a pack on an existing install.
