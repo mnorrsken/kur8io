@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-22
+
+> The fault-injection suites were **not run** for this release.
+
+### Fixed
+- **Watchdog on an existing install** — turning `agent.watchdog.enabled` on (or off again) failed when another tool than the first one applied the chart, such as Argo CD after Helm: the API server refused the agent DaemonSet, because the old `allowPrivilegeEscalation` and `capabilities` stayed next to `privileged`. The chart now sets all three in both cases. A patch that sets them by hand can go.
+
 ## [0.4.0] - 2026-12-22
 
 > The full fault-injection suites (kind, three control planes, Cilium, k3s) were

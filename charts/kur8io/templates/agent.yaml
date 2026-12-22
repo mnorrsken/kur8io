@@ -120,11 +120,18 @@ spec:
               {{- toYaml . | nindent 14 }}
             {{- end }}
             readOnlyRootFilesystem: true
+            # Both cases set the same three fields: one that is only left out
+            # stays when another tool (Helm, Argo CD) set it before, and the
+            # API server refuses the mix.
             {{- if .Values.agent.watchdog.enabled }}
             # A container sees a device such as /dev/watchdog only when
             # privileged.
             privileged: true
+            allowPrivilegeEscalation: true
+            capabilities:
+              drop: []
             {{- else }}
+            privileged: false
             allowPrivilegeEscalation: false
             capabilities:
               drop: [ALL]
