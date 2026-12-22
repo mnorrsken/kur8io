@@ -33,13 +33,16 @@ spec:
   autoApprove: [node-reboot-memory]
   {{- end }}
   {{- $p := .Values.plugins }}
-  {{- if or $p.flannel.enabled $p.cilium.enabled $p.ceph.enabled }}
+  {{- if or $p.flannel.enabled $p.cilium.enabled $p.ovn.enabled $p.ceph.enabled }}
   plugins:
     {{- if $p.flannel.enabled }}
     - name: flannel
     {{- end }}
     {{- if $p.cilium.enabled }}
     - name: cilium
+    {{- end }}
+    {{- if $p.ovn.enabled }}
+    - name: ovn
     {{- end }}
     {{- if $p.ceph.enabled }}
     - name: ceph

@@ -4,7 +4,7 @@ the host network as root (the socket directory is root-only, mode 0700) with
 no capabilities, so it keeps working with the CNI down.
 */}}
 {{- $root := . }}
-{{- range $name := list "flannel" "cilium" }}
+{{- range $name := list "flannel" "cilium" "ovn" }}
 {{- $p := index $root.Values.plugins $name }}
 {{- if $p.enabled }}
 {{- $full := printf "%s-plugin-%s" (include "kur8io.fullname" $root) $name }}
@@ -92,6 +92,10 @@ spec:
           args:
             - --cilium-socket={{ $p.socketDir }}/cilium.sock
             - --health-socket={{ $p.socketDir }}/health.sock
+          {{- else if eq $name "ovn" }}
+          args:
+            - --ovnkube-metrics={{ $p.ovnkubeMetrics }}
+            - --ovn-metrics={{ $p.ovnMetrics }}
           {{- end }}
           securityContext:
             readOnlyRootFilesystem: true
@@ -108,7 +112,7 @@ spec:
               mountPath: /run/flannel
               readOnly: true
               mountPropagation: HostToContainer
-            {{- else }}
+            {{- else if eq $name "cilium" }}
             - name: cilium
               mountPath: {{ $p.socketDir }}
               readOnly: true
@@ -124,7 +128,7 @@ spec:
           hostPath:
             path: /run/flannel
             type: DirectoryOrCreate
-        {{- else }}
+        {{- else if eq $name "cilium" }}
         - name: cilium
           hostPath:
             path: {{ $p.socketDir }}

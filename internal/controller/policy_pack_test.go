@@ -76,7 +76,8 @@ var _ = Describe("Policy packs", func() {
 	pack := func(name string) *kur8iov1alpha1.Policy {
 		GinkgoHelper()
 		pol, err := render("--set", "policyPack="+name, "--set", "plugins.flannel.enabled=true",
-			"--set", "plugins.cilium.enabled=true", "--set", "plugins.ceph.enabled=true")
+			"--set", "plugins.cilium.enabled=true", "--set", "plugins.ovn.enabled=true",
+			"--set", "plugins.ceph.enabled=true")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(pol).NotTo(BeNil())
 		// The API server takes it as it is, and the controller finds no
@@ -84,7 +85,7 @@ var _ = Describe("Policy packs", func() {
 		stored := pol.DeepCopy()
 		Expect(k8sClient.Create(ctx, stored, client.DryRunAll)).To(Succeed())
 		Expect(stored.Spec.RateLimits.MaxActionsPerHour).To(BeEquivalentTo(safety.DefaultMaxActionsPerHour))
-		Expect(stored.Spec.Plugins).To(HaveLen(3))
+		Expect(stored.Spec.Plugins).To(HaveLen(4))
 		// As the controller reports the plugin.
 		stored.Status.Plugins = []kur8iov1alpha1.PluginStatus{{Name: ceph.Name, Node: testNode,
 			Scope:   kur8iov1alpha1.PluginScopeCluster,
