@@ -207,3 +207,25 @@ plugins:
 # plugin is enabled under plugins.
 rules:
   enabled: true
+
+# A ready-made cluster Policy, which says what Kuratio may do by itself:
+#   none           no Policy from the chart. Kuratio observes until you make
+#                  one.
+#   observe        a Policy in which every domain only observes.
+#   node-recovery  brings back nodes that stop responding, nothing else:
+#                  restarts the kubelet, k3s-agent or container runtime, kills
+#                  the pod that uses the most memory, and as the last step
+#                  reboots the node. For nodes nobody can reach, such as
+#                  headless Raspberry Pis; for a node that hangs completely
+#                  turn on agent.watchdog too.
+#   unsafe         runs every runbook without asking, the high-risk ones too:
+#                  reboots nodes, restarts k3s servers, approves kubelet
+#                  certificates, grows claims without a limit.
+# The last two act from the first day, with no week in suggest. In all of
+# them the other limits hold: one node at a time, no control-plane node
+# unless the others keep quorum (so never the only one while its API works),
+# six actions an hour, cooldowns and the circuit breaker.
+#
+# The Policy is named cluster and there can be only one: delete one you made
+# by hand first. Changing back to none deletes it.
+policyPack: none

@@ -1025,6 +1025,11 @@ func (in *PolicySpec) DeepCopyInto(out *PolicySpec) {
 		*out = new(v1.Duration)
 		**out = **in
 	}
+	if in.AutoApprove != nil {
+		in, out := &in.AutoApprove, &out.AutoApprove
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	if in.SettlePeriod != nil {
 		in, out := &in.SettlePeriod, &out.SettlePeriod
 		*out = new(v1.Duration)

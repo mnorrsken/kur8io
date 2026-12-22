@@ -1,8 +1,22 @@
 Kuratio {{ .Chart.AppVersion }} is installed in namespace {{ .Release.Namespace }}.
 
+{{ if eq (.Values.policyPack | default "none") "unsafe" -}}
+This is a pre-alpha build. WARNING: policy pack unsafe. Kuratio runs every
+repair without asking, from now on: it may reboot nodes, restart k3s servers
+and grow volumes. Stop it at any time:
+
+  kubectl annotate policy.kur8io.nlforge.se cluster kur8io.nlforge.se/pause=true
+{{- else if eq (.Values.policyPack | default "none") "node-recovery" -}}
+This is a pre-alpha build. Policy pack node-recovery: Kuratio repairs nodes
+that stop responding by itself, and may reboot them. Everything else it only
+records. Stop it at any time:
+
+  kubectl annotate policy.kur8io.nlforge.se cluster kur8io.nlforge.se/pause=true
+{{- else -}}
 This is a pre-alpha build. Every domain starts in observe: Kuratio records
 incidents and diagnoses but changes nothing until the cluster Policy sets a
 domain to suggest or enforce.
+{{- end }}
 
 The controller and the agent run on the host network and the agent as root,
 so the namespace must allow privileged pods:

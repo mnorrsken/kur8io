@@ -35,7 +35,7 @@ const (
 )
 
 // Risk is the risk level of a runbook. High-risk runbooks need approval in
-// every mode.
+// every mode, unless the Policy names them in autoApprove.
 // +kubebuilder:validation:Enum=low;high
 type Risk string
 

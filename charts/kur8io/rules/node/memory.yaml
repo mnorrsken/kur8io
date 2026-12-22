@@ -7,12 +7,13 @@
 # First choice: kill the BestEffort or Burstable pod that uses the most
 # memory (never static pods, kube-system or Kuratio's own). Last resort, when
 # that did not help: reboot the node. With the API up the reboot needs
-# approval in every mode; without the API for 5 minutes the agent may run it
+# approval, unless the Policy names it in autoApprove (policy packs
+# node-recovery and unsafe); without the API for 5 minutes the agent may run it
 # on its own node in enforce. A node too hung for the agent is left to the
 # watchdog (agent.watchdog in values.yaml).
 #
 # Fault tests: test/fault/memory_test.go (kind: FreeMemory; k3s: FreeMemory,
-# reboot without the API, watchdog).
+# reboot without the API, reboot with policy pack node-recovery, watchdog).
 apiVersion: kur8io.nlforge.se/v1alpha1
 kind: Check
 metadata:

@@ -174,6 +174,26 @@ var _ = Describe("Remediation Controller", func() {
 		Expect(rem.Status.Steps[0].Message).To(ContainSubstring("precondition 0 is false"))
 	})
 
+	It("runs a high-risk runbook without approval only when the Policy names it", func() {
+		p := validPolicy()
+		p.Spec.DefaultMode, p.Spec.SoakPeriod = kur8iov1alpha1.ModeEnforce, &metav1.Duration{}
+		p.Spec.AutoApprove = []string{"rem-auto"}
+		create(ctx, p)
+		high := func(rb *kur8iov1alpha1.Runbook) {
+			skipStep(rb)
+			rb.Spec.Risk = kur8iov1alpha1.RiskHigh
+		}
+		inc := faultyIncident(ctx, "rem-auto-inc", "rem-auto-check", testT0)
+		other := newRemediation("rem-auto-other", inc, readyRunbook(ctx, "rem-auto-other", "rem-auto-check", high), nil)
+		reconcileRem(other)
+		Expect(other.Status.Phase).To(Equal(kur8iov1alpha1.RemediationAwaitingApproval))
+
+		rem := newRemediation("rem-auto", inc, readyRunbook(ctx, "rem-auto", "rem-auto-check", high), nil)
+		reconcileRem(rem)
+		Expect(rem.Status.Phase).To(Equal(kur8iov1alpha1.RemediationVerifying))
+		Expect(rem.Spec.Approval).To(BeEmpty())
+	})
+
 	It("is Rejected when a human rejects it", func() {
 		withPolicy(ctx, kur8iov1alpha1.ModeSuggest)
 		rb := readyRunbook(ctx, "rem-reject", "rem-reject-check", nil)

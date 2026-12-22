@@ -51,8 +51,9 @@ Read the page for the area you touch first. Wiki skills hold cross-repo rules.
 - **A new install changes nothing.** Every domain starts in `observe`. Modes:
   `observe` records, `suggest` creates remediations awaiting approval,
   `enforce` runs low-risk runbooks only.
-- **High-risk runbooks need approval in every mode.** Only exception: API
-  down, the agent's own node, as a last resort after low-risk ones failed.
+- **High-risk runbooks need approval in every mode.** Two exceptions: API
+  down, the agent's own node, as a last resort after low-risk ones failed; and
+  runbooks the Policy names in `autoApprove` (empty by default).
 - **Blast radius:** one node at a time. No node-side action on a
   control-plane node or etcd member, and no action on a control-plane
   component's pod, unless quorum holds without it (API down: own node only).
@@ -81,7 +82,8 @@ bounded, redacted evidence bundle and a notification; then a human acts.
 - Controller and agent talk only through API objects. API down (5 min): the
   agent runs cached offline runbooks on its own node, domain in `enforce`,
   control plane too; reboot only as last resort; also free memory, watchdog.
-- `enforce` after 7 days in `suggest`; fencing later (likely Medik8s).
+- `enforce` after 7 days in `suggest`, at once in chart `policyPack` `node-recovery`
+  and `unsafe` (both use `autoApprove`; default `none`). Fencing later (likely Medik8s).
   Approvals: kubelet serving CSRs (own names) and k3s cert renewal, high risk.
 - etcd: one member at a time, while quorum holds; `NOSPACE` is detect-only.
   CoreDNS: the controller probes each pod IP (one incident per pod).

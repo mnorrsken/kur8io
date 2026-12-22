@@ -125,9 +125,20 @@ func SoakPeriod(policy *kur8iov1alpha1.Policy) time.Duration {
 	return policy.Spec.SoakPeriod.Duration
 }
 
+// AutoApproveAll in the Policy's autoApprove names every high-risk runbook.
+const AutoApproveAll = "*"
+
+// AutoApproved reports whether the Policy lets this runbook run without
+// approval in enforce although its risk is high.
+func AutoApproved(policy *kur8iov1alpha1.Policy, runbook string) bool {
+	return policy != nil && (slices.Contains(policy.Spec.AutoApprove, AutoApproveAll) ||
+		(runbook != "" && slices.Contains(policy.Spec.AutoApprove, runbook)))
+}
+
 // RouteFor maps a mode and a runbook's risk to a route. Only a low-risk
-// runbook in enforce mode runs without approval. An unknown mode or risk is
-// treated as the safest value.
+// runbook in enforce mode runs without approval (checkMode knows the two
+// exceptions: the Policy's autoApprove and an offline last resort). An
+// unknown mode or risk is treated as the safest value.
 func RouteFor(mode kur8iov1alpha1.Mode, risk kur8iov1alpha1.Risk) Route {
 	switch mode {
 	case kur8iov1alpha1.ModeEnforce:
@@ -325,6 +336,9 @@ func checkMode(in Input) []Finding {
 	risk := Risk(in.Runbook, in.Policy)
 	route := RouteFor(mode, risk)
 	if route == RouteApproval && in.LastResort && mode == kur8iov1alpha1.ModeEnforce && in.Runbook.Spec.LastResort {
+		route = RouteAutomatic
+	}
+	if route == RouteApproval && mode == kur8iov1alpha1.ModeEnforce && AutoApproved(in.Policy, in.Runbook.Name) {
 		route = RouteAutomatic
 	}
 	switch route {

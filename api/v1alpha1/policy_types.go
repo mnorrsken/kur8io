@@ -151,6 +151,17 @@ type PolicySpec struct {
 	// +kubebuilder:default="168h"
 	SoakPeriod *metav1.Duration `json:"soakPeriod,omitempty"`
 
+	// autoApprove names high-risk runbooks that run without approval in a
+	// domain in enforce; "*" names them all. Unset, every high-risk runbook
+	// waits for a human. All other limits still hold: blast radius, quorum,
+	// rate limits, cooldown, circuit breaker, pause and exclusions.
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MaxLength=253
+	// +kubebuilder:validation:items:Pattern=`^(\*|[a-z0-9]([-a-z0-9.]*[a-z0-9])?)$`
+	AutoApprove []string `json:"autoApprove,omitempty"`
+
 	// settlePeriod is how long a node that became Ready again stays in
 	// maintenance (status.maintenance), while its pods start after a reboot.
 	// 0s turns it off: then only a cordoned node is in maintenance.

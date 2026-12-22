@@ -1,0 +1,51 @@
+{{- /*
+The policy pack (policyPack in values.yaml): the cluster Policy, ready made.
+With none there is no Policy, and every domain observes.
+*/}}
+{{- $pack := .Values.policyPack | default "none" }}
+{{- if not (has $pack (list "none" "observe" "node-recovery" "unsafe")) }}
+{{- fail (printf "policyPack is %q; use none, observe, node-recovery or unsafe" $pack) }}
+{{- end }}
+{{- if ne $pack "none" }}
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Policy
+metadata:
+  name: cluster
+  labels:
+    {{- include "kur8io.labels" . | nindent 4 }}
+  annotations:
+    kur8io.nlforge.se/policy-pack: {{ $pack }}
+spec:
+  {{- if eq $pack "unsafe" }}
+  defaultMode: enforce
+  # Act from the first day, high-risk runbooks included.
+  soakPeriod: 0s
+  autoApprove: ["*"]
+  {{- else }}
+  defaultMode: observe
+  {{- end }}
+  {{- if eq $pack "node-recovery" }}
+  domains:
+    - name: node
+      mode: enforce
+  soakPeriod: 0s
+  # Runs only after node-free-memory did not help.
+  autoApprove: [node-reboot-memory]
+  {{- end }}
+  {{- $p := .Values.plugins }}
+  {{- if or $p.flannel.enabled $p.cilium.enabled $p.ceph.enabled }}
+  plugins:
+    {{- if $p.flannel.enabled }}
+    - name: flannel
+    {{- end }}
+    {{- if $p.cilium.enabled }}
+    - name: cilium
+    {{- end }}
+    {{- if $p.ceph.enabled }}
+    - name: ceph
+      {{- if eq $pack "unsafe" }}
+      actions: [RestartDaemon]
+      {{- end }}
+    {{- end }}
+  {{- end }}
+{{- end }}

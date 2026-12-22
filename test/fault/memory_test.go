@@ -21,6 +21,7 @@ package fault
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -30,6 +31,7 @@ import (
 	eventsv1 "k8s.io/api/events/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/yaml"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 )
@@ -221,6 +223,77 @@ func TestK3sRebootWithoutAPI(t *testing.T) {
 			rebooted = rebooted || strings.Contains(ev.Note, "ran the last resort node-reboot-memory")
 		}
 		return freed && rebooted, strings.Join(notes, " | ")
+	})
+}
+
+// TestK3sNodeRecoveryPack: the chart's Policy pack node-recovery, with the API
+// up. A process outside Kubernetes takes the agent node's memory, so killing a
+// pod does not help, and Kuratio reboots the node without a human.
+func TestK3sNodeRecoveryPack(t *testing.T) {
+	needTopology(t, topologyK3s)
+	ctx := context.Background()
+	defer dump(t)
+	agent := k3sAgentNode(t)
+	shortCooldown(t, "node-free-memory")
+	shortCooldown(t, "node-reboot-memory")
+	usePolicyPack(t, "node-recovery")
+
+	boot := bootID(agent)
+	before := memAvailable(t, agent)
+	nodeExec(t, agent, "systemd-run", "--unit", "kur8io-fault-hog", "--collect", "sh", "-c", hogScript(hogMiB()))
+	t.Cleanup(func() { _, _ = onNode(agent, "systemctl", "stop", "kur8io-fault-hog") })
+	held := waitHogHolds(t, agent, before)
+	faultBelow(t, (before+held)/2)
+	start := time.Now()
+
+	waitRebooted(t, agent, boot, 15*time.Minute)
+	t.Logf("rebooted %s after the fault", time.Since(start).Round(time.Second))
+	eventually(t, "reboot remediation succeeded", 10*time.Minute, func() (bool, string) {
+		inc := incidentFor(ctx, memoryCheck, agent)
+		if inc == nil || inc.Status.RemediationRef == "" {
+			return false, "no remediation"
+		}
+		var rem kur8iov1alpha1.Remediation
+		if err := env.Client.Get(ctx, client.ObjectKey{Name: inc.Status.RemediationRef}, &rem); err != nil {
+			return false, err.Error()
+		}
+		if rem.Spec.RunbookRef != "node-reboot-memory" || rem.Spec.Approval != "" {
+			t.Fatalf("remediation %s ran %s with approval %q; want node-reboot-memory without one",
+				rem.Name, rem.Spec.RunbookRef, rem.Spec.Approval)
+		}
+		return rem.Status.Phase == kur8iov1alpha1.RemediationSucceeded,
+			fmt.Sprintf("%s %+v %v", rem.Status.Phase, rem.Status.Steps, rem.Status.Conditions)
+	})
+}
+
+// usePolicyPack puts the spec of one of the chart's Policy packs on the
+// cluster's Policy for one test, and the suite's own back afterwards.
+func usePolicyPack(t *testing.T, pack string) {
+	t.Helper()
+	ctx := context.Background()
+	out, err := run("helm", "template", "kur8io", filepath.Join("..", "..", "charts", "kur8io"),
+		"--set", "policyPack="+pack, "--show-only", "templates/policy.yaml")
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	var want, pol kur8iov1alpha1.Policy
+	if err := yaml.UnmarshalStrict([]byte(out), &want); err != nil {
+		t.Fatal(err)
+	}
+	key := client.ObjectKey{Name: kur8iov1alpha1.PolicyName}
+	if err := env.Client.Get(ctx, key, &pol); err != nil {
+		t.Fatal(err)
+	}
+	was := pol.Spec.DeepCopy()
+	pol.Spec = want.Spec
+	if err := env.Client.Update(ctx, &pol); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := env.Client.Get(ctx, key, &pol); err == nil {
+			pol.Spec = *was
+			_ = env.Client.Update(ctx, &pol)
+		}
 	})
 }
 

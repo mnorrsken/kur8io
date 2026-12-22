@@ -116,6 +116,50 @@ func TestCheck(t *testing.T) {
 		{"last resort online still needs approval", func(in *Input) {
 			in.Runbook.Spec.Risk, in.Runbook.Spec.LastResort = kur8iov1alpha1.RiskHigh, true
 		}, Wait, ReasonAwaitingApproval, time.Time{}},
+		// The Policy's autoApprove.
+		{"auto-approved high risk proceeds in enforce", func(in *Input) {
+			autoApprove(in, "reboot")
+		}, Proceed, "", time.Time{}},
+		{"all high risk auto-approved", func(in *Input) {
+			autoApprove(in, AutoApproveAll)
+		}, Proceed, "", time.Time{}},
+		{"another runbook auto-approved", func(in *Input) {
+			autoApprove(in, "reboot-memory")
+		}, Wait, ReasonAwaitingApproval, time.Time{}},
+		{"auto-approved still waits in suggest", func(in *Input) {
+			autoApprove(in, AutoApproveAll)
+			in.Policy.Spec.Domains[0].Mode = kur8iov1alpha1.ModeSuggest
+		}, Wait, ReasonAwaitingApproval, time.Time{}},
+		{"auto-approved still waits during the soak", func(in *Input) {
+			autoApprove(in, AutoApproveAll)
+			in.Policy.Spec.SoakPeriod = nil
+		}, Wait, ReasonAwaitingApproval, time.Time{}},
+		{"auto-approved does nothing in observe", func(in *Input) {
+			autoApprove(in, AutoApproveAll)
+			in.Policy.Spec.Domains[0].Mode = kur8iov1alpha1.ModeObserve
+		}, Refuse, ReasonModeObserve, time.Time{}},
+		{"a human can still reject an auto-approved one", func(in *Input) {
+			autoApprove(in, AutoApproveAll)
+			in.Approval = kur8iov1alpha1.ApprovalRejected
+		}, Refuse, ReasonRejected, time.Time{}},
+		{"auto-approved still respects pause", func(in *Input) {
+			autoApprove(in, AutoApproveAll)
+			in.Policy.Spec.Paused = true
+		}, Wait, ReasonPaused, time.Time{}},
+		{"auto-approved still respects one node at a time", func(in *Input) {
+			autoApprove(in, AutoApproveAll)
+			in.History.ActiveNodes = []string{"other"}
+		}, Wait, ReasonBlastRadius, time.Time{}},
+		{"auto-approved still needs quorum on a control-plane node", func(in *Input) {
+			autoApprove(in, AutoApproveAll)
+			in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionRebootNode}}
+			in.ControlPlane = &Quorum{Members: 1}
+		}, Wait, ReasonQuorum, time.Time{}},
+		{"auto-approved does not list a plugin action", func(in *Input) {
+			usePlugin(in, kur8iov1alpha1.RiskHigh)
+			autoApprove(in, AutoApproveAll)
+			in.Policy.Spec.Plugins = nil
+		}, Refuse, ReasonPluginNotAllowed, time.Time{}},
 		// Plugin actions.
 		{"unlisted plugin action is refused", func(in *Input) {
 			usePlugin(in, kur8iov1alpha1.RiskLow)
@@ -371,6 +415,13 @@ func hasReason(v Verdict, r Reason) bool {
 		}
 	}
 	return false
+}
+
+// autoApprove makes the runbook high risk, named reboot, and sets the
+// Policy's autoApprove.
+func autoApprove(in *Input, names ...string) {
+	in.Runbook.Name, in.Runbook.Spec.Risk = "reboot", kur8iov1alpha1.RiskHigh
+	in.Policy.Spec.AutoApprove = names
 }
 
 func TestCheckCombinesFindings(t *testing.T) {

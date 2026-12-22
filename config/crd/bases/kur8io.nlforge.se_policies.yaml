@@ -55,6 +55,19 @@ spec:
           spec:
             description: spec defines the desired state of Policy
             properties:
+              autoApprove:
+                description: |-
+                  autoApprove names high-risk runbooks that run without approval in a
+                  domain in enforce; "*" names them all. Unset, every high-risk runbook
+                  waits for a human. All other limits still hold: blast radius, quorum,
+                  rate limits, cooldown, circuit breaker, pause and exclusions.
+                items:
+                  maxLength: 253
+                  pattern: ^(\*|[a-z0-9]([-a-z0-9.]*[a-z0-9])?)$
+                  type: string
+                maxItems: 64
+                type: array
+                x-kubernetes-list-type: set
               defaultMode:
                 default: observe
                 description: defaultMode applies to every domain not listed in domains.
