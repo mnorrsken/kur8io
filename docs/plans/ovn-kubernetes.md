@@ -1,6 +1,6 @@
 # Plan: OVN-Kubernetes plugin
 
-Status: plan only, written 2026-12-22. Nothing here is built.
+Status: in progress. Written and approved 2026-12-22.
 
 Goal: Kuratio finds a broken OVN-Kubernetes on an OKD/OpenShift node and restarts what
 is broken, the same way as for Cilium. Tested on the OKD lab.
@@ -102,7 +102,7 @@ New file `charts/kur8io/rules/cni/ovn-kubernetes.yaml`.
 
 | Runbook | What it does | Risk | Cooldown |
 | --- | --- | --- | --- |
-| `cni-restart-ovnkube-node` | Deletes the node's `ovnkube-node` pod | low, see [Decisions](#decisions-needed) | 30m |
+| `cni-restart-ovnkube-node` | Deletes the node's `ovnkube-node` pod | low, see [Decisions](#decisions) | 30m |
 | `cni-restart-ovnkube-node-not-ready` | Deletes that one pod | same | 30m |
 | `cni-restart-ovnkube-control-plane` | Deletes the control-plane pods, one at a time | high | 1h |
 
@@ -211,15 +211,15 @@ opens no `cni-ovn-*` incident.
 | Older OpenShift versions refresh the metrics more slowly | `for` is 3 minutes. Only the lab's version is promised. |
 | The lab has one node | "One node at a time" and two control planes are not tested on OKD; the gate's own tests cover them. |
 
-## Decisions needed
+## Decisions
 
-1. **Is the `ovnkube-node` restart low risk?** Proposed: low, like Cilium, if step 0 shows
-   that running pods keep their traffic. Otherwise high.
-2. **OVS down: only report?** Proposed: yes. A restart of OVS can cut the whole node off,
-   and the agent may not restart those units today.
-3. **Fault tests only on the OKD lab?** The safety rule says kind and k3s, which do not run
-   OVN. Proposed: accept the OKD lab for these rules, run before releases like the k3s
-   lab.
+Decided by the user on 2026-12-22:
+
+1. **The `ovnkube-node` restart is low risk**, like Cilium's, on one condition: step 0
+   shows that running pods keep their traffic. If they do not, it is high risk.
+2. **OVS down is only reported.** A restart of OVS can cut the whole node off.
+3. **The OKD lab is enough for the fault tests of these rules.** kind and k3s here do not
+   run OVN. The suite runs before releases, like the k3s lab's.
 
 ## Later
 
