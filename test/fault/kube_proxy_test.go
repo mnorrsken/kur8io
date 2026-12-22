@@ -93,9 +93,13 @@ func TestKubeProxyRulesFlushed(t *testing.T) {
 // breakServiceRules flushes kube-proxy's rules for the kubernetes Service
 // on node, so the node cannot reach it, and returns when. kube-proxy writes
 // all its rules again once an hour, which would end the fault early, so it
-// is restarted first. The cleanup restarts it again if it still fails.
+// is restarted first. A kube-proxy that starts while the API server is not
+// ready writes all its rules once it is, which would end the fault too, so
+// the API has to be ready for a while before that. The cleanup restarts
+// kube-proxy again if it still fails.
 func breakServiceRules(ctx context.Context, t *testing.T, node string) time.Time {
 	t.Helper()
+	apiSettled(ctx, t, node)
 	restartKubeProxy(t, node)
 	serviceAnswers(ctx, t, node, true, time.Minute)
 	chain := strings.TrimSpace(nodeExec(t, node, "sh", "-c",
@@ -110,6 +114,26 @@ func breakServiceRules(ctx context.Context, t *testing.T, node string) time.Time
 	})
 	serviceAnswers(ctx, t, node, false, 30*time.Second)
 	return flushed
+}
+
+// apiSettled waits until the API server has been ready for 30 seconds, as
+// seen from node through the Service: an earlier test may have restarted it
+// or its etcd.
+func apiSettled(ctx context.Context, t *testing.T, node string) {
+	t.Helper()
+	var since time.Time
+	eventually(t, "the API is ready for 30s", 5*time.Minute, func() (bool, string) {
+		code, msg := serviceCode(ctx, node)
+		// Without credentials k3s answers 401.
+		if code != "200" && code != "401" {
+			since = time.Time{}
+			return false, msg
+		}
+		if since.IsZero() {
+			since = time.Now()
+		}
+		return time.Since(since) >= 30*time.Second, msg
+	})
 }
 
 // restartKubeProxy restarts kube-proxy on a node: its container on kind (the
