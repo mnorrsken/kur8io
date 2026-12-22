@@ -33,6 +33,7 @@ every repair, and what to do about the faults Kuratio only reports.
 | [`dns`](docs/dns/README.md) | A CoreDNS pod that is stuck | Upstream DNS, forwarding loops, missing replicas |
 | [`api-machinery`](docs/api-machinery/README.md) | A webhook or aggregated API whose pods hang | Namespaces stuck in `Terminating` |
 | [`storage`](docs/storage/README.md) | Hung CSI drivers and provisioners, stale attachments, claims that fill up (within a cap), crashed Ceph daemons | Failed filesystems, stuck claims, Ceph health |
+| [`database`](docs/database/README.md) | A stuck CloudNativePG replica (restart) | A CloudNativePG replica with damaged or too old data (made again), no primary, failed backups |
 | [`capacity`](docs/capacity/README.md) | A node's disk that fills up: unused images, old journal files; failed pods that were replaced; a time service that stopped | Nodes under pressure, eviction storms, pods with very large logs, kernel limits (sysctl); limits, quotas and PodDisruptionBudgets that are too tight |
 
 Supported distributions: **kubeadm** and **k3s**. CNIs with their own rules:
@@ -49,7 +50,7 @@ flowchart LR
   end
   subgraph control-plane nodes
     C[Controller<br/>leader-elected]
-    CP[Cluster plugins<br/>ceph]
+    CP[Cluster plugins<br/>ceph, cnpg]
   end
   API[(API server)]
   A -- probes and results --> API
@@ -117,7 +118,7 @@ Values that most installs look at (all of them, with comments, are in
 | `replicaCount` | `2` | `1` with a single control-plane node |
 | `agent.distribution` | `auto` | `k3s` on k3s, so its CNI folder and etcd certificate are mounted |
 | `apiServer.extraEndpoints` | `[]` | Control-plane addresses or a VIP, so kubeadm workers find the API on the very first start |
-| `plugins.<name>.enabled` | `false` | `flannel`, `cilium`, `ovn` or `ceph`, see [Plugins](#plugins) |
+| `plugins.<name>.enabled` | `false` | `flannel`, `cilium`, `ovn`, `ceph` or `cnpg`, see [Plugins](#plugins) |
 | `agent.watchdog.enabled` | `false` | To reboot nodes that hang completely, see [Memory and watchdog](docs/node/memory.md#the-watchdog) |
 | `metrics.enabled` | `false` | To scrape the controller, see [Metrics](#metrics) |
 | `agent.enabled`, `manager.hostNetwork` | `true` | `false` to run [without access to the nodes](#without-access-to-the-nodes) |
@@ -169,8 +170,8 @@ The controller still runs only on control-plane nodes. For a cluster that does
 not show them, such as a managed one, set `affinity` to replace that rule, for
 example `affinity: {nodeAffinity: {}}` for any node.
 
-The `ceph` plugin works with both, but it runs as root on the host network, so the
-namespace must be `privileged` again.
+The `ceph` and `cnpg` plugins work with both, but they run as root on the host network,
+so the namespace must be `privileged` again.
 
 ### Upgrade
 
@@ -491,6 +492,7 @@ socket on the node. It answers questions; it never decides anything.
 | `cilium` | Node agent | [The Cilium agent, its addresses and its view of the other nodes](docs/cni/cilium.md) |
 | `ovn` | Node agent | [OVN-Kubernetes' daemons on each node (OKD)](docs/cni/ovn-kubernetes.md) |
 | `ceph` | Controller | [Ceph run by Rook](docs/storage/ceph.md) |
+| `cnpg` | Controller | [PostgreSQL run by CloudNativePG](docs/database/cnpg.md) |
 
 A plugin needs two switches: the chart installs it, and the Policy lets Kuratio
 call it. Its actions must be listed too.
@@ -512,9 +514,8 @@ A policy pack lists the enabled plugins for you; only `unsafe` lists their
 actions. `kubectl get policy.kur8io.nlforge.se cluster -o yaml` shows which
 plugins were found, on which nodes, under `status.plugins`.
 
-To write your own, see [`pkg/plugin/sdk`](pkg/plugin/sdk) and the interface in
-[`proto`](proto). The plugins in [`internal/plugins`](internal/plugins) are
-examples.
+To write your own, see [Build a plugin](docs/plugins.md). It starts from a
+[small sample](examples/plugin-sample).
 
 ## Building on Kuratio
 
@@ -596,6 +597,7 @@ No rule is merged without a test that causes the real fault:
 | `make test-fault` | kind, one control plane and two workers |
 | `make test-fault-ha` | kind, three control planes |
 | `make test-fault-cilium` | kind with Cilium |
+| `make test-fault-cnpg` | kind with CloudNativePG; not in CI |
 | `make test-fault-k3s` | k3s on lab VMs, with Rook-Ceph; not in CI |
 | `make test-fault-okd` | OKD on a lab VM, the OVN-Kubernetes rules only; not in CI |
 

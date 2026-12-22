@@ -26,7 +26,7 @@ so the namespace must allow privileged pods:
 {{- else -}}
 The node agent is off: nothing checks the nodes or etcd, and Kuratio proposes
 no repair that needs the agent.
-{{- if or (include "kur8io.managerHostNetwork" .) .Values.plugins.ceph.enabled }}
+{{- if or (include "kur8io.managerHostNetwork" .) .Values.plugins.ceph.enabled .Values.plugins.cnpg.enabled }}
 
 A pod on the host network or with host folders needs a namespace that allows
 privileged pods:

@@ -34,6 +34,7 @@ import (
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/plugins/ceph"
+	"github.com/mnorrsken/kur8io/internal/plugins/cnpg"
 	"github.com/mnorrsken/kur8io/internal/safety"
 )
 
@@ -77,7 +78,7 @@ var _ = Describe("Policy packs", func() {
 		GinkgoHelper()
 		pol, err := render("--set", "policyPack="+name, "--set", "plugins.flannel.enabled=true",
 			"--set", "plugins.cilium.enabled=true", "--set", "plugins.ovn.enabled=true",
-			"--set", "plugins.ceph.enabled=true")
+			"--set", "plugins.ceph.enabled=true", "--set", "plugins.cnpg.enabled=true")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(pol).NotTo(BeNil())
 		// The API server takes it as it is, and the controller finds no
@@ -85,11 +86,15 @@ var _ = Describe("Policy packs", func() {
 		stored := pol.DeepCopy()
 		Expect(k8sClient.Create(ctx, stored, client.DryRunAll)).To(Succeed())
 		Expect(stored.Spec.RateLimits.MaxActionsPerHour).To(BeEquivalentTo(safety.DefaultMaxActionsPerHour))
-		Expect(stored.Spec.Plugins).To(HaveLen(4))
-		// As the controller reports the plugin.
+		Expect(stored.Spec.Plugins).To(HaveLen(5))
+		// As the controller reports the plugins.
 		stored.Status.Plugins = []kur8iov1alpha1.PluginStatus{{Name: ceph.Name, Node: testNode,
 			Scope:   kur8iov1alpha1.PluginScopeCluster,
-			Actions: []kur8iov1alpha1.PluginActionStatus{{Name: ceph.ActionRestartDaemon, Risk: kur8iov1alpha1.RiskLow, DryRun: true}}}}
+			Actions: []kur8iov1alpha1.PluginActionStatus{{Name: ceph.ActionRestartDaemon, Risk: kur8iov1alpha1.RiskLow, DryRun: true}}},
+			{Name: cnpg.Name, Node: testNode, Scope: kur8iov1alpha1.PluginScopeCluster,
+				Actions: []kur8iov1alpha1.PluginActionStatus{
+					{Name: cnpg.ActionRestartReplica, Risk: kur8iov1alpha1.RiskLow, DryRun: true},
+					{Name: cnpg.ActionRecreateReplica, Risk: kur8iov1alpha1.RiskHigh, DryRun: true}}}}
 		return stored
 	}
 	// verdicts are the built-in runbooks that would run, and those that would

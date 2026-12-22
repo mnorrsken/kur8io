@@ -1,7 +1,7 @@
 {{- include "kur8io.validate" . }}
 {{- $host := include "kur8io.managerHostNetwork" . }}
 {{- /* The cluster plugins' sockets are in a host folder. */}}
-{{- $sockets := or $host .Values.plugins.ceph.enabled }}
+{{- $sockets := or $host .Values.plugins.ceph.enabled .Values.plugins.cnpg.enabled }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:

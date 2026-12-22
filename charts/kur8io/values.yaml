@@ -170,8 +170,8 @@ agent:
 
 # Plugins: a DaemonSet each, on the host network, with its own
 # ServiceAccount. A node plugin (flannel, cilium, ovn) serves probes on
-# /run/kur8io/plugins/<name>.sock for the node agent; a cluster plugin (ceph)
-# on /run/kur8io/cluster-plugins/<name>.sock for the controller. Only the
+# /run/kur8io/plugins/<name>.sock for the node agent; a cluster plugin (ceph,
+# cnpg) on /run/kur8io/cluster-plugins/<name>.sock for the controller. Only the
 # plugins the Policy lists in spec.plugins are called, so enable one here and
 # list it there:
 #   spec:
@@ -195,6 +195,22 @@ plugins:
         memory: 32Mi
       limits:
         memory: 128Mi
+  cnpg:
+    # PostgreSQL clusters run by CloudNativePG. Runs on the controller's
+    # nodes; reads the Clusters and their instances' pods, logs and status
+    # (port 8000: a NetworkPolicy must let the control-plane nodes in). May
+    # delete a replica's pod, and mark a replica so that the CloudNativePG
+    # operator makes it again. No database password.
+    enabled: false
+    # Namespaces with Clusters, such as [databases]. Empty means all: the
+    # plugin then gets its rights in every namespace.
+    namespaces: []
+    resources:
+      requests:
+        cpu: 5m
+        memory: 32Mi
+      limits:
+        memory: 256Mi
   flannel:
     # Flannel as a DaemonSet or built into k3s. Reads Nodes (their pod
     # ranges) and the node's /run/flannel, /sys and /proc.

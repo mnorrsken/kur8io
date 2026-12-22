@@ -1,0 +1,199 @@
+{{- /*
+The CloudNativePG plugin, a cluster plugin: the controller calls it, so it
+runs where the controller does. RBAC cannot say which pods it may touch or
+what it may change in them; the ValidatingAdmissionPolicy below does.
+*/}}
+{{- if .Values.plugins.cnpg.enabled }}
+{{- $full := printf "%s-plugin-cnpg" (include "kur8io.fullname" .) }}
+{{- $sel := printf "app.kubernetes.io/name: %s\napp.kubernetes.io/instance: %s\napp.kubernetes.io/component: plugin-cnpg" (include "kur8io.name" .) .Release.Name }}
+{{- $labels := printf "helm.sh/chart: %s\n%s\napp.kubernetes.io/version: %s\napp.kubernetes.io/managed-by: %s" (include "kur8io.chart" .) $sel (.Chart.AppVersion | quote) .Release.Service }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+{{- $rules := `
+- apiGroups: ["postgresql.cnpg.io"]
+  resources: ["clusters"]
+  verbs: ["get", "list"]
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "list", "patch", "delete"]
+- apiGroups: [""]
+  resources: ["pods/log"]
+  verbs: ["get"]` }}
+{{- range $ns := .Values.plugins.cnpg.namespaces | default (list "") }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ $ns | empty | ternary "ClusterRole" "Role" }}
+metadata:
+  name: {{ $full }}
+  {{- with $ns }}
+  namespace: {{ . }}
+  {{- end }}
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  {{- trim $rules | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ $ns | empty | ternary "ClusterRoleBinding" "RoleBinding" }}
+metadata:
+  name: {{ $full }}
+  {{- with $ns }}
+  namespace: {{ . }}
+  {{- end }}
+  labels:
+    {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: {{ $ns | empty | ternary "ClusterRole" "Role" }}
+  name: {{ $full }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $full }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+---
+# The plugin deletes and changes pods of CloudNativePG replicas only, and
+# the one thing it changes is the annotation that asks the operator to make
+# the replica again.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        operations: ["UPDATE", "DELETE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: cnpg-plugin
+      expression: >-
+        request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:{{ $full }}'
+  variables:
+    - name: mark
+      expression: "'alpha.cnpg.io/unrecoverable'"
+    - name: labels
+      expression: "has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}"
+    - name: old
+      expression: "has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}"
+    - name: new
+      expression: "object != null && has(object.metadata.annotations) ? object.metadata.annotations : {}"
+  validations:
+    - expression: >-
+        'cnpg.io/podRole' in variables.labels && variables.labels['cnpg.io/podRole'] == 'instance' &&
+        'cnpg.io/instanceRole' in variables.labels && variables.labels['cnpg.io/instanceRole'] == 'replica'
+      reason: Forbidden
+      message: the cnpg plugin may only touch the pods of CloudNativePG replicas
+    - expression: >-
+        request.operation == 'DELETE' || (object.spec == oldObject.spec &&
+        (has(object.metadata.labels) ? object.metadata.labels : {}) == variables.labels &&
+        (has(object.metadata.finalizers) ? object.metadata.finalizers : []) ==
+        (has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : []) &&
+        (has(object.metadata.ownerReferences) ? object.metadata.ownerReferences : []) ==
+        (has(oldObject.metadata.ownerReferences) ? oldObject.metadata.ownerReferences : []) &&
+        variables.new.all(k, k == variables.mark || (k in variables.old && variables.old[k] == variables.new[k])) &&
+        variables.old.all(k, k == variables.mark || k in variables.new))
+      reason: Forbidden
+      message: the cnpg plugin may only change the annotation alpha.cnpg.io/unrecoverable
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  policyName: {{ $full }}
+  validationActions: [Deny]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        {{- $sel | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ $full }}
+      hostNetwork: true
+      dnsPolicy: Default
+      {{- with .Values.plugins.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext:
+        # Root with the controller's group: the socket gets that group, so
+        # the controller can call it without root.
+        runAsUser: 0
+        runAsGroup: {{ .Values.podSecurityContext.runAsGroup }}
+        runAsNonRoot: false
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 10
+      containers:
+        - name: plugin
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/plugin-cnpg"]
+          args:
+            - --namespaces={{ join "," .Values.plugins.cnpg.namespaces }}
+            - --socket-group={{ .Values.podSecurityContext.runAsGroup }}
+            - --api-endpoints={{ include "kur8io.apiEndpoints" . }}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          resources:
+            {{- toYaml .Values.plugins.cnpg.resources | nindent 12 }}
+          volumeMounts:
+            - name: sockets
+              mountPath: /run/kur8io/cluster-plugins
+      volumes:
+        - name: sockets
+          hostPath:
+            path: /run/kur8io/cluster-plugins
+            type: DirectoryOrCreate
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      affinity:
+        nodeAffinity:
+          {{- if .Values.affinity }}
+          {{- toYaml .Values.affinity.nodeAffinity | nindent 10 }}
+          {{- else }}
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: Exists
+          {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

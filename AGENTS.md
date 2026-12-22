@@ -34,6 +34,13 @@ Multi-group layout organizes APIs by group name (e.g., `batch`, `apps`). Check t
 6. Fix `path` in `PROJECT` file for each resource
 7. Update test suite CRD paths (add one more `..` to relative paths)
 
+## Plugins
+
+To build, change or review a plugin (`internal/plugins`, `cmd/plugin-*`), read
+`.claude/skills/build-plugin/SKILL.md` first, then `docs/plugins.md`. The smallest example is
+`examples/plugin-sample`; its build tag `sample` keeps it out of normal builds, and
+`make sample-plugin` tests and builds it.
+
 ## Critical Rules
 
 ### Never Edit These (Auto-Generated)
