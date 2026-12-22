@@ -112,7 +112,16 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GITHUB_TOKEN"
-          helm push .helm-packages/*.tgz "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts"
+          # GHCR often says "not found" for the manifest it has just received.
+          # The same package again works; a new run makes another package.
+          for try in 1 2 3 4 5; do
+            if helm push .helm-packages/*.tgz "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts"; then
+              exit 0
+            fi
+            echo "::warning::chart push failed (try $try of 5)"
+            sleep $((try * 5))
+          done
+          exit 1
 
   release:
     name: GitHub release
