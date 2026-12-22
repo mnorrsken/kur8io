@@ -3,7 +3,7 @@
 #
 # cni-ovn-node-health: needs the OVN plugin (plugins.ovn.enabled, and "ovn"
 # in the Policy's spec.plugins). ovnkube, northd or ovn-controller on the node
-# hangs or lost its database. Their containers have no liveness probe, and
+# hangs or lost its database. OVS being down hangs its metrics too. Their containers have no liveness probe, and
 # northd and ovn-controller no readiness probe either, so nothing else
 # restarts them. Restart the node's ovnkube-node pod.
 #
@@ -13,8 +13,8 @@
 #
 # Both restarts are high risk and need approval. The traffic of running pods
 # should go on, since the flows are in OVS, but that has not been measured
-# yet. New pods wait until ovnkube-node is back: it removes its CNI
-# configuration when it stops, and the node can be NotReady for a moment.
+# yet. New pods wait until ovnkube-node is back, some 40 seconds: it removes
+# its CNI configuration when it stops.
 #
 # cni-ovn-control-plane-no-leader: nobody renews the control plane's Lease, so
 # new nodes get no pod range. It works for the whole cluster, so its restart

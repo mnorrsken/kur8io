@@ -8,7 +8,7 @@ This folder describes the rules, one folder per domain.
 | [`node`](node/README.md) | [Kubelet and container runtime](node/kubelet-and-runtime.md) · [Memory and watchdog](node/memory.md) · [Certificates](node/certificates.md) |
 | [`control-plane`](control-plane/README.md) | API server, scheduler, controller-manager |
 | [`etcd`](etcd/README.md) | Members, database size, disk |
-| [`cni`](cni/README.md) | [Flannel](cni/flannel.md) · [Cilium](cni/cilium.md) |
+| [`cni`](cni/README.md) | [Flannel](cni/flannel.md) · [Cilium](cni/cilium.md) · [OVN-Kubernetes](cni/ovn-kubernetes.md) |
 | [`kube-proxy`](kube-proxy/README.md) | Service rules on each node |
 | [`dns`](dns/README.md) | CoreDNS and upstream DNS |
 | [`api-machinery`](api-machinery/README.md) | Webhooks, aggregated APIs, namespaces |

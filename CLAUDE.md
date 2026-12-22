@@ -33,6 +33,7 @@ Read the page for the area you touch first. Wiki skills hold cross-repo rules.
 | Repository / license | `github.com/mnorrsken/kur8io`, Apache-2.0 |
 | API group | `kur8io.nlforge.se`, starting at `v1alpha1` |
 | Milestone 1 distributions / CNI | kubeadm, k3s / Flannel, Cilium |
+| OVN-Kubernetes (OKD) | rules and plugin only, no OKD adapter yet; `make test-fault-okd` |
 
 ## Architecture in one screen
 

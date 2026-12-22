@@ -36,6 +36,9 @@ Where Cilium replaces kube-proxy there is no kube-proxy pod to restart. The faul
 still found; the repair fails and the incident goes to a human. Look at the
 [Cilium agent](../cni/cilium.md) on that node.
 
+OVN-Kubernetes has no kube-proxy either. There no repair is tried, and the incident goes
+straight to a human. Look at [`ovnkube-node`](../cni/ovn-kubernetes.md) on that node.
+
 ## When it is reported
 
 **Crash loop.** The evidence has the exit code and the last message. It is mostly the
