@@ -2,10 +2,19 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-22
+
+> The fault-injection suites on kind, three control planes and the k3s lab were
+> **not run** for this release. The Cilium suite passed on an earlier commit,
+> before the OVN-Kubernetes rules and the changes for running without the agent.
+> The OVN-Kubernetes tests passed on the OKD lab, also before the latter.
+
 ### Added
 - **OVN-Kubernetes plugin and rules** — for OVN-Kubernetes as OKD and OpenShift run it. `plugins.ovn.enabled` installs a node plugin with one probe, `NodeHealth`: it reads the metrics that `ovnkube-node` serves on the node's loopback address (`plugins.ovn.ovnkubeMetrics`, `plugins.ovn.ovnMetrics`) and finds a hung `ovnkube`, `northd` or `ovn-controller`. A metric that is missing counts as unknown, not as a fault. Runbooks, all high risk: `cni-restart-ovnkube-node` for that, `cni-restart-ovnkube-node-not-ready` for a pod that stays not ready, and `cni-restart-ovnkube-control-plane` when nobody renews the control plane's Lease. While `ovnkube-node` restarts, new connections from pods to the outside fail for about a second; other traffic of running pods goes on. Open vSwitch down on a node (`cni-ovn-vswitchd-down`, `cni-ovn-ovsdb-down`) is only reported. Kuratio has no OKD adapter yet: keep the other domains in `observe` there. Fault tests on an OKD lab VM: `make test-fault-okd`.
+- **Running without access to the nodes** — for watching a cluster. `manager.hostNetwork: false` (new) puts the controller on the pod network; it then uses the `kubernetes` Service or `apiServer.extraEndpoints`, and mounts no host folder unless the Ceph plugin is on. Together with `agent.enabled: false` nothing runs as root on the nodes and the namespace can have the Pod Security level `restricted`. The controller then stops working when the CNI does, so the chart refuses `policyPack` `node-recovery` and `unsafe` with it.
 
 ### Changed
+- **`agent.enabled: false` is supported** — before, repairs that need the node agent were still proposed, and failed after a timeout. Now the controller knows that the agent is off (new flag `--node-agent`): such an incident is `Undiagnosed` in `suggest` and `enforce`, and such a Remediation is skipped (`NoNodeAgent`). A repair that restarts a control-plane component's pod waits, since nothing knows the health of etcd. The chart leaves out the checks that only the agent runs, and refuses the `flannel`, `cilium` and `ovn` plugins and `policyPack: node-recovery` without the agent.
 - **No kube-proxy restart on OVN-Kubernetes** — it has no kube-proxy, so `kube-proxy-restart-pod` failed there. `kube-proxy-service-unreachable` is now reported at once on such a node. It and the two node network checks have the new evidence `ovn`.
 
 ## [0.4.1] - 2026-12-22

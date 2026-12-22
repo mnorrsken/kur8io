@@ -72,6 +72,7 @@ func main() {
 	var secureMetrics bool
 	var enableHTTP2 bool
 	var apiEndpoints string
+	var nodeAgent bool
 	var namespace string
 	var nodeName, clusterPluginDir string
 	var tlsOpts []func(*tls.Config)
@@ -95,6 +96,8 @@ func main() {
 		"The node this replica runs on, where it calls the cluster plugins. Empty calls none.")
 	flag.StringVar(&clusterPluginDir, "cluster-plugin-dir", sdk.ClusterSocketDir,
 		"The directory of the cluster plugins' sockets on the node.")
+	flag.BoolVar(&nodeAgent, "node-agent", true,
+		"Whether the node agent is installed. Without it no repair that needs the agent is proposed or run.")
 	flag.StringVar(&apiEndpoints, "api-endpoints", "",
 		"API server endpoints (host:port, comma-separated) tried in order instead of the kubernetes Service. "+
 			"\"local\" stands for the API server on this node (127.0.0.1:6443). Empty uses the in-cluster config.")
@@ -261,6 +264,7 @@ func main() {
 		Engine:    eng,
 		Clock:     clk,
 		Recorder:  recorder,
+		NoAgent:   !nodeAgent,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "incident")
 		os.Exit(1)
@@ -274,6 +278,7 @@ func main() {
 		Clock:     clk,
 		Recorder:  recorder,
 		Plugins:   clusterPlugins,
+		NoAgent:   !nodeAgent,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "remediation")
 		os.Exit(1)

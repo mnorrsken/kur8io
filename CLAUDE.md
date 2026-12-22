@@ -42,7 +42,8 @@ Read the page for the area you touch first. Wiki skills hold cross-repo rules.
 - **Node agent**: DaemonSet on every node. Node-local probes and actions
   (kubelet, runtime, CNI config, systemd units).
 - **Plugins**: gRPC on a Unix socket, a DaemonSet each; cluster-wide ones the controller calls.
-- Controller and agent run on host networking, to survive broken pod networking.
+- Controller and agent run on host networking, to survive broken pod networking. To only
+  watch: `agent.enabled: false`, `manager.hostNetwork: false` (never the default).
 - Stages per incident, each an interface: detect, diagnose, remediate, verify.
 - Distribution adapters hide how components run (kubeadm, k3s, OpenShift).
 - API outage: the agent on control-plane nodes acts from runbooks cached on

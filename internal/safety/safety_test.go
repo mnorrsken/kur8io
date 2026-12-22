@@ -343,6 +343,26 @@ func TestCheck(t *testing.T) {
 			in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionApproveKubeletServingCSR}}
 		}, Proceed, "", time.Time{}},
 
+		// No node agent.
+		{"a node-side step needs the agent", func(in *Input) {
+			in.NoAgent = true
+			in.Steps[0].NodeSide = true
+		}, Refuse, ReasonNoAgent, time.Time{}},
+		{"approval does not replace the agent", func(in *Input) {
+			in.NoAgent, in.Approval = true, kur8iov1alpha1.ApprovalApproved
+			in.Steps[0].NodeSide = true
+		}, Refuse, ReasonNoAgent, time.Time{}},
+		{"other steps run without the agent", func(in *Input) {
+			in.NoAgent = true
+			in.ControlPlane = &Quorum{Members: 1}
+			in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionRestartPod}}
+		}, Proceed, "", time.Time{}},
+		{"without the agent quorum is not known", func(in *Input) {
+			in.NoAgent = true
+			in.ControlPlane = &Quorum{Members: 3, HealthyOthers: 2}
+			in.Steps = []StepTarget{{Action: kur8iov1alpha1.ActionRestartPod, ControlPlanePod: true}}
+		}, Wait, ReasonQuorum, time.Time{}},
+
 		// Blast radius and quorum.
 		{"remediation running on another node", func(in *Input) { in.History.ActiveNodes = []string{"worker-2"} },
 			Wait, ReasonBlastRadius, time.Time{}},

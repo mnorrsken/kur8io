@@ -189,6 +189,7 @@ const (
 	ReasonManagedElsewhere Reason = "ManagedElsewhere"
 	ReasonBlastRadius      Reason = "BlastRadius"
 	ReasonQuorum           Reason = "QuorumAtRisk"
+	ReasonNoAgent          Reason = "NoNodeAgent"
 )
 
 // Finding is one rule that stopped a remediation.
@@ -230,6 +231,8 @@ type StepTarget struct {
 	// component (kube-apiserver, etcd, kube-scheduler,
 	// kube-controller-manager), or when that could not be ruled out.
 	ControlPlanePod bool
+	// NodeSide is set when the node agent runs the step.
+	NodeSide bool
 }
 
 // History is what has happened before, gathered by the caller.
@@ -272,6 +275,10 @@ type Input struct {
 	Steps   []StepTarget
 	History History
 
+	// NoAgent is set when Kuratio runs without the node agent: nobody can run
+	// a node-side step, and nobody checks the etcd members.
+	NoAgent bool
+
 	// LastResort is set only by the node agent while it cannot reach the
 	// API, for a last-resort runbook on its own node after the lower-risk
 	// runbook for the same fault failed. In enforce mode the runbook then
@@ -301,6 +308,7 @@ var rules = []func(Input) []Finding{
 	checkOwnership,
 	checkBlastRadius,
 	checkPlugins,
+	checkAgent,
 }
 
 func combine(fs []Finding) Verdict {
@@ -618,6 +626,25 @@ func needsQuorum(s StepTarget) bool {
 		// RestartSystemdUnit, Cordon, Drain and any action added later.
 		return true
 	}
+}
+
+// checkAgent holds what cannot be done, or not safely, without the node agent.
+// The quorum rule counts members with a faulty etcd incident as down, and
+// only the agent makes those: without it a control-plane component's pod is
+// left alone.
+func checkAgent(in Input) []Finding {
+	if !in.NoAgent {
+		return nil
+	}
+	var fs []Finding
+	if i := slices.IndexFunc(in.Steps, func(s StepTarget) bool { return s.NodeSide }); i >= 0 {
+		fs = append(fs, refuse(ReasonNoAgent, "%s needs the node agent, which is turned off", in.Steps[i].Action)...)
+	}
+	if in.ControlPlane != nil && slices.ContainsFunc(in.Steps, func(s StepTarget) bool { return s.ControlPlanePod }) {
+		fs = append(fs, wait(ReasonQuorum, time.Time{},
+			"without the node agent the health of the etcd members is not known, so quorum is not either")...)
+	}
+	return fs
 }
 
 func checkBlastRadius(in Input) []Finding {

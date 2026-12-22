@@ -503,4 +503,40 @@ var _ = Describe("Remediation Controller", func() {
 
 		Expect(breakers(rb)).To(BeEmpty())
 	})
+
+	Context("without the node agent", func() {
+		It("skips a remediation that needs the agent, approved or not", func() {
+			r.NoAgent = true
+			withPolicy(ctx, kur8iov1alpha1.ModeSuggest)
+			rb := readyRunbook(ctx, "rem-noagent", "rem-noagent-check", nil)
+			inc := faultyIncident(ctx, "rem-noagent-inc", "rem-noagent-check", testT0)
+			rem := newRemediation("rem-noagent", inc, rb, func(rem *kur8iov1alpha1.Remediation) {
+				rem.Spec.Approval = kur8iov1alpha1.ApprovalApproved
+			})
+			reconcileRem(rem)
+			Expect(rem.Status.Phase).To(Equal(kur8iov1alpha1.RemediationSkipped))
+			Expect(progress(rem).Reason).To(Equal(string(safety.ReasonNoAgent)))
+			Expect(rem.Status.Steps).To(BeEmpty())
+		})
+
+		It("fails a dry run, and a step that waits when the agent is turned off, at once", func() {
+			p := withPolicy(ctx, kur8iov1alpha1.ModeEnforce)
+			p.Spec.SoakPeriod = &metav1.Duration{}
+			Expect(k8sClient.Update(ctx, p)).To(Succeed())
+			rb := readyRunbook(ctx, "rem-noagent-run", "rem-noagent-run-check", nil)
+			inc := faultyIncident(ctx, "rem-noagent-run-inc", "rem-noagent-run-check", testT0)
+			rem := newRemediation("rem-noagent-run", inc, rb, nil)
+			reconcileRem(rem)
+			Expect(rem.Status.Phase).To(Equal(kur8iov1alpha1.RemediationRunning))
+			Expect(rem.Status.Steps[0].Phase).To(Equal(kur8iov1alpha1.StepRunning))
+
+			r.NoAgent = true
+			dry := newRemediation("rem-noagent-dry", inc, rb, func(rem *kur8iov1alpha1.Remediation) { rem.Spec.DryRun = true })
+			for _, x := range []*kur8iov1alpha1.Remediation{rem, dry} {
+				reconcileRem(x)
+				Expect(x.Status.Phase).To(Equal(kur8iov1alpha1.RemediationFailed))
+				Expect(x.Status.Steps[0].Message).To(ContainSubstring("turned off"))
+			}
+		})
+	})
 })

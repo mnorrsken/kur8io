@@ -117,6 +117,11 @@ func NodeSide(a kur8iov1alpha1.Action) bool {
 	return false
 }
 
+// NeedsAgent reports whether the node agent runs any of the runbook's steps.
+func NeedsAgent(rb *kur8iov1alpha1.Runbook) bool {
+	return slices.ContainsFunc(rb.Spec.Steps, func(s kur8iov1alpha1.Step) bool { return NodeSide(s.Action) })
+}
+
 // Run runs one action, or one round of a RestartPod or Drain.
 func (e *Executor) Run(ctx context.Context, req Request) (Result, error) {
 	a := req.Action

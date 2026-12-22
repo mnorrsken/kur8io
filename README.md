@@ -66,7 +66,8 @@ flowchart LR
 - **Plugins** add checks for one product. They are off by default.
 - Controller and agent use the host network and connect to the API servers
   directly, not through the `kubernetes` Service. So they keep working when
-  the CNI, kube-proxy or DNS is what is broken.
+  the CNI, kube-proxy or DNS is what is broken. Both can be
+  [turned off](#without-access-to-the-nodes) to only watch a cluster.
 
 A fault goes through these stages:
 
@@ -118,6 +119,57 @@ Values that most installs look at (all of them, with comments, are in
 | `plugins.<name>.enabled` | `false` | `flannel`, `cilium`, `ovn` or `ceph`, see [Plugins](#plugins) |
 | `agent.watchdog.enabled` | `false` | To reboot nodes that hang completely, see [Memory and watchdog](docs/node/memory.md#the-watchdog) |
 | `metrics.enabled` | `false` | To scrape the controller, see [Metrics](#metrics) |
+| `agent.enabled`, `manager.hostNetwork` | `true` | `false` to run [without access to the nodes](#without-access-to-the-nodes) |
+
+### Without access to the nodes
+
+To watch a cluster with nothing on the nodes that runs as root, uses the host
+network or mounts host folders:
+
+```yaml
+agent:
+  enabled: false
+manager:
+  hostNetwork: false
+policyPack: observe
+```
+
+The namespace can then have the Pod Security level `restricted` instead of
+`privileged`. The two switches also work one by one.
+
+**`agent.enabled: false`** leaves out the node agent:
+
+- No checks of the nodes: kubelet, container runtime, memory, certificates, API
+  server health, etcd, Service routing, IP allocations and volume space. Those
+  checks are not installed.
+- No repair on a node, and nothing at all [while the API is
+  down](#when-the-api-is-down). In `suggest` and `enforce`, an incident whose
+  runbook needs the agent becomes `Undiagnosed` (`NoMatch`), so you are told.
+- Nothing knows the health of etcd, so a repair that restarts a control-plane
+  component's pod waits (`QuorumAtRisk`).
+- Not possible with the `flannel`, `cilium` and `ovn` plugins, which only the
+  agent calls, or with the `node-recovery` pack.
+- Open incidents of the node checks stay open when you turn the agent off on an
+  existing install. Delete them by hand.
+
+**`manager.hostNetwork: false`** puts the controller on the pod network, where it
+depends on what it watches:
+
+- When the CNI is down, the controller may not reach the API, and a new one cannot
+  start. So the worst network faults may go unseen.
+- It reaches the API through the `kubernetes` Service, which needs kube-proxy.
+  List the API servers in `apiServer.extraEndpoints` to avoid that.
+- A NetworkPolicy must let it reach the API servers and the CoreDNS pods. A fault
+  in its own network can look like broken CoreDNS pods.
+- For these reasons, leave every domain in `observe`. The chart refuses the
+  `node-recovery` and `unsafe` packs, but it cannot check a Policy of your own.
+
+The controller still runs only on control-plane nodes. For a cluster that does
+not show them, such as a managed one, set `affinity` to replace that rule, for
+example `affinity: {nodeAffinity: {}}` for any node.
+
+The `ceph` plugin works with both, but it runs as root on the host network, so the
+namespace must be `privileged` again.
 
 ### Upgrade
 
@@ -306,7 +358,7 @@ kubectl get incident.kur8io.nlforge.se <name> -o yaml
 
 | `undiagnosedReason` | Meaning |
 | --- | --- |
-| `NoMatch` | No runbook fits. Normal for the faults Kuratio only reports |
+| `NoMatch` | No runbook fits, or it needs the node agent, which is off. Normal for the faults Kuratio only reports |
 | `Conflict` | More than one runbook fits, so none runs |
 | `VerificationFailed` | The repair ran, and the fault is still there |
 | `Reopened` | The fault came back three times, each within an hour of a repair |
@@ -512,6 +564,7 @@ k3s, k3s-agent), whatever a runbook says.
 | A Remediation waits although it is approved | Its `Progressing` condition |
 | A Remediation is `Skipped` | The fault cleared, the runbook changed, or a safety rule refused it; the condition says which |
 | No plugin incidents | `status.plugins` of the Policy, and the `Plugins` condition of the Check |
+| No node or etcd checks at all | `agent.enabled` is `false` |
 | No results from a node | The agent's log: `kubectl -n kur8io-system logs -l app.kubernetes.io/component=agent` |
 | The agent cannot restart units | AppArmor: keep `agent.appArmorProfile.type: Unconfined`, or allow D-Bus to systemd |
 
