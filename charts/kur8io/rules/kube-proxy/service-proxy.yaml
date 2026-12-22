@@ -10,7 +10,8 @@
 #
 # kubeadm: restart the node's kube-proxy pod. k3s runs kube-proxy inside
 # k3s-agent or k3s (server, high risk). Clusters without kube-proxy (Cilium's
-# replacement) have no pod to restart; the incident ends Undiagnosed.
+# replacement) have no pod to restart; the incident ends Undiagnosed. On
+# OVN-Kubernetes, which also does without, no runbook matches.
 #
 # Not covered: a single Service broken while others work, and a kube-proxy
 # pod that crash-loops (a restart does not fix its configuration).
@@ -39,6 +40,8 @@ spec:
       expression: "has(node.status) ? node.status.nodeInfo.kubeletVersion : ''"
     - name: control-plane
       expression: "has(node.metadata.labels) && 'node-role.kubernetes.io/control-plane' in node.metadata.labels"
+    - name: ovn
+      expression: "has(node.metadata.annotations) && 'k8s.ovn.org/node-subnets' in node.metadata.annotations"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
 kind: Runbook
@@ -49,7 +52,7 @@ spec:
   diagnosis:
     name: kube-proxy-rules-broken
     checks: [kube-proxy-service-unreachable]
-    when: "!('kubelet-version' in evidence && evidence['kubelet-version'].contains('+k3s'))"
+    when: "!('kubelet-version' in evidence && evidence['kubelet-version'].contains('+k3s')) && !('ovn' in evidence && evidence['ovn'] == 'true')"
   risk: low
   steps:
     - name: restart-kube-proxy

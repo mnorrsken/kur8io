@@ -1,0 +1,237 @@
+# Built-in rules for OVN-Kubernetes as OKD and OpenShift run it: namespace
+# openshift-ovn-kubernetes, Open vSwitch (OVS) as systemd units on the node.
+#
+# cni-ovn-node-health: needs the OVN plugin (plugins.ovn.enabled, and "ovn"
+# in the Policy's spec.plugins). ovnkube, northd or ovn-controller on the node
+# hangs or lost its database. Their containers have no liveness probe, and
+# northd and ovn-controller no readiness probe either, so nothing else
+# restarts them. Restart the node's ovnkube-node pod.
+#
+# cni-ovn-node-not-ready: an ovnkube-node pod runs but is not ready: its CNI
+# configuration file is gone, or one of its databases does not answer. Restart
+# that pod.
+#
+# Both restarts are high risk and need approval. The traffic of running pods
+# should go on, since the flows are in OVS, but that has not been measured
+# yet. New pods wait until ovnkube-node is back: it removes its CNI
+# configuration when it stops, and the node can be NotReady for a moment.
+#
+# cni-ovn-control-plane-no-leader: nobody renews the control plane's Lease, so
+# new nodes get no pod range. It works for the whole cluster, so its restart
+# is high risk too. On a cluster with one control-plane node the Lease lasts
+# 137 seconds and is renewed every 26, hence the 5 minutes.
+#
+# cni-ovn-vswitchd-down, cni-ovn-ovsdb-down: OVS itself is down on the node.
+# Detect only: it carries the node's own address too, and a restart that goes
+# wrong cuts the node off. Restarting ovnkube-node does not help then, so its
+# runbooks wait.
+#
+# Fault tests: test/fault/ovn_test.go (OKD lab, make test-fault-okd).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: cni-ovn-node-health
+spec:
+  domain: cni
+  interval: 30s
+  # The metrics are up to 30 seconds old, and a new ovnkube-node needs a
+  # minute or two before they are all good.
+  for: 3m
+  source:
+    type: Plugin
+    plugin:
+      plugin: ovn
+      probe: NodeHealth
+  faultWhen: "!result.ok"
+  evidence:
+    - name: error
+      expression: result.error
+    - name: problems
+      expression: "result.problems.join(', ')"
+    - name: northd
+      expression: result.northdStatus
+    - name: southbound-lag-seconds
+      expression: result.sbLagSeconds
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: cni-restart-ovnkube-node
+spec:
+  domain: cni
+  diagnosis:
+    name: ovn-node-unhealthy
+    checks: [cni-ovn-node-health]
+  risk: high
+  steps:
+    - name: restart-pod
+      preconditions:
+        - "!nodeIncidents.exists(i, i.checkRef in ['cni-ovn-vswitchd-down', 'cni-ovn-ovsdb-down'])"
+      action:
+        type: RestartPod
+        restartPod:
+          namespace: openshift-ovn-kubernetes
+          labelSelector:
+            matchLabels:
+              app: ovnkube-node
+      timeout: 5m
+  verification:
+    delay: 1m
+    retries: 3
+  cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: cni-ovn-node-not-ready
+spec:
+  domain: cni
+  interval: 30s
+  # Longer than cni-ovn-node-health, which knows more about the same fault.
+  for: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Pod
+      namespace: openshift-ovn-kubernetes
+      labelSelector:
+        matchLabels:
+          app: ovnkube-node
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) &&
+    object.status.phase == 'Running' &&
+    has(object.status.containerStatuses) &&
+    object.status.containerStatuses.all(c, has(c.state.running)) &&
+    has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type == 'Ready' && c.status == 'False')
+  evidence:
+    - name: node
+      expression: "has(object.spec.nodeName) ? object.spec.nodeName : ''"
+    - name: restarts
+      expression: "has(object.status.containerStatuses) ? object.status.containerStatuses.map(c, c.restartCount).sum() : 0"
+    - name: ready-message
+      expression: "has(object.status.conditions) ? object.status.conditions.filter(c, c.type == 'Ready').map(c, has(c.message) ? c.message : '').join('; ') : ''"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: cni-restart-ovnkube-node-not-ready
+spec:
+  domain: cni
+  diagnosis:
+    name: ovn-node-pod-not-ready
+    checks: [cni-ovn-node-not-ready]
+  risk: high
+  steps:
+    - name: restart-pod
+      # Not a second restart for what cni-ovn-node-health already repairs.
+      # Other cni incidents do not count: the missing CNI file makes the node
+      # NotReady, which is an incident too.
+      preconditions:
+        - "!nodeIncidents.exists(i, i.checkRef in ['cni-ovn-node-health', 'cni-ovn-vswitchd-down', 'cni-ovn-ovsdb-down'])"
+      action:
+        type: RestartPod
+        restartPod:
+          namespace: openshift-ovn-kubernetes
+          labelSelector:
+            matchLabels:
+              app: ovnkube-node
+          targetOnly: true
+      timeout: 5m
+  verification:
+    delay: 1m
+    retries: 3
+  cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: cni-ovn-control-plane-no-leader
+spec:
+  domain: cni
+  interval: 30s
+  for: 1m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: coordination.k8s.io/v1
+      kind: Lease
+      namespace: openshift-ovn-kubernetes
+  faultWhen: >-
+    object.metadata.name == 'ovn-kubernetes-master' &&
+    has(object.spec.renewTime) && now - timestamp(object.spec.renewTime) > duration('5m')
+  evidence:
+    - name: holder
+      expression: "has(object.spec.holderIdentity) ? object.spec.holderIdentity : ''"
+    - name: renewed
+      expression: object.spec.renewTime
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: cni-restart-ovnkube-control-plane
+spec:
+  domain: cni
+  diagnosis:
+    name: ovn-control-plane-no-leader
+    checks: [cni-ovn-control-plane-no-leader]
+  risk: high
+  steps:
+    - name: restart-pods
+      action:
+        type: RestartPod
+        restartPod:
+          namespace: openshift-ovn-kubernetes
+          labelSelector:
+            matchLabels:
+              app: ovnkube-control-plane
+          onIncidentNode: false
+      timeout: 5m
+  verification:
+    # A new leader waits until the old Lease has run out.
+    delay: 3m
+    retries: 3
+  cooldown: 1h
+---
+# Only on nodes that OVN-Kubernetes has set up; elsewhere the unit is not
+# loaded either.
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: cni-ovn-vswitchd-down
+spec:
+  domain: cni
+  interval: 30s
+  for: 1m
+  source:
+    type: Node
+    node:
+      probe: SystemdUnit
+      unit: ovs-vswitchd.service
+  faultWhen: >-
+    !result.ok && result.loadState == 'loaded' &&
+    has(node.metadata.annotations) && 'k8s.ovn.org/node-subnets' in node.metadata.annotations
+  evidence:
+    - name: error
+      expression: result.error
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: cni-ovn-ovsdb-down
+spec:
+  domain: cni
+  interval: 30s
+  for: 1m
+  source:
+    type: Node
+    node:
+      probe: SystemdUnit
+      unit: ovsdb-server.service
+  faultWhen: >-
+    !result.ok && result.loadState == 'loaded' &&
+    has(node.metadata.annotations) && 'k8s.ovn.org/node-subnets' in node.metadata.annotations
+  evidence:
+    - name: error
+      expression: result.error
