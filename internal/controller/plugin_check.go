@@ -18,15 +18,18 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/engine"
 	"github.com/mnorrsken/kur8io/internal/incident"
 	"github.com/mnorrsken/kur8io/internal/metrics"
+	"github.com/mnorrsken/kur8io/internal/pluginclient"
 )
 
 const (
@@ -36,6 +39,9 @@ const (
 	// EventPluginFailed is the reason of the Event for a cluster plugin
 	// probe that failed.
 	EventPluginFailed = "PluginFailed"
+	// pluginRetry is how soon a check whose plugin may still be starting tries
+	// again.
+	pluginRetry = 10 * time.Second
 	// varResult and fieldName are a CEL variable and an object field.
 	varResult = "result"
 	fieldName = "name"
@@ -51,7 +57,8 @@ func clusterPlugin(src *kur8iov1alpha1.CheckSource) bool {
 // runPlugin calls the probe of a cluster plugin on this controller's node
 // and writes the observations to incidents. A probe that fails says
 // nothing about the targets: the run is an Error and the incidents stay as
-// they are.
+// they are. While the plugin may still be starting there is no run: the error
+// is pluginclient.ErrStarting.
 func (r *CheckReconciler) runPlugin(ctx context.Context, chk *kur8iov1alpha1.Check,
 	now time.Time) (kur8iov1alpha1.CheckResult, error) {
 	pol, err := getPolicy(ctx, r.Client)
@@ -65,6 +72,10 @@ func (r *CheckReconciler) runPlugin(ctx context.Context, chk *kur8iov1alpha1.Che
 	var res map[string]any
 	if err == nil {
 		res, err = r.Plugins.Probe(ctx, pol, src)
+	}
+	if errors.Is(err, pluginclient.ErrStarting) {
+		logf.FromContext(ctx).Info("Check waits for its plugin", "check", chk.Name, "reason", err.Error())
+		return "", err
 	}
 	if err != nil {
 		metrics.CheckEvaluationErrors.WithLabelValues(chk.Name).Inc()

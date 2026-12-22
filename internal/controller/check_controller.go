@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -150,15 +151,20 @@ func (r *CheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		default:
 			res, err = r.run(ctx, &chk, gvk, now)
 		}
-		if err != nil {
+		switch {
+		case errors.Is(err, pluginclient.ErrStarting):
+			// Not a run: the last result stays.
+			result.RequeueAfter = min(interval, pluginRetry)
+		case err != nil:
 			metrics.CheckRuns.WithLabelValues(chk.Name, string(kur8iov1alpha1.CheckError)).Inc()
 			return ctrl.Result{}, err
+		default:
+			metrics.CheckRuns.WithLabelValues(chk.Name, string(res)).Inc()
+			t := metav1.NewTime(now)
+			chk.Status.LastRunTime = &t
+			chk.Status.LastResult = res
+			result.RequeueAfter = interval
 		}
-		metrics.CheckRuns.WithLabelValues(chk.Name, string(res)).Inc()
-		t := metav1.NewTime(now)
-		chk.Status.LastRunTime = &t
-		chk.Status.LastResult = res
-		result.RequeueAfter = interval
 	}
 
 	if err := r.Status().Patch(ctx, &chk, client.MergeFrom(base)); err != nil {

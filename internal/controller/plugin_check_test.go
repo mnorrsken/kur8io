@@ -20,12 +20,17 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/client-go/tools/events"
 	clocktesting "k8s.io/utils/clock/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -186,6 +191,141 @@ var _ = Describe("Cluster plugins", func() {
 		Expect(list).To(HaveLen(1))
 		Expect(list[0].Status.FaultPresent).To(BeFalse())
 		Expect(lastResult()).To(Equal(kur8iov1alpha1.CheckPass))
+	})
+
+	It("waits for a plugin that is starting before it calls it an error", func() {
+		pol := validPolicy()
+		pol.Spec.Plugins = []kur8iov1alpha1.PluginPolicy{{Name: storePlugin}}
+		create(ctx, pol)
+		now := testT0
+		reg := &pluginclient.Registry{Dir: GinkgoT().TempDir(), NodeName: clusterNode,
+			Scope: kur8iov1alpha1.PluginScopeCluster, Now: func() time.Time { return now }}
+		DeferCleanup(reg.Close)
+		clk := clocktesting.NewFakePassiveClock(now)
+		rec := events.NewFakeRecorder(10)
+		r := &CheckReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), APIReader: k8sClient,
+			RESTMapper: k8sClient.RESTMapper(), Engine: newEngine(), Clock: clk, Recorder: rec, Plugins: reg}
+		chk := &kur8iov1alpha1.Check{Name: "store-starting", Spec: kur8iov1alpha1.CheckSpec{
+			Domain: testDomain, Interval: dur(time.Minute),
+			Source: kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourcePlugin, Plugin: &kur8iov1alpha1.PluginSource{
+				Plugin: storePlugin, Probe: storeProbe, Scope: kur8iov1alpha1.PluginScopeCluster}},
+			FaultWhen: "!result.up",
+		}}
+		create(ctx, chk)
+		// An earlier run passed.
+		chk.Status.LastResult = kur8iov1alpha1.CheckPass
+		chk.Status.LastRunTime = &metav1.Time{Time: now.Add(-time.Hour)}
+		Expect(k8sClient.Status().Update(ctx, chk)).To(Succeed())
+		run := func(at time.Time) time.Duration {
+			GinkgoHelper()
+			now = at
+			clk.SetTime(at)
+			res, err := r.Reconcile(ctx, reconcile.Request{Name: chk.Name})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(chk), chk)).To(Succeed())
+			return res.RequeueAfter
+		}
+		failed := func() int {
+			n := 0
+			for len(rec.Events) > 0 {
+				if strings.Contains(<-rec.Events, EventPluginFailed) {
+					n++
+				}
+			}
+			return n
+		}
+
+		Expect(run(testT0)).To(Equal(pluginRetry))
+		Expect(run(testT0.Add(pluginRetry))).To(Equal(pluginRetry))
+		Expect(chk.Status.LastResult).To(Equal(kur8iov1alpha1.CheckPass))
+		Expect(chk.Status.LastRunTime.Time).To(BeTemporally("==", testT0.Add(-time.Hour)))
+		Expect(failed()).To(BeZero())
+
+		Expect(run(testT0.Add(time.Minute))).To(Equal(time.Minute))
+		Expect(chk.Status.LastResult).To(Equal(kur8iov1alpha1.CheckError))
+		Expect(failed()).To(Equal(1))
+	})
+
+	It("reports the cluster plugins of nodes that have a controller only", func() {
+		const gone, other = "cp-gone", "cp-2"
+		pol := validPolicy()
+		pol.Spec.Plugins = []kur8iov1alpha1.PluginPolicy{{Name: storePlugin}}
+		create(ctx, pol)
+		dir := serveCluster((&storeFake{}).plugin())
+		reporter := func(node string, elected bool) *ClusterPluginReporter {
+			reg := &pluginclient.Registry{Dir: dir, NodeName: node, Scope: kur8iov1alpha1.PluginScopeCluster}
+			DeferCleanup(reg.Close)
+			ch := make(chan struct{})
+			if elected {
+				close(ch)
+			}
+			return &ClusterPluginReporter{Client: k8sClient, APIReader: k8sClient, Plugins: reg, NodeName: node,
+				Namespace: metav1.NamespaceDefault, Elected: ch}
+		}
+		nodes := func() []string {
+			GinkgoHelper()
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(pol), pol)).To(Succeed())
+			out := make([]string, 0, len(pol.Status.Plugins))
+			for _, st := range pol.Status.Plugins {
+				out = append(out, string(st.Scope)+"/"+st.Node)
+			}
+			return out
+		}
+		replica := func(node string) *corev1.Pod {
+			GinkgoHelper()
+			pod := &corev1.Pod{Name: "kur8io-" + node, Namespace: metav1.NamespaceDefault,
+				Labels: controllerPods, Spec: corev1.PodSpec{NodeName: node,
+					Containers: []corev1.Container{{Name: "manager", Image: "manager"}}}}
+			create(ctx, pod)
+			return pod
+		}
+		const cluster, node = "Cluster/", "Node/"
+
+		By("every replica reports its own node")
+		leader, standby := reporter(clusterNode, true), reporter(other, false)
+		for _, r := range []*ClusterPluginReporter{leader, standby, reporter(gone, false)} {
+			r.report(ctx)
+		}
+		// A node agent's entry, of a node without a controller.
+		agent := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": kur8iov1alpha1.GroupVersion.String(), keyKind: "Policy",
+			"metadata": map[string]any{keyName: pol.Name},
+			"status": map[string]any{"plugins": []any{map[string]any{keyName: "cni", fieldNode: "w-1",
+				"scope": string(kur8iov1alpha1.PluginScopeNode)}}}}}
+		Expect(k8sClient.Status().Apply(ctx, client.ApplyConfigurationFromUnstructured(agent),
+			client.FieldOwner("kur8io-agent/w-1"))).To(Succeed())
+		all := []string{cluster + clusterNode, cluster + other, cluster + gone, node + "w-1"}
+		Expect(nodes()).To(ConsistOf(all))
+
+		By("the leader removes nothing when it does not find even its own pod")
+		pod2 := replica(other)
+		leader.report(ctx)
+		Expect(nodes()).To(ConsistOf(all))
+
+		By("a standby removes nothing")
+		replica(clusterNode)
+		standby.report(ctx)
+		Expect(nodes()).To(ConsistOf(all))
+
+		By("the leader removes the node without a controller")
+		leader.report(ctx)
+		Expect(nodes()).To(ConsistOf(cluster+clusterNode, cluster+other, node+"w-1"))
+
+		By("a replica that comes back writes its entry again")
+		Expect(k8sClient.Delete(ctx, pod2, client.GracePeriodSeconds(0))).To(Succeed())
+		leader.report(ctx)
+		Expect(nodes()).To(ConsistOf(cluster+clusterNode, node+"w-1"))
+		replica(other)
+		standby.report(ctx)
+		leader.report(ctx)
+		Expect(nodes()).To(ConsistOf(cluster+clusterNode, cluster+other, node+"w-1"))
+
+		By("nothing is written while nothing changes")
+		version := pol.ResourceVersion
+		standby.report(ctx)
+		leader.report(ctx)
+		nodes()
+		Expect(pol.ResourceVersion).To(Equal(version))
 	})
 
 	It("runs a cluster plugin's action in the controller", func() {

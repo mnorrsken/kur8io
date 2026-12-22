@@ -228,7 +228,7 @@ func main() {
 			Scope: kur8iov1alpha1.PluginScopeCluster}
 		defer clusterPlugins.Close()
 		if err := mgr.Add(&controller.ClusterPluginReporter{Client: mgr.GetClient(), Plugins: clusterPlugins,
-			NodeName: nodeName}); err != nil {
+			NodeName: nodeName, APIReader: mgr.GetAPIReader(), Namespace: namespace, Elected: mgr.Elected()}); err != nil {
 			setupLog.Error(err, "Failed to add the cluster plugin reporter")
 			os.Exit(1)
 		}

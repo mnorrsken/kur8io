@@ -892,4 +892,20 @@ func TestRunPluginCheck(t *testing.T) {
 	if err := c.Get(ctx, client.ObjectKeyFromObject(&inc), &inc); err != nil || inc.Status.FaultPresent {
 		t.Fatalf("the fault did not clear: %+v, %v", inc.Status, err)
 	}
+
+	// a plugin that is starting is no error, one that stays away is
+	now := t0
+	away := &pluginclient.Registry{Dir: t.TempDir(), NodeName: nodeName, Now: func() time.Time { return now }}
+	defer away.Close()
+	r.Plugins = away
+	before := len(readKinds(t, jdir))
+	r.RunCheck(ctx, &chk, nil)
+	if got := readKinds(t, jdir); len(got) != before {
+		t.Fatalf("starting: journal = %v", got)
+	}
+	now = now.Add(time.Minute)
+	r.RunCheck(ctx, &chk, nil)
+	if got := readKinds(t, jdir); len(got) != before+1 || got[before] != "probe-error" {
+		t.Fatalf("away: journal = %v", got)
+	}
 }

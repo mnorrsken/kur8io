@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-22
+
+> The fault-injection suites were **not run** for this release.
+
+### Changed
+- **A plugin gets a minute to start** — a check whose plugin cannot be reached, as during an update, keeps its last result and tries again. Only after a minute is it an error, with a `PluginFailed` Event (cluster plugins) or a log and journal entry (node plugins).
+
+### Fixed
+- **Old plugin version in `status.plugins`** — a plugin that restarted between two calls kept the version, probes and actions it had before. A new probe or action was then not found until a call failed.
+- **Entries of nodes without a controller in `status.plugins`** — when the controller moved to another node, its cluster plugins stayed listed there and were never updated. The leader now removes them.
+
 ## [0.6.0] - 2026-12-22
 
 > The fault-injection suites were **not run** for this release.
