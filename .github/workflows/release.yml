@@ -1,9 +1,10 @@
 name: Release
 run-name: Release ${{ github.ref_name }}
 
-# A v* tag builds and publishes the container image and the Helm chart, then
-# creates the GitHub release. Nothing publishes unless the tests pass, and the
-# chart is published only after its image exists.
+# A v* tag publishes the image that CI built and tested for the same commit on
+# main, then the Helm chart, then the GitHub release. Nothing is built or
+# tested again, and nothing publishes unless that CI run was green. Tag and
+# main may be pushed together: the first job waits for CI.
 on:
   push:
     tags:
@@ -17,119 +18,66 @@ env:
   CHART: charts/kur8io
 
 jobs:
-  test:
-    name: Test
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          # The runner's cached Go can be an older patch; govulncheck then
-          # fails on standard library advisories.
-          check-latest: true
-          cache: true
-
-      - name: Set up Helm
-        uses: azure/setup-helm@v5
-
-      - name: Tests (envtest)
-        run: make test
-
-      - name: Generated files and chart copies are up to date
-        run: |
-          make helm-sync
-          git diff --exit-code
-
-      - name: Chart lint
-        run: make helm-lint
-
-      - name: govulncheck
-        run: make vuln
-
   image:
-    name: Build, scan and push image
+    name: Promote image
     runs-on: ubuntu-latest
-    needs: test
+    timeout-minutes: 45
     permissions:
+      actions: read
       contents: read
       packages: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+      - name: The CHANGELOG has this version
+        run: grep -qF "## [${GITHUB_REF_NAME#v}]" CHANGELOG.md
 
-      - name: Log in to the container registry
-        uses: docker/login-action@v4
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Image metadata
-        id: meta
-        uses: docker/metadata-action@v6
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-            type=raw,value=latest
-
-      - name: Build args
-        id: args
+      - name: Wait for a green CI run of this commit
+        id: ci
         run: |
-          echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          echo "commit=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          for _ in $(seq 20); do
+            run="$(gh run list --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" \
+              --limit 1 --json databaseId --jq '.[].databaseId')"
+            [ -z "$run" ] || break
+            sleep 15
+          done
+          [ -n "$run" ] || { echo "No CI run on main for $GITHUB_SHA" >&2; exit 1; }
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          until result="$(gh run view "$run" --json status,conclusion --jq '.status + " " + .conclusion')"
+            [[ "$result" == completed* ]]; do
+            sleep 20
+          done
+          echo "CI run $run: $result"
+          [ "$result" = "completed success" ]
 
-      # Scan before pushing, so nothing with a fixable vulnerability ships.
-      - name: Build image for scanning
-        uses: docker/build-push-action@v7
+      - name: Download the image
+        uses: actions/download-artifact@v8
         with:
-          context: .
-          platforms: linux/amd64
-          load: true
-          tags: kur8io:scan
-          build-args: |
-            VERSION=${{ steps.args.outputs.version }}
-            COMMIT=${{ steps.args.outputs.commit }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          name: image
+          run-id: ${{ steps.ci.outputs.run }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Trivy image scan
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          scan-type: image
-          image-ref: kur8io:scan
-          scanners: vuln
-          ignore-unfixed: true
-          exit-code: '1'
-          version: v0.76.2
+      # The version is compiled into the binaries.
+      - name: The image is this version and commit
+        run: |
+          skopeo inspect oci-archive:image.tar | jq -e --arg v "$GITHUB_REF_NAME" --arg c "$GITHUB_SHA" '
+            .Labels | {version: ."org.opencontainers.image.version", commit: ."org.opencontainers.image.revision"}
+            | debug | .version == $v and .commit == $c'
 
-      - name: Build and push multi-arch image
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            VERSION=${{ steps.args.outputs.version }}
-            COMMIT=${{ steps.args.outputs.commit }}
-          cache-from: type=gha
+      - name: Publish the image
+        env:
+          ACTOR: ${{ github.actor }}
+        run: |
+          skopeo login ghcr.io -u "$ACTOR" --password-stdin <<< "$GH_TOKEN"
+          v="${GITHUB_REF_NAME#v}"
+          for tag in "$v" "${v%.*}" "${v%%.*}" latest; do
+            skopeo copy --all --preserve-digests oci-archive:image.tar "docker://$REGISTRY/$IMAGE_NAME:$tag"
+          done
 
   chart:
     name: Package and push Helm chart

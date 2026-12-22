@@ -1,0 +1,21 @@
+name: Load image
+description: Loads the image that the CI run built into Docker as kur8io:ci.
+
+runs:
+  using: composite
+  steps:
+    - name: Download the image
+      uses: actions/download-artifact@v8
+      with:
+        name: image
+        path: ${{ runner.temp }}/image
+
+    # Picks this runner's platform out of the multi-arch archive. Through a
+    # file: skopeo's docker-daemon transport is too old for new Docker.
+    - name: Load it into Docker
+      shell: bash
+      working-directory: ${{ runner.temp }}/image
+      run: |
+        skopeo copy oci-archive:image.tar docker-archive:docker.tar:docker.io/library/kur8io:ci
+        docker load -i docker.tar
+        rm image.tar docker.tar

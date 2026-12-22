@@ -106,6 +106,9 @@ test-e2e: setup-test-e2e manifests generate fmt vet ## Run the e2e tests. Expect
 	$(MAKE) cleanup-test-e2e
 
 FAULT_CLUSTER ?= kur8io-fault
+# An image that is in Docker already: the kind tests (test-e2e, test-fault,
+# -ha, -cilium) then use it and build none. CI sets it.
+PREBUILT_IMG ?=
 FAULT_IMG ?= kur8io:fault
 FAULT_SERVER_IMG ?= kur8io-fault-server:dev
 # Extra go test flags for test-fault, such as -run or -skip to run a part of
@@ -116,7 +119,7 @@ FAULT_ARGS ?=
 test-fault: ## Run the fault-injection tests on a fresh kind cluster, kept afterwards for debugging.
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER) >/dev/null 2>&1 || true
 	$(KIND) create cluster --name $(FAULT_CLUSTER) --config test/fault/kind.yaml
-	$(CONTAINER_TOOL) build -t $(FAULT_IMG) .
+	$(if $(PREBUILT_IMG),$(CONTAINER_TOOL) tag $(PREBUILT_IMG) $(FAULT_IMG),$(CONTAINER_TOOL) build -t $(FAULT_IMG) .)
 	$(CONTAINER_TOOL) build -f test/fault/testserver/Dockerfile -t $(FAULT_SERVER_IMG) .
 	$(KIND) load docker-image $(FAULT_IMG) $(FAULT_SERVER_IMG) --name $(FAULT_CLUSTER)
 	KIND_CLUSTER=$(FAULT_CLUSTER) IMG=$(FAULT_IMG) FAULT_SERVER_IMG=$(FAULT_SERVER_IMG) go test -tags=fault ./test/fault/ -v -count=1 -timeout 150m $(FAULT_ARGS)
@@ -125,7 +128,7 @@ test-fault: ## Run the fault-injection tests on a fresh kind cluster, kept after
 test-fault-ha: ## Run the fault-injection tests that need three control planes, on a fresh kind cluster.
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-ha >/dev/null 2>&1 || true
 	$(KIND) create cluster --name $(FAULT_CLUSTER)-ha --config test/fault/kind-ha.yaml
-	$(CONTAINER_TOOL) build -t $(FAULT_IMG) .
+	$(if $(PREBUILT_IMG),$(CONTAINER_TOOL) tag $(PREBUILT_IMG) $(FAULT_IMG),$(CONTAINER_TOOL) build -t $(FAULT_IMG) .)
 	$(CONTAINER_TOOL) build -f test/fault/testserver/Dockerfile -t $(FAULT_SERVER_IMG) .
 	$(KIND) load docker-image $(FAULT_IMG) $(FAULT_SERVER_IMG) --name $(FAULT_CLUSTER)-ha
 	KIND_CLUSTER=$(FAULT_CLUSTER)-ha FAULT_TOPOLOGY=ha IMG=$(FAULT_IMG) FAULT_SERVER_IMG=$(FAULT_SERVER_IMG) go test -tags=fault ./test/fault/ -v -count=1 -timeout 60m
@@ -144,7 +147,7 @@ test-fault-cilium: ## Run the Cilium fault tests on a fresh kind cluster with Ci
 		--set operator.replicas=1 --set ipam.mode=cluster-pool \
 		--set ipam.operator.clusterPoolIPv4PodCIDRList={10.244.0.0/16} --set ipam.operator.clusterPoolIPv4MaskSize=28 \
 		--set livenessProbe.failureThreshold=60
-	$(CONTAINER_TOOL) build -t $(FAULT_IMG) .
+	$(if $(PREBUILT_IMG),$(CONTAINER_TOOL) tag $(PREBUILT_IMG) $(FAULT_IMG),$(CONTAINER_TOOL) build -t $(FAULT_IMG) .)
 	$(CONTAINER_TOOL) build -f test/fault/testserver/Dockerfile -t $(FAULT_SERVER_IMG) .
 	$(KIND) load docker-image $(FAULT_IMG) $(FAULT_SERVER_IMG) --name $(FAULT_CLUSTER)-cilium
 	KIND_CLUSTER=$(FAULT_CLUSTER)-cilium FAULT_TOPOLOGY=cilium IMG=$(FAULT_IMG) FAULT_SERVER_IMG=$(FAULT_SERVER_IMG) \
@@ -234,7 +237,7 @@ run: manifests generate fmt vet ## Run a controller from your host.
 # make docker-build IMG=<img> BASE_IMAGE=docker.io/library/golang:1.27-alpine
 .PHONY: docker-build
 docker-build: ## Build docker image with the manager.
-	$(CONTAINER_TOOL) build $(if $(BASE_IMAGE),--build-arg BASE_IMAGE=$(BASE_IMAGE)) --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) -t ${IMG} .
+	$(if $(PREBUILT_IMG),$(CONTAINER_TOOL) tag $(PREBUILT_IMG) ${IMG},$(CONTAINER_TOOL) build $(if $(BASE_IMAGE),--build-arg BASE_IMAGE=$(BASE_IMAGE)) --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) -t ${IMG} .)
 
 .PHONY: docker-push
 docker-push: ## Push docker image with the manager.

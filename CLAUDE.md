@@ -17,10 +17,13 @@ Read the page for the area you touch first. Wiki skills hold cross-repo rules.
 - Metrics: client_golang on controller-runtime's `/metrics`, not the wiki skill's way.
 - `charts/kur8io/crds/` and `files/manager-role.yaml` are copies made by
   `make helm-sync`; change the Go markers, never the copies.
-- Release: a `v*` tag runs `release.yml` (image, chart to ghcr); it fails
-  without a CHANGELOG heading `## [X.Y.Z] - YYYY-MM-DD`. `make scan`: Trivy.
+- CI (`ci.yml`: main, PRs) builds the image once; all tests and scans use it.
+  `make scan`: Trivy, local.
+- Release: a `v*` tag runs `release.yml`: it waits for a green CI run of that commit
+  on main and publishes its image (kept 30 days), then the chart. The commit needs
+  the CHANGELOG heading `## [X.Y.Z] - YYYY-MM-DD`: the image takes its version from it.
 - For now (2026-12-22) releases are semi-internal builds and do not wait for the
-  fault suites (`make test-fault*`, CI `Fault Tests`); the CHANGELOG says so.
+  fault suites (`make test-fault*`, or `gh workflow run ci.yml`); the CHANGELOG says so.
 
 ## Facts
 

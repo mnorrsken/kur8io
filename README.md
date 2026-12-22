@@ -536,6 +536,11 @@ No rule is merged without a test that causes the real fault:
 
 `FAULT_ARGS='-run TestName'` runs a part of `test-fault`.
 
+On GitHub, the workflow `CI` builds the image once for each commit on `main` and each
+pull request, and runs all tests and scans on it. The kind fault tests run only when you
+start it by hand (`gh workflow run ci.yml`). A `v*` tag builds nothing: it publishes the
+image of that commit's green CI run, then the chart.
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
