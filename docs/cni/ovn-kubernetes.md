@@ -27,10 +27,13 @@ DNS and certificates expect kubeadm or k3s, and some report faults on OKD that a
 | `cni-restart-ovnkube-node-not-ready` | Deletes that one pod | high | 30m | no |
 | `cni-restart-ovnkube-control-plane` | Deletes the control-plane pods, one at a time | high | 1h | no |
 
-All three wait for approval. While `ovnkube-node` restarts, new pods on the node get no
-network; on our test node that took about 40 seconds, and the node stayed Ready. The
-traffic of running pods should go on, because its rules are in OVS, but we have not
-measured that yet.
+All three wait for approval. What a restart of `ovnkube-node` did on our test node, which
+stayed Ready:
+
+- **Running pods** kept their traffic to other pods, Services and the API, and from
+  outside. New connections to the outside failed for about a second.
+- **New pods** got no network until OVN's CNI file was back, after about 7 seconds. The
+  `ovnkube-node` pod was fully ready after about 40.
 
 The two `ovnkube-node` runbooks do nothing while OVS is down on that node: a restart does
 not help then.
