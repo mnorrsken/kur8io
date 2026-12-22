@@ -77,8 +77,8 @@ func hostLocalIPAM(ctx context.Context, env *Env, now time.Time, r Result) {
 			}
 		}
 		stale += nStale
-		list = append(list, map[string]any{"name": n.Name, "dir": n.Dir, "allocated": len(n.Allocations),
-			"capacity": n.Capacity, "usedPercent": used, "stale": nStale})
+		list = append(list, map[string]any{fieldName: n.Name, "dir": n.Dir, "allocated": len(n.Allocations),
+			"capacity": n.Capacity, fieldUsedPercent: used, "stale": nStale})
 	}
 	r["networks"], r["allocated"], r["capacity"] = list, allocated, capacity
 	r["maxUsedPercent"], r["fullest"] = maxUsed, fullest
@@ -90,15 +90,20 @@ func criSandboxIDs(ctx context.Context, env *Env) (map[string]bool, error) {
 	if env.Sandboxes != nil {
 		return env.Sandboxes(ctx)
 	}
-	sock := firstExisting(env.HostRoot, env.Distro.CRISockets)
-	if sock == "" {
-		return nil, fmt.Errorf("no CRI socket")
-	}
-	conn, err := grpc.NewClient("unix://"+filepath.Join(env.HostRoot, sock),
-		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := dialCRI(env)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = conn.Close() }()
 	return hostlocal.Sandboxes(ctx, runtimeapi.NewRuntimeServiceClient(conn))
+}
+
+// dialCRI connects to the container runtime.
+func dialCRI(env *Env) (*grpc.ClientConn, error) {
+	sock := firstExisting(env.HostRoot, env.Distro.CRISockets)
+	if sock == "" {
+		return nil, fmt.Errorf("no CRI socket")
+	}
+	return grpc.NewClient("unix://"+filepath.Join(env.HostRoot, sock),
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
 }

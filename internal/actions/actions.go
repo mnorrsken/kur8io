@@ -16,8 +16,8 @@ limitations under the License.
 
 // Package actions runs the typed remediation actions that act through the
 // Kubernetes API: RestartPod, RestartServicePods, RolloutRestart, Cordon,
-// Drain, ApproveKubeletServingCSR, DeleteVolumeAttachment and
-// RestartProvisioner. Each one has a
+// Drain, ApproveKubeletServingCSR, DeleteVolumeAttachment,
+// RestartProvisioner, ExpandPVC and RemoveFailedPods. Each one has a
 // dry run that sends the same writes with server-side dry run, so admission
 // and RBAC are checked but nothing changes. RestartSystemdUnit runs on the
 // node and belongs to the node agent.
@@ -123,13 +123,16 @@ func (e *Executor) Run(ctx context.Context, req Request) (Result, error) {
 		return e.drain(ctx, req)
 	case kur8iov1alpha1.ActionDeleteVolumeAttachment:
 		return e.deleteVolumeAttachment(ctx, req)
+	case kur8iov1alpha1.ActionRemoveFailedPods:
+		return e.removeFailedPods(ctx, req)
 	case kur8iov1alpha1.ActionRestartProvisioner:
 		return e.restartProvisioner(ctx, req)
 	case kur8iov1alpha1.ActionExpandPVC:
 		return e.expandPVC(ctx, req)
 	case kur8iov1alpha1.ActionRestartSystemdUnit, kur8iov1alpha1.ActionFreeMemory, kur8iov1alpha1.ActionRebootNode,
 		kur8iov1alpha1.ActionRestartStaticPod, kur8iov1alpha1.ActionEtcdDefragment,
-		kur8iov1alpha1.ActionReleaseStaleIPs, kur8iov1alpha1.ActionPlugin:
+		kur8iov1alpha1.ActionReleaseStaleIPs, kur8iov1alpha1.ActionRemoveUnusedImages,
+		kur8iov1alpha1.ActionVacuumJournal, kur8iov1alpha1.ActionRestartTimeSync, kur8iov1alpha1.ActionPlugin:
 		return Result{}, ErrNodeSide
 	default:
 		return Result{}, fmt.Errorf("unknown action %q", a.Type)

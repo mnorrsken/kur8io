@@ -272,7 +272,7 @@ func csiPod(image string, notReady time.Duration, crashLoop bool) map[string]any
 		keyMetadata: map[string]any{keyName: "csi-node-abc", keyNamespace: "csi"},
 		keySpec:     map[string]any{keyNodeName: "w1", "containers": []any{map[string]any{keyName: "c", keyImage: image}}},
 		podStatus: map[string]any{"phase": "Running",
-			keyConditions: []any{map[string]any{keyType: "Ready", podStatus: "False", "lastTransitionTime": ago(notReady)}},
+			keyConditions: []any{map[string]any{keyType: "Ready", podStatus: "False", keyTransition: ago(notReady)}},
 			keyContainerStatuses: []any{map[string]any{keyName: "c", "ready": false, keyRestartCount: int64(4),
 				keyState: state, "lastState": map[string]any{keyTerminated: map[string]any{keyReason: "Error",
 					keyExitCode: int64(1)}}}}},
@@ -341,7 +341,7 @@ var _ = Describe("The volume capacity rule", func() {
 			return map[string]any{"ok": true, keyError: "", keyKind: actions.KindPVC, keyNamespace: "app", fieldName: claimData,
 				"pods": []string{"db-0"}, "capacityBytes": int64(10 << 30), "usedBytes": int64(used / 100 * (10 << 30)),
 				"availableBytes": int64((100 - used) / 100 * (10 << 30)), "inodes": int64(1000),
-				"inodesUsed": int64(inodes * 10), "usedPercent": used, "inodesUsedPercent": inodes, "fullInSeconds": fullIn}
+				"inodesUsed": int64(inodes * 10), keyUsedPercent: used, "inodesUsedPercent": inodes, "fullInSeconds": fullIn}
 		}
 		for _, c := range []struct {
 			result map[string]any

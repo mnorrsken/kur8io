@@ -212,6 +212,13 @@ spec:
             # cgroup.kill (cgroup v2).
             - name: cgroup
               mountPath: /host/sys/fs/cgroup
+            # The size of the pods' logs and of the systemd journal
+            # (NodeFilesystems, ContainerLogs). VacuumJournal deletes old
+            # files in journal/; nothing else is written. The whole folder,
+            # since a mount of journal/ would create it, and with it journald
+            # starts to keep its journal on disk.
+            - name: host-log
+              mountPath: /host/var/log
             - name: state
               mountPath: /var/lib/kur8io
       volumes:
@@ -270,6 +277,10 @@ spec:
         - name: cgroup
           hostPath:
             path: /sys/fs/cgroup
+            type: Directory
+        - name: host-log
+          hostPath:
+            path: /var/log
             type: Directory
         - name: state
           hostPath:

@@ -18,6 +18,7 @@ package probe
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 )
@@ -39,6 +40,13 @@ type Samples struct {
 	mu     sync.Mutex
 	last   map[string]sample
 	trends map[string]*trend
+	steps  map[string][]step
+}
+
+// step is a value at a time.
+type step struct {
+	at time.Time
+	v  float64
 }
 
 type sample struct {
@@ -73,6 +81,24 @@ func (s *Samples) swap(ctx context.Context, key string, now time.Time,
 		}
 	}
 	return p.values, now.Sub(p.at), true
+}
+
+// keepOnly drops the samples under prefix that were not taken at now, such
+// as those of containers that are gone.
+func (s *Samples) keepOnly(ctx context.Context, prefix string, now time.Time) {
+	if s == nil {
+		return
+	}
+	if check, _ := ctx.Value(checkKey{}).(string); check != "" {
+		prefix = check + "/" + prefix
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, v := range s.last {
+		if strings.HasPrefix(k, prefix) && !v.at.Equal(now) {
+			delete(s.last, k)
+		}
+	}
 }
 
 // trendWindow is how old the older of a trend's two baselines grows before
@@ -118,6 +144,52 @@ func (s *Samples) rate(ctx context.Context, key string, now time.Time, v float64
 		return 0, false
 	}
 	return (v - t.old.values[""]) / span.Seconds(), true
+}
+
+// maxSteps bounds the values steadyRate keeps per key.
+const maxSteps = 128
+
+// steadyRate is rate for a value that also grows in jumps, such as a disk
+// when an image is pulled: a jump says nothing about the next hour. It splits
+// the last hour in two and returns the slower half's growth per second. ok
+// is false until 10 minutes are covered, and begins again when the value
+// falls below the oldest one (files were deleted).
+func (s *Samples) steadyRate(ctx context.Context, key string, now time.Time, v float64) (float64, bool) {
+	if s == nil {
+		return 0, false
+	}
+	if check, _ := ctx.Value(checkKey{}).(string); check != "" {
+		key = check + "/" + key
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.steps == nil {
+		s.steps = map[string][]step{}
+	}
+	h := s.steps[key]
+	if n := len(h); n > 0 && (v < h[0].v || !now.After(h[n-1].at)) {
+		h = nil
+	}
+	h = append(h, step{at: now, v: v})
+	for len(h) > maxSteps || now.Sub(h[0].at) > 2*trendWindow {
+		h = h[1:]
+	}
+	s.steps[key] = h
+	first, last := h[0], h[len(h)-1]
+	span := last.at.Sub(first.at)
+	if span < minTrend {
+		return 0, false
+	}
+	mid := first
+	for _, st := range h[:len(h)-1] {
+		if st.at.Sub(first.at) <= span/2 {
+			mid = st
+		}
+	}
+	if mid.at.Equal(first.at) {
+		return 0, false
+	}
+	return min((mid.v-first.v)/mid.at.Sub(first.at).Seconds(), (last.v-mid.v)/last.at.Sub(mid.at).Seconds()), true
 }
 
 // forgetTrends drops the trends of keys not seen since before, such as

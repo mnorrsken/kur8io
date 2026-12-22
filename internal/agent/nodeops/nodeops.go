@@ -15,8 +15,9 @@ limitations under the License.
 */
 
 // Package nodeops runs the node-side actions on the agent's own node:
-// RestartSystemdUnit, RestartStaticPod, FreeMemory, RebootNode and
-// EtcdDefragment. It needs no API server, so
+// RestartSystemdUnit, RestartStaticPod, FreeMemory, RebootNode,
+// EtcdDefragment, ReleaseStaleIPs, RemoveUnusedImages, VacuumJournal
+// and RestartTimeSync. It needs no API server, so
 // the agent runs the same code for a Remediation and offline.
 package nodeops
 
@@ -81,6 +82,18 @@ type Ops struct {
 	// BeforeReboot runs just before a reboot is requested (the watchdog
 	// stops being fed, so a reboot that hangs still happens).
 	BeforeReboot func()
+	// Images connects to the container runtime's image service. Nil dials
+	// the distribution's CRI socket.
+	Images func(ctx context.Context) (runtimeapi.ImageServiceClient, func(), error)
+	// ImageFilesystem is how full the images' filesystem is, in percent of
+	// its space and of its inodes.
+	ImageFilesystem func(ctx context.Context) (used, inodes float64, err error)
+	// Now and Settle are for tests; the zero values mean the real clock and
+	// imageSettle.
+	Now    func() time.Time
+	Settle time.Duration
+
+	images imageUse
 }
 
 // NeverKilled are the namespaces FreeMemory leaves alone besides Kuratio's
@@ -113,6 +126,20 @@ func (o *Ops) Run(ctx context.Context, a kur8iov1alpha1.Action, dryRun bool) (st
 		return o.EtcdDefragment(ctx, dryRun)
 	case kur8iov1alpha1.ActionReleaseStaleIPs:
 		return o.ReleaseStaleIPs(ctx, time.Now(), dryRun)
+	case kur8iov1alpha1.ActionRemoveUnusedImages:
+		var p kur8iov1alpha1.RemoveUnusedImagesAction
+		if a.RemoveUnusedImages != nil {
+			p = *a.RemoveUnusedImages
+		}
+		return o.RemoveUnusedImages(ctx, p, dryRun)
+	case kur8iov1alpha1.ActionRestartTimeSync:
+		return o.RestartTimeSync(ctx, dryRun)
+	case kur8iov1alpha1.ActionVacuumJournal:
+		var p kur8iov1alpha1.VacuumJournalAction
+		if a.VacuumJournal != nil {
+			p = *a.VacuumJournal
+		}
+		return o.VacuumJournal(ctx, p, time.Now(), dryRun)
 	}
 	return "", fmt.Errorf("%s is not a node action", a.Type)
 }
@@ -328,6 +355,26 @@ func (o *Ops) runtime(ctx context.Context) (runtimeapi.RuntimeServiceClient, fun
 	if o.Runtime != nil {
 		return o.Runtime(ctx)
 	}
+	conn, err := o.dialRuntime()
+	if err != nil {
+		return nil, nil, err
+	}
+	return runtimeapi.NewRuntimeServiceClient(conn), func() { _ = conn.Close() }, nil
+}
+
+// imageService connects to the container runtime's image service.
+func (o *Ops) imageService(ctx context.Context) (runtimeapi.ImageServiceClient, func(), error) {
+	if o.Images != nil {
+		return o.Images(ctx)
+	}
+	conn, err := o.dialRuntime()
+	if err != nil {
+		return nil, nil, err
+	}
+	return runtimeapi.NewImageServiceClient(conn), func() { _ = conn.Close() }, nil
+}
+
+func (o *Ops) dialRuntime() (*grpc.ClientConn, error) {
 	sock := ""
 	for _, s := range o.Distro.CRISockets {
 		if _, err := os.Stat(filepath.Join(o.HostRoot, s)); err == nil {
@@ -336,14 +383,10 @@ func (o *Ops) runtime(ctx context.Context) (runtimeapi.RuntimeServiceClient, fun
 		}
 	}
 	if sock == "" {
-		return nil, nil, fmt.Errorf("no CRI socket at %s", strings.Join(o.Distro.CRISockets, ", "))
+		return nil, fmt.Errorf("no CRI socket at %s", strings.Join(o.Distro.CRISockets, ", "))
 	}
-	conn, err := grpc.NewClient("unix://"+filepath.Join(o.HostRoot, sock),
+	return grpc.NewClient("unix://"+filepath.Join(o.HostRoot, sock),
 		grpc.WithTransportCredentials(insecure.NewCredentials()))
-	if err != nil {
-		return nil, nil, err
-	}
-	return runtimeapi.NewRuntimeServiceClient(conn), func() { _ = conn.Close() }, nil
 }
 
 // criSandboxes lists the ready pods through the container runtime.

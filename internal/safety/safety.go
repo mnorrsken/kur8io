@@ -433,14 +433,17 @@ func changesDesiredState(a kur8iov1alpha1.ActionType) bool {
 	switch a {
 	case kur8iov1alpha1.ActionRestartPod, kur8iov1alpha1.ActionRestartSystemdUnit,
 		kur8iov1alpha1.ActionFreeMemory, kur8iov1alpha1.ActionRebootNode, kur8iov1alpha1.ActionRestartStaticPod,
-		kur8iov1alpha1.ActionEtcdDefragment, kur8iov1alpha1.ActionReleaseStaleIPs, kur8iov1alpha1.ActionPlugin,
+		kur8iov1alpha1.ActionEtcdDefragment, kur8iov1alpha1.ActionReleaseStaleIPs, kur8iov1alpha1.ActionRemoveUnusedImages,
+		kur8iov1alpha1.ActionVacuumJournal, kur8iov1alpha1.ActionRestartTimeSync, kur8iov1alpha1.ActionPlugin,
 		// Deletes the Service's pods, like RestartPod; approves a CSR, which
 		// no GitOps tool or operator manages.
 		kur8iov1alpha1.ActionRestartServicePods, kur8iov1alpha1.ActionApproveKubeletServingCSR,
 		// Deletes a provisioner's leader pod, like RestartPod; deletes the
 		// VolumeAttachment of a Node that is gone: no one declares it, the
 		// attach-detach controller makes it for a node.
-		kur8iov1alpha1.ActionRestartProvisioner, kur8iov1alpha1.ActionDeleteVolumeAttachment:
+		kur8iov1alpha1.ActionRestartProvisioner, kur8iov1alpha1.ActionDeleteVolumeAttachment,
+		// Deletes pods that have ended and been replaced.
+		kur8iov1alpha1.ActionRemoveFailedPods:
 		return false
 	default:
 		// RolloutRestart, Cordon, Drain and any action added later.

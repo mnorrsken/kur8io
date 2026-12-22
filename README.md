@@ -33,6 +33,7 @@ every repair, and what to do about the faults Kuratio only reports.
 | [`dns`](docs/dns/README.md) | A CoreDNS pod that is stuck | Upstream DNS, forwarding loops, missing replicas |
 | [`api-machinery`](docs/api-machinery/README.md) | A webhook or aggregated API whose pods hang | Namespaces stuck in `Terminating` |
 | [`storage`](docs/storage/README.md) | Hung CSI drivers and provisioners, stale attachments, claims that fill up (within a cap), crashed Ceph daemons | Failed filesystems, stuck claims, Ceph health |
+| [`capacity`](docs/capacity/README.md) | A node's disk that fills up: unused images, old journal files; failed pods that were replaced; a time service that stopped | Nodes under pressure, eviction storms, pods with very large logs, kernel limits (sysctl); limits, quotas and PodDisruptionBudgets that are too tight |
 
 Supported distributions: **kubeadm** and **k3s**. CNIs with their own rules:
 **Flannel**, **Cilium** and **OVN-Kubernetes** as OKD runs it (its rules only: the
@@ -276,6 +277,7 @@ kubectl get policy.kur8io.nlforge.se cluster -o jsonpath='{.status.domains}'
 | `notification` | none | Where to [tell a human](#notifications) |
 | `plugins[]` | none | [Plugins](#plugins) that may be called, and the actions they may run |
 | `volumeExpansion.maxSize` | none | How large a [claim](docs/storage/capacity.md) may grow without approval |
+| `infraNamespaces` | none | More namespaces with [infrastructure](docs/capacity/sizing.md#infrastructure-namespaces), besides `kube-system` and Kuratio's own |
 
 A fuller example:
 

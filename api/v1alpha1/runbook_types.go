@@ -23,7 +23,7 @@ import (
 
 // ActionType is one of the typed action primitives. There is no primitive
 // that runs a free-form command.
-// +kubebuilder:validation:Enum=RestartPod;RolloutRestart;RestartSystemdUnit;Cordon;Drain;FreeMemory;RebootNode;RestartStaticPod;EtcdDefragment;ApproveKubeletServingCSR;RestartServicePods;ReleaseStaleIPs;Plugin;DeleteVolumeAttachment;RestartProvisioner;ExpandPVC
+// +kubebuilder:validation:Enum=RestartPod;RolloutRestart;RestartSystemdUnit;Cordon;Drain;FreeMemory;RebootNode;RestartStaticPod;EtcdDefragment;ApproveKubeletServingCSR;RestartServicePods;ReleaseStaleIPs;Plugin;DeleteVolumeAttachment;RestartProvisioner;ExpandPVC;RemoveUnusedImages;VacuumJournal;RemoveFailedPods;RestartTimeSync
 type ActionType string
 
 const (
@@ -76,6 +76,25 @@ const (
 	// StorageClass must allow expansion, and a claim with the annotation
 	// kur8io.nlforge.se/expand: "false" is never grown.
 	ActionExpandPVC ActionType = "ExpandPVC"
+	// ActionRemoveUnusedImages removes, through the node agent and the
+	// container runtime, images on the incident's node that no container
+	// has used for a while, largest first, until the images' filesystem is
+	// below a target. Pinned images are never removed.
+	ActionRemoveUnusedImages ActionType = "RemoveUnusedImages"
+	// ActionVacuumJournal deletes, through the node agent, the oldest
+	// archived files of the systemd journal on the incident's node, as
+	// journalctl --vacuum-size does. The files journald writes to and those
+	// of the last 24 hours stay.
+	ActionVacuumJournal ActionType = "VacuumJournal"
+	// ActionRemoveFailedPods deletes the objects of pods in phase Failed
+	// that a ReplicaSet owns, in every namespace: what an eviction or a
+	// node shutdown leaves behind. The ReplicaSet has made new pods long
+	// ago. Pods of Jobs, and pods without an owner, are left alone.
+	ActionRemoveFailedPods ActionType = "RemoveFailedPods"
+	// ActionRestartTimeSync restarts, through the node agent, the time
+	// synchronization service of the incident's node: the one of chrony,
+	// systemd-timesyncd, ntpd and the like that is enabled there.
+	ActionRestartTimeSync ActionType = "RestartTimeSync"
 )
 
 // Action is one typed action and its parameters. Only the parameters of the
@@ -88,6 +107,9 @@ const (
 // +kubebuilder:validation:XValidation:rule="(self.type == 'RestartStaticPod') == has(self.restartStaticPod)",message="restartStaticPod is required for type RestartStaticPod and not allowed otherwise"
 // +kubebuilder:validation:XValidation:rule="(self.type == 'Plugin') == has(self.plugin)",message="plugin is required for type Plugin and not allowed otherwise"
 // +kubebuilder:validation:XValidation:rule="!has(self.expandPVC) || self.type == 'ExpandPVC'",message="expandPVC is only allowed for type ExpandPVC"
+// +kubebuilder:validation:XValidation:rule="!has(self.removeUnusedImages) || self.type == 'RemoveUnusedImages'",message="removeUnusedImages is only allowed for type RemoveUnusedImages"
+// +kubebuilder:validation:XValidation:rule="!has(self.vacuumJournal) || self.type == 'VacuumJournal'",message="vacuumJournal is only allowed for type VacuumJournal"
+// +kubebuilder:validation:XValidation:rule="!has(self.removeFailedPods) || self.type == 'RemoveFailedPods'",message="removeFailedPods is only allowed for type RemoveFailedPods"
 type Action struct {
 	// type of the action.
 	// +required
@@ -134,6 +156,56 @@ type Action struct {
 	// expandPVC tunes ExpandPVC.
 	// +optional
 	ExpandPVC *ExpandPVCAction `json:"expandPVC,omitempty"`
+
+	// removeUnusedImages tunes RemoveUnusedImages.
+	// +optional
+	RemoveUnusedImages *RemoveUnusedImagesAction `json:"removeUnusedImages,omitempty"`
+
+	// vacuumJournal tunes VacuumJournal.
+	// +optional
+	VacuumJournal *VacuumJournalAction `json:"vacuumJournal,omitempty"`
+
+	// removeFailedPods tunes RemoveFailedPods.
+	// +optional
+	RemoveFailedPods *RemoveFailedPodsAction `json:"removeFailedPods,omitempty"`
+}
+
+// RemoveFailedPodsAction tunes a RemoveFailedPods step.
+type RemoveFailedPodsAction struct {
+	// olderThan is how long ago a pod must have failed.
+	// +optional
+	// +kubebuilder:default="1h"
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1m') && duration(self) <= duration('720h')",message="olderThan must be between 1m and 720h"
+	OlderThan metav1.Duration `json:"olderThan,omitzero"`
+}
+
+// RemoveUnusedImagesAction tunes a RemoveUnusedImages step.
+type RemoveUnusedImagesAction struct {
+	// unusedFor is how long no container, running or stopped, may have used
+	// an image. The node agent counts while it runs: after a restart of the
+	// agent the count begins again.
+	// +optional
+	// +kubebuilder:default="24h"
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1m') && duration(self) <= duration('720h')",message="unusedFor must be between 1m and 720h"
+	UnusedFor metav1.Duration `json:"unusedFor,omitzero"`
+
+	// targetPercent is how full the images' filesystem may be when the step
+	// stops removing.
+	// +optional
+	// +kubebuilder:default=65
+	// +kubebuilder:validation:Minimum=10
+	// +kubebuilder:validation:Maximum=95
+	TargetPercent int32 `json:"targetPercent,omitempty"`
+}
+
+// VacuumJournalAction tunes a VacuumJournal step.
+type VacuumJournalAction struct {
+	// maxMiB is how large the journal may be, in MiB, when the step stops
+	// deleting.
+	// +optional
+	// +kubebuilder:default=500
+	// +kubebuilder:validation:Minimum=50
+	MaxMiB int32 `json:"maxMiB,omitempty"`
 }
 
 // ExpandPVCAction tunes an ExpandPVC step.

@@ -263,3 +263,20 @@ func TestRestartStaticPod(t *testing.T) {
 		t.Fatalf("no container: %v", err)
 	}
 }
+
+func TestRestartTimeSync(t *testing.T) {
+	u := &fakeUnits{}
+	o := &Ops{Units: u}
+	a := kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRestartTimeSync}
+	msg, err := o.Run(context.Background(), a, true)
+	if err != nil || msg != "dry run: would restart chronyd.service, now active (running)" || len(u.restarts) != 0 {
+		t.Fatalf("dry run: %q %v, restarts %v", msg, err, u.restarts)
+	}
+	if msg, err = o.Run(context.Background(), a, false); err != nil || msg != "restarted chronyd.service" ||
+		len(u.restarts) != 1 {
+		t.Fatalf("%q %v, restarts %v", msg, err, u.restarts)
+	}
+	if msg, err = (&Ops{}).RestartTimeSync(context.Background(), false); err == nil {
+		t.Fatalf("no systemd: %q", msg)
+	}
+}

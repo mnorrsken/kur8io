@@ -1,0 +1,76 @@
+# Built-in rules: infrastructure workloads whose limits are too low.
+#
+# Only in the infrastructure namespaces: kube-system, Kuratio's own and those
+# in the Policy's spec.infraNamespaces.
+#
+# A container that was OOM-killed within the last hour, and restarted at
+# least twice, needs more memory than its limit allows, or leaks. A
+# container that waited for its CPU limit in half of the time slices for 15
+# minutes is slow because of it.
+#
+# Only reported, with a proposed value (half as much again). Kuratio never
+# changes requests or limits: they belong to a chart, to Git or to an
+# operator.
+#
+# Fault test: test/fault/sizing_test.go (kind).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: capacity-infra-oom-killed
+spec:
+  domain: capacity
+  interval: 1m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Pod
+      infraNamespaces: true
+  faultWhen: >-
+    has(object.status.containerStatuses) && object.status.containerStatuses.exists(c, c.restartCount >= 2 &&
+      has(c.lastState.terminated) && c.lastState.terminated.reason == 'OOMKilled' &&
+      now - timestamp(c.lastState.terminated.finishedAt) < duration('1h'))
+  evidence:
+    - name: restarts
+      expression: >-
+        object.status.containerStatuses.filter(c, has(c.lastState.terminated) &&
+        c.lastState.terminated.reason == 'OOMKilled').map(c, c.name + ' ' + string(c.restartCount)).join(', ')
+    - name: memory-limit
+      expression: >-
+        object.spec.containers.filter(s, object.status.containerStatuses.exists(c, c.name == s.name &&
+        has(c.lastState.terminated) && c.lastState.terminated.reason == 'OOMKilled')).map(s, s.name + ' ' +
+        (has(s.resources.limits) && has(s.resources.limits.memory) ? s.resources.limits.memory : 'none')).join(', ')
+    - name: proposed
+      expression: >-
+        object.spec.containers.filter(s, object.status.containerStatuses.exists(c, c.name == s.name &&
+        has(c.lastState.terminated) && c.lastState.terminated.reason == 'OOMKilled')).map(s,
+        has(s.resources.limits) && has(s.resources.limits.memory) ? 'memory limit of ' + s.name + ': ' +
+        string(int(quantity(s.resources.limits.memory).asApproximateFloat() * 1.5 / 1048576.0)) + 'Mi' :
+        s.name + ' has no limit of its own: the pod or the node ran out of memory').join(', ')
+    - name: owner
+      expression: >-
+        has(object.metadata.ownerReferences) ? object.metadata.ownerReferences.map(o, o.kind + '/' + o.name).join(', ') : 'none'
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: capacity-infra-cpu-throttled
+spec:
+  domain: capacity
+  interval: 5m
+  for: 15m
+  source:
+    type: Node
+    node:
+      probe: CPUThrottling
+  faultWhen: "result.throttledPercent >= 50.0"
+  evidence:
+    - name: container
+      expression: result.container
+    - name: throttled
+      expression: "string(int(result.throttledPercent)) + '% of the time slices'"
+    - name: cpu
+      expression: "'uses ' + string(result.usedMillicores) + 'm, limit ' + string(result.limitMillicores) + 'm'"
+    - name: proposed
+      expression: >-
+        'CPU limit of ' + result.container + ': ' + string(result.limitMillicores * 3 / 2) + 'm, or none'
