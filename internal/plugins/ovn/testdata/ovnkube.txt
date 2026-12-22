@@ -1,0 +1,22 @@
+# HELP ovn_db_e2e_timestamp The current e2e-timestamp value as observed in this instance of the database
+# TYPE ovn_db_e2e_timestamp gauge
+ovn_db_e2e_timestamp{db_name="OVN_Northbound"} 1.79790583e+09
+ovn_db_e2e_timestamp{db_name="OVN_Southbound"} 1.7979058e+09
+# HELP ovnkube_controller_egress_routing_via_host Specifies whether egress gateway mode is via host networking stack(1) or not(0)
+# TYPE ovnkube_controller_egress_routing_via_host gauge
+ovnkube_controller_egress_routing_via_host 0
+# HELP ovnkube_controller_ipsec_enabled Specifies whether IPSec is enabled for this cluster(1) or not enabled for this cluster(0)
+# TYPE ovnkube_controller_ipsec_enabled gauge
+ovnkube_controller_ipsec_enabled 0
+# HELP ovnkube_controller_nb_e2e_timestamp The current e2e-timestamp value as written to the northbound database
+# TYPE ovnkube_controller_nb_e2e_timestamp gauge
+ovnkube_controller_nb_e2e_timestamp 1.79790583e+09
+# HELP ovnkube_controller_num_egress_firewalls The number of egress firewall policies
+# TYPE ovnkube_controller_num_egress_firewalls gauge
+ovnkube_controller_num_egress_firewalls 0
+# HELP ovnkube_controller_ready_duration_seconds The duration for the ovnkube-controller to get to ready state
+# TYPE ovnkube_controller_ready_duration_seconds gauge
+ovnkube_controller_ready_duration_seconds 2.709773927
+# HELP ovnkube_controller_sb_e2e_timestamp The current e2e-timestamp value as observed in the southbound database
+# TYPE ovnkube_controller_sb_e2e_timestamp gauge
+ovnkube_controller_sb_e2e_timestamp 1.79790583e+09

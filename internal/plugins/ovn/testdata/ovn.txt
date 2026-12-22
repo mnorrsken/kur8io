@@ -1,0 +1,21 @@
+# HELP ovn_controller_encap_type A metric with a constant '1' value labeled by type that specifies the encapsulation type a chassis should use to connect to this node.
+# TYPE ovn_controller_encap_type gauge
+ovn_controller_encap_type{type="geneve"} 1
+# HELP ovn_controller_integration_bridge_geneve_ports Captures the number of geneve ports that are on br-int OVS bridge.
+# TYPE ovn_controller_integration_bridge_geneve_ports gauge
+ovn_controller_integration_bridge_geneve_ports 0
+# HELP ovn_controller_monitor_all Specifies if ovn-controller should monitor all records of tables in OVN SB DB. If set to false, it will conditionally monitor the records that is needed in the current chassis. Values are false(0), true(1).
+# TYPE ovn_controller_monitor_all gauge
+ovn_controller_monitor_all 1
+# HELP ovn_controller_southbound_database_connected Specifies if OVN controller is connected to OVN southbound database (1) or not (0)
+# TYPE ovn_controller_southbound_database_connected gauge
+ovn_controller_southbound_database_connected 1
+# HELP ovn_northd_nb_connection_status Specifies nb-connection-status of ovn-northd, not connected(0) or connected(1).
+# TYPE ovn_northd_nb_connection_status gauge
+ovn_northd_nb_connection_status 1
+# HELP ovn_northd_sb_connection_status Specifies sb-connection-status of ovn-northd, not connected(0) or connected(1).
+# TYPE ovn_northd_sb_connection_status gauge
+ovn_northd_sb_connection_status 1
+# HELP ovn_northd_status Specifies whether this instance of ovn-northd is standby(0) or active(1) or paused(2).
+# TYPE ovn_northd_status gauge
+ovn_northd_status 1

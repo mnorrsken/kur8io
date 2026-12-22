@@ -25,8 +25,9 @@ limitations under the License.
 // and loads the image, and runs this package. The tests expect that fresh
 // cluster: cooldowns and old incidents from an earlier run would change the
 // outcome. `make test-fault-ha` runs three control planes, `make
-// test-fault-cilium` kind with Cilium, and `make test-fault-k3s` the k3s lab
-// VMs (with Flannel or Cilium, as the lab was installed).
+// test-fault-cilium` kind with Cilium, `make test-fault-k3s` the k3s lab
+// VMs (with Flannel or Cilium, as the lab was installed), and `make
+// test-fault-okd` the OKD lab VM (OVN-Kubernetes).
 package fault
 
 import (
@@ -44,6 +45,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -62,6 +64,11 @@ const (
 	namespace = "kur8io-system"
 	// topologyK3s is the lab VMs, reached over SSH.
 	topologyK3s = "k3s"
+	// topologyOKD is the OKD lab VM, reached over SSH.
+	topologyOKD = "okd"
+	// cniOVN is OVN-Kubernetes, and its plugin.
+	cniOVN       = "ovn"
+	ovnNamespace = "openshift-ovn-kubernetes"
 )
 
 // env describes the cluster under test.
@@ -72,17 +79,17 @@ var env struct {
 	Image   string
 	// Topology is "basic" (one control plane, test/fault/kind.yaml), "ha"
 	// (three, test/fault/kind-ha.yaml) or "cilium" (test/fault/kind-cilium.yaml
-	// with Cilium instead of kindnet) on kind, or "k3s": the lab VMs
-	// of the ansible workspace's cluster/playbooks/k3s-lab.yml, reached over
-	// SSH. Each test needs one of them.
+	// with Cilium instead of kindnet) on kind, or "k3s" or "okd": the lab VMs
+	// of the ansible workspace's cluster/playbooks/k3s-lab.yml and
+	// okd-lab.yml, reached over SSH. Each test needs one of them.
 	Topology string
 	// CNI is the cluster's CNI, found at setup: "cilium", "flannel" (k3s's
-	// own) or "kindnet". Tests of one CNI skip the others.
+	// own), "ovn" (OKD) or "kindnet". Tests of one CNI skip the others.
 	CNI string
 	// Ceph is true with Rook-Ceph on the cluster, as on the k3s lab: then
 	// the Ceph plugin is installed.
 	Ceph bool
-	// NodeIPs maps node names to addresses, for SSH on k3s.
+	// NodeIPs maps node names to addresses, for SSH on the lab VMs.
 	NodeIPs map[string]string
 	// ControlPlanes are the control-plane node names, in kind's order.
 	ControlPlanes []string
@@ -96,8 +103,11 @@ func TestMain(m *testing.M) {
 	env.Context = "kind-" + env.Cluster
 	env.Image = getenv("IMG", "kur8io:fault")
 	env.Topology = getenv("FAULT_TOPOLOGY", "basic")
-	if env.Topology == topologyK3s {
+	switch env.Topology {
+	case topologyK3s:
 		env.Context = "default"
+	case topologyOKD:
+		env.Context = "admin"
 	}
 	if err := setup(); err != nil {
 		fmt.Fprintln(os.Stderr, "setup:", err)
@@ -118,6 +128,16 @@ func getenv(k, def string) string {
 func setup() error {
 	if env.Topology == topologyK3s {
 		if err := k3sKubeconfig(); err != nil {
+			return err
+		}
+	}
+	if env.Topology == topologyOKD {
+		// The ansible workspace saves the lab's kubeconfig there.
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		if err := os.Setenv("KUBECONFIG", getenv("OKD_LAB_KUBECONFIG", filepath.Join(home, ".kube", "okd-lab", "kubeconfig"))); err != nil {
 			return err
 		}
 	}
@@ -173,6 +193,11 @@ func setup() error {
 			{Name: "api-machinery", Mode: kur8iov1alpha1.ModeEnforce},
 			{Name: "storage", Mode: kur8iov1alpha1.ModeEnforce},
 		}
+		if env.Topology == topologyOKD {
+			// Kuratio has no OKD adapter yet and sees faults in the control
+			// plane that are none, such as a scheduler without a leader.
+			pol.Spec.Domains = []kur8iov1alpha1.DomainPolicy{{Name: "cni", Mode: kur8iov1alpha1.ModeEnforce}}
+		}
 		// The suite tests the rules, not the soak or the hourly cap: it
 		// starts more remediations in an hour than the default allows.
 		pol.Spec.SoakPeriod = &metav1.Duration{}
@@ -194,8 +219,16 @@ func setup() error {
 }
 
 // findCNI tells the cluster's CNI by its DaemonSet in kube-system; k3s runs
-// Flannel inside k3s, with no DaemonSet.
+// Flannel inside k3s, with no DaemonSet. OVN-Kubernetes on OKD has a
+// namespace of its own.
 func findCNI(ctx context.Context) (string, error) {
+	if env.Topology == topologyOKD {
+		var d appsv1.DaemonSet
+		if err := env.Client.Get(ctx, client.ObjectKey{Namespace: ovnNamespace, Name: "ovnkube-node"}, &d); err != nil {
+			return "", fmt.Errorf("looking for OVN-Kubernetes: %w", err)
+		}
+		return cniOVN, nil
+	}
 	var ds appsv1.DaemonSetList
 	if err := env.Client.List(ctx, &ds, client.InNamespace(metav1.NamespaceSystem)); err != nil {
 		return "", fmt.Errorf("listing DaemonSets: %w", err)
@@ -229,7 +262,7 @@ func findCeph(ctx context.Context) (bool, error) {
 // cniPlugin is the Kuratio plugin for the cluster's CNI, or "".
 func cniPlugin() string {
 	switch env.CNI {
-	case "cilium", "flannel":
+	case "cilium", "flannel", cniOVN:
 		return env.CNI
 	}
 	return ""
@@ -263,9 +296,10 @@ func k3sKubeconfig() error {
 }
 
 // extraEndpoints lists the API servers the agents may use besides the local
-// one, and records the control planes (and on k3s the node addresses).
+// one, and records the control planes (and on the lab VMs the node
+// addresses).
 func extraEndpoints() ([]string, error) {
-	if env.Topology == topologyK3s {
+	if env.Topology == topologyK3s || env.Topology == topologyOKD {
 		var nodes corev1.NodeList
 		if err := env.Client.List(context.Background(), &nodes); err != nil {
 			return nil, err
@@ -280,6 +314,10 @@ func extraEndpoints() ([]string, error) {
 			if _, ok := n.Labels["node-role.kubernetes.io/control-plane"]; ok {
 				env.ControlPlanes = append(env.ControlPlanes, n.Name)
 			}
+		}
+		if env.Topology == topologyOKD {
+			// One node, which has an API server.
+			return nil, nil
 		}
 		// Agents on k3s agent nodes reach the API through k3s-agent's own
 		// load balancer on 6444, which stops with the unit; the server's
@@ -323,11 +361,18 @@ func install(root string, extra []string, replicas string) error {
 		"-f", filepath.Join(root, "charts", "kur8io", "crds")); err != nil {
 		return fmt.Errorf("%w: %s", err, out)
 	}
+	if env.Topology == topologyOKD {
+		if err := allowPrivileged("kur8io", "kur8io-agent", "kur8io-plugin-ovn"); err != nil {
+			return err
+		}
+	}
 	args := []string{"--kube-context", env.Context, "upgrade", "--install", "kur8io",
 		filepath.Join(root, "charts", "kur8io"), "-n", namespace, "--wait", "--timeout", "5m"}
 	values := []string{"image.repository=" + repo, "image.tag=" + tag, "image.pullPolicy=Never",
-		"replicaCount=" + replicas, "apiServer.extraEndpoints={" + strings.Join(extra, ",") + "}",
-		"manager.logLevel=debug"}
+		"replicaCount=" + replicas, "manager.logLevel=debug"}
+	if len(extra) > 0 {
+		values = append(values, "apiServer.extraEndpoints={"+strings.Join(extra, ",")+"}")
+	}
 	if plugin := cniPlugin(); plugin != "" {
 		values = append(values, "plugins."+plugin+".enabled=true")
 	}
@@ -352,6 +397,24 @@ func install(root string, extra []string, replicas string) error {
 	return nil
 }
 
+// allowPrivileged lets the ServiceAccounts use OpenShift's privileged
+// SecurityContextConstraints: host network and host folders. It is what
+// docs/cni/ovn-kubernetes.md tells the user to do; the chart does not.
+func allowPrivileged(serviceAccounts ...string) error {
+	rb := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "kur8io-privileged-scc"}}
+	_, err := controllerutilCreateOrUpdate(context.Background(), rb, func() {
+		rb.RoleRef = rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "system:openshift:scc:privileged"}
+		rb.Subjects = nil
+		for _, sa := range serviceAccounts {
+			rb.Subjects = append(rb.Subjects, rbacv1.Subject{Kind: rbacv1.ServiceAccountKind, Namespace: namespace, Name: sa})
+		}
+	})
+	if err != nil {
+		return fmt.Errorf("allowing the privileged SCC: %w", err)
+	}
+	return nil
+}
+
 func controllerutilCreateOrUpdate(ctx context.Context, obj client.Object, mut func()) (bool, error) {
 	err := env.Client.Get(ctx, client.ObjectKeyFromObject(obj), obj)
 	mut()
@@ -370,9 +433,10 @@ func run(name string, args ...string) (string, error) {
 	return out.String(), err
 }
 
-// onNode runs a command as root on a node: docker exec on kind, SSH on k3s.
+// onNode runs a command as root on a node: docker exec on kind, SSH on the
+// lab VMs.
 func onNode(node string, args ...string) (string, error) {
-	if env.Topology == topologyK3s {
+	if env.Topology == topologyK3s || env.Topology == topologyOKD {
 		ip, ok := env.NodeIPs[node]
 		if !ok {
 			return "", fmt.Errorf("no address for node %s", node)
@@ -388,8 +452,12 @@ func sshRun(host string, args ...string) (string, error) {
 	for i, a := range args {
 		quoted[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
 	}
-	return run("ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new",
-		getenv("K3S_LAB_USER", "ubuntu")+"@"+host, "sudo "+strings.Join(quoted, " "))
+	user := getenv("K3S_LAB_USER", "ubuntu")
+	if env.Topology == topologyOKD {
+		user = getenv("OKD_LAB_USER", "core")
+	}
+	return run("ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=10",
+		user+"@"+host, "sudo "+strings.Join(quoted, " "))
 }
 
 // nodeExec runs a command on a node and fails the test if it fails.

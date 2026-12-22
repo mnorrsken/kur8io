@@ -5,9 +5,10 @@ reach each other's pods.
 
 - [Flannel](flannel.md)
 - [Cilium](cilium.md)
+- [OVN-Kubernetes](ovn-kubernetes.md) (OKD, OpenShift)
 
-The checks on this page need no plugin and work for any CNI. Flannel and Cilium have
-more, in their own pages. For Calico and others only this page applies, and most
+The checks on this page need no plugin and work for any CNI. Flannel, Cilium and
+OVN-Kubernetes have more, in their own pages. For Calico and others only this page applies, and most
 faults are reported, not repaired.
 
 ## Checks
@@ -44,6 +45,7 @@ not do its work. Kuratio restarts that:
 | k3s server with its own Flannel | `cni-restart-k3s-server` |
 | kind | `cni-restart-kindnet` |
 | Cilium | None here; the [Cilium checks](cilium.md) repair its agent |
+| OVN-Kubernetes | None here; the [OVN checks](ovn-kubernetes.md) repair its pods. The cause can also be Multus |
 | Another CNI | None: report |
 
 When the restart did not bring the network back, `cni-reboot-node` follows. It is high
@@ -87,5 +89,5 @@ ls -l /etc/cni/net.d      # k3s with Flannel: /var/lib/rancher/k3s/agent/etc/cni
 
 ## Tests
 
-`cni_test.go`, `cni_rule_test.go` and `cni_plugins_test.go` in
+`cni_test.go`, `cni_rule_test.go`, `cni_plugins_test.go` and `ovn_test.go` in
 [`test/fault`](../../test/fault).

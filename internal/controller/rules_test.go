@@ -23,6 +23,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -68,6 +69,11 @@ const (
 	flannelCheck         = "cni-flannel-backend"
 	ciliumCheck          = "cni-cilium-agent-health"
 	connectCheck         = "cni-cilium-node-connectivity"
+	ovnHealthCheck       = "cni-ovn-node-health"
+	ovnNotReadyCheck     = "cni-ovn-node-not-ready"
+	ovnLeaderCheck       = "cni-ovn-control-plane-no-leader"
+	ovsCheck             = "cni-ovn-vswitchd-down"
+	ovsdbCheck           = "cni-ovn-ovsdb-down"
 	cordonedCheck        = "node-cordoned-too-long"
 	staleCheck           = "cni-host-local-stale"
 	exhaustedCheck       = "cni-host-local-exhausted"
@@ -111,6 +117,10 @@ const (
 	keySpec           = "spec"
 	keyConditions     = "conditions"
 	keyType           = "type"
+	keyNodeIncidents  = "nodeIncidents"
+	keyTarget         = "target"
+	keyEndpoint       = "endpoint"
+	loadStateLoaded   = "loaded"
 )
 
 // rulesDir holds the built-in rules the chart installs.
@@ -207,7 +217,7 @@ var _ = Describe("Built-in rules", func() {
 			domain := kur8iov1alpha1.Domain(testDomain)
 			switch check {
 			case networkCheck, unavailableCheck, flannelCheck, ciliumCheck, connectCheck, staleCheck, exhaustedCheck,
-				sandboxCheck:
+				sandboxCheck, ovnHealthCheck, ovnNotReadyCheck, ovnLeaderCheck, ovsCheck, ovsdbCheck:
 				domain = domainCNI
 			case apiCheck, leaderCheck:
 				domain = controlPlaneDomain
@@ -260,6 +270,10 @@ var _ = Describe("Built-in rules", func() {
 				inc.Status.Evidence = append(inc.Status.Evidence,
 					kur8iov1alpha1.EvidenceEntry{Name: "provider", Value: provider},
 					kur8iov1alpha1.EvidenceEntry{Name: "flannel", Value: strconv.FormatBool(flannel)})
+			case proxyCheck:
+				// The service proxy check records whether OVN-Kubernetes runs
+				// the node's network.
+				inc.Status.Evidence = append(inc.Status.Evidence, kur8iov1alpha1.EvidenceEntry{Name: "ovn", Value: runtime})
 			case flannelCheck:
 				// The Flannel plugin's check records an MTU mismatch.
 				inc.Status.Evidence = append(inc.Status.Evidence,
@@ -300,6 +314,12 @@ var _ = Describe("Built-in rules", func() {
 		Entry("Flannel MTU mismatch: detect only", flannelCheck, "v1.37.3+k3s1", "false", "true", ""),
 		Entry("Cilium agent unhealthy", ciliumCheck, "v1.37.0", "false", "", "cni-restart-cilium-agent"),
 		Entry("Cilium nodes unreachable: detect only", connectCheck, "v1.37.0", "false", "", ""),
+		Entry("OVN node unhealthy", ovnHealthCheck, "v1.36.6", "false", "", "cni-restart-ovnkube-node"),
+		Entry("OVN node pod not ready", ovnNotReadyCheck, "v1.36.6", "false", "", "cni-restart-ovnkube-node-not-ready"),
+		Entry("OVN control plane without a leader", ovnLeaderCheck, "", "", "", "cni-restart-ovnkube-control-plane"),
+		Entry("OVS down: detect only", ovsCheck, "v1.36.6", "false", "", ""),
+		Entry("OVS database down: detect only", ovsdbCheck, "v1.36.6", "false", "", ""),
+		Entry("network, OVN-Kubernetes: a human looks", networkCheck, "v1.36.6", "false", "", ""),
 		Entry("host-local stale allocations", staleCheck, "v1.37.0", "false", "", "cni-release-stale-ips"),
 		Entry("host-local range nearly full: detect only", exhaustedCheck, "v1.37.0", "false", "", ""),
 		Entry("pod stuck on sandbox creation", sandboxCheck, "", "", "", "cni-recreate-stuck-pod"),
@@ -348,6 +368,8 @@ var _ = Describe("Built-in rules", func() {
 		Entry("etcd near quota, mostly in use: no runbook", quotaCheck, "", "", "10", ""),
 		Entry("etcd NOSPACE: no runbook", nospaceCheck, "", "", "", ""),
 		Entry("kube-proxy, kubeadm", proxyCheck, "v1.37.0", "false", "", "kube-proxy-restart-pod"),
+		Entry("kube-proxy, kubeadm, not OVN", proxyCheck, "v1.37.0", "false", "false", "kube-proxy-restart-pod"),
+		Entry("kube-proxy, OVN-Kubernetes has none: a human looks", proxyCheck, "v1.36.6", "false", valueTrue, ""),
 		Entry("kube-proxy, k3s agent", proxyCheck, "v1.37.3+k3s1", "false", "", "kube-proxy-restart-k3s-agent"),
 		Entry("kube-proxy, k3s server", proxyCheck, "v1.37.3+k3s1", "true", "", "kube-proxy-restart-k3s-server"),
 		Entry("CoreDNS not answering, port open", answerCheck, "v1.37.0", "false", "true", "dns-restart-coredns-not-answering"),
@@ -520,6 +542,107 @@ var _ = Describe("Built-in rules", func() {
 		Expect(fault).To(BeTrue())
 	})
 
+	It("see OVN-Kubernetes's faults", func() {
+		checks, runbooks := loadRules()
+		e := newEngine()
+		eval := func(name string, kind engine.Kind, vars map[string]any) (bool, map[string]string) {
+			GinkgoHelper()
+			i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.Check) bool { return c.Name == name })
+			Expect(i).To(BeNumerically(">=", 0), name)
+			got, err := e.EvalBool(ctx, kind, string(checks[i].Spec.FaultWhen), vars)
+			Expect(err).NotTo(HaveOccurred(), name)
+			ev := map[string]string{}
+			for _, rule := range checks[i].Spec.Evidence {
+				v, err := e.EvalEvidence(ctx, kind, string(rule.Expression), vars)
+				Expect(err).NotTo(HaveOccurred(), "%s: %s", name, rule.Name)
+				ev[string(rule.Name)] = v
+			}
+			return got, ev
+		}
+		ovnNode := map[string]any{keyMetadata: map[string]any{keyName: "w1",
+			"annotations": map[string]any{"k8s.ovn.org/node-subnets": `{"default":["10.128.0.0/23"]}`}},
+			podStatus: map[string]any{keyNodeInfo: map[string]any{keyKubeletVersion: "v1.36.6"}}}
+		otherNode := map[string]any{keyMetadata: map[string]any{keyName: "w1"},
+			podStatus: map[string]any{keyNodeInfo: map[string]any{keyKubeletVersion: "v1.36.6"}}}
+
+		health := map[string]any{"ok": true, keyError: "", "problems": []any{}, "northdStatus": "active", "sbLagSeconds": 0.0}
+		fault, _ := eval(ovnHealthCheck, engine.KindCheckNode, map[string]any{keyResult: health, keyNode: ovnNode})
+		Expect(fault).To(BeFalse())
+		health["ok"], health["problems"], health["sbLagSeconds"] = false, []any{"northd", "ovn-controller"}, 210.0
+		fault, ev := eval(ovnHealthCheck, engine.KindCheckNode, map[string]any{keyResult: health, keyNode: ovnNode})
+		Expect(fault).To(BeTrue())
+		Expect(ev).To(HaveKeyWithValue("problems", "northd, ovn-controller"))
+		Expect(ev).To(HaveKeyWithValue("southbound-lag-seconds", "210"))
+
+		// OVS runs as units only where OVN-Kubernetes uses it: a node without
+		// the unit, or with an OVS of its own, has no fault. SystemdUnit
+		// cannot always ask systemd; then loadState is empty.
+		for _, name := range []string{ovsCheck, ovsdbCheck} {
+			for _, tc := range []struct {
+				ok        bool
+				loadState string
+				node      map[string]any
+				want      bool
+			}{
+				{false, loadStateLoaded, ovnNode, true},
+				{true, loadStateLoaded, ovnNode, false},
+				{false, "not-found", ovnNode, false},
+				{false, "", ovnNode, false},
+				{false, loadStateLoaded, otherNode, false},
+				{false, "not-found", otherNode, false},
+			} {
+				fault, _ := eval(name, engine.KindCheckNode, map[string]any{keyNode: tc.node,
+					keyResult: map[string]any{"ok": tc.ok, keyError: "x", "loadState": tc.loadState}})
+				Expect(fault).To(Equal(tc.want), "%s: %+v", name, tc)
+			}
+		}
+
+		// The kube-proxy check says whether the node runs OVN-Kubernetes.
+		proxy := map[string]any{"ok": false, keyError: "timeout", "endpointReachable": true, keyEndpoint: "10.0.0.1:6443"}
+		_, ev = eval(proxyCheck, engine.KindCheckNode, map[string]any{keyResult: proxy, keyNode: ovnNode})
+		Expect(ev).To(HaveKeyWithValue("ovn", valueTrue))
+		_, ev = eval(proxyCheck, engine.KindCheckNode, map[string]any{keyResult: proxy, keyNode: otherNode})
+		Expect(ev).To(HaveKeyWithValue("ovn", "false"))
+
+		// One control-plane node renews the Lease only every 26 seconds.
+		lease := func(name string, age time.Duration) map[string]any {
+			return map[string]any{keyNow: testT0, keyObject: map[string]any{keyMetadata: map[string]any{keyName: name},
+				keySpec: map[string]any{"holderIdentity": "ovnkube-control-plane-1", "renewTime": testT0.Add(-age).Format(time.RFC3339Nano)}}}
+		}
+		fault, _ = eval(ovnLeaderCheck, engine.KindCheckKubernetes, lease("ovn-kubernetes-master", 2*time.Minute))
+		Expect(fault).To(BeFalse())
+		fault, _ = eval(ovnLeaderCheck, engine.KindCheckKubernetes, lease("ovn-kubernetes-master", 6*time.Minute))
+		Expect(fault).To(BeTrue())
+		fault, _ = eval(ovnLeaderCheck, engine.KindCheckKubernetes, lease("another", time.Hour))
+		Expect(fault).To(BeFalse())
+
+		// ovnkube-node is not restarted for OVS, nor twice for one fault. The
+		// node's NotReady, which a missing CNI file causes, does not stop it.
+		runs := func(runbook string, others ...string) bool {
+			GinkgoHelper()
+			i := slices.IndexFunc(runbooks, func(rb *kur8iov1alpha1.Runbook) bool { return rb.Name == runbook })
+			Expect(i).To(BeNumerically(">=", 0), runbook)
+			list := make([]any, 0, len(others))
+			for _, o := range others {
+				list = append(list, map[string]any{keyName: "x", keyCheckRef: o, keyDomain: domainCNI})
+			}
+			Expect(runbooks[i].Spec.Steps[0].Preconditions).To(HaveLen(1))
+			ok, err := e.EvalBool(ctx, engine.KindPrecondition, string(runbooks[i].Spec.Steps[0].Preconditions[0]),
+				map[string]any{keyIncident: map[string]any{}, keyTarget: map[string]any{}, "targetObject": map[string]any{},
+					keyNodeIncidents: list})
+			Expect(err).NotTo(HaveOccurred())
+			return ok
+		}
+		for _, rb := range []string{"cni-restart-ovnkube-node", "cni-restart-ovnkube-node-not-ready"} {
+			Expect(runs(rb)).To(BeTrue(), rb)
+			Expect(runs(rb, networkCheck, sandboxCheck)).To(BeTrue(), rb)
+			Expect(runs(rb, networkCheck, ovsCheck)).To(BeFalse(), rb)
+			Expect(runs(rb, ovsdbCheck)).To(BeFalse(), rb)
+		}
+		Expect(runs("cni-restart-ovnkube-node", ovnNotReadyCheck)).To(BeTrue())
+		Expect(runs("cni-restart-ovnkube-node-not-ready", ovnHealthCheck)).To(BeFalse())
+	})
+
 	It("sees a pod that failed sandbox creation in the last 5 minutes", func() {
 		checks, _ := loadRules()
 		var chk *kur8iov1alpha1.Check
@@ -558,7 +681,7 @@ var _ = Describe("Built-in rules", func() {
 		Expect(pre).To(HaveLen(2))
 		allTrue := func(pod map[string]any, others []any) bool {
 			vars := map[string]any{"incident": map[string]any{}, "target": map[string]any{}, "targetObject": pod,
-				"nodeIncidents": others}
+				keyNodeIncidents: others}
 			for _, p := range pre {
 				ok, err := e.EvalBool(ctx, engine.KindPrecondition, string(p), vars)
 				Expect(err).NotTo(HaveOccurred(), string(p))

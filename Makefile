@@ -167,6 +167,17 @@ test-fault-k3s: ## Run the k3s fault tests on the lab VMs. Reset them first: bin
 	FAULT_TOPOLOGY=k3s K3S_LAB_SERVER=$(K3S_LAB_SERVER) K3S_LAB_USER=$(K3S_LAB_USER) IMG=$(FAULT_IMG) FAULT_SERVER_IMG=$(FAULT_SERVER_IMG) \
 		go test -tags=fault ./test/fault/ -v -count=1 -timeout 150m
 
+OKD_LAB_SERVER ?= 10.14.20.30
+OKD_LAB_USER ?= core
+
+.PHONY: test-fault-okd
+test-fault-okd: ## Run the OVN-Kubernetes fault tests on the OKD lab VM. Reset it first: bin/ansible-run cluster okd-lab --tags reset (ansible workspace).
+	@# Under localhost/, the name podman gives an image without a registry.
+	$(CONTAINER_TOOL) build --platform linux/amd64 -t localhost/$(FAULT_IMG) .
+	$(CONTAINER_TOOL) save localhost/$(FAULT_IMG) | ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new $(OKD_LAB_USER)@$(OKD_LAB_SERVER) sudo podman load
+	FAULT_TOPOLOGY=okd OKD_LAB_USER=$(OKD_LAB_USER) IMG=localhost/$(FAULT_IMG) \
+		go test -tags=fault ./test/fault/ -v -count=1 -timeout 120m -run '^Test(OVN|OVS)' $(FAULT_ARGS)
+
 .PHONY: cleanup-test-fault
 cleanup-test-fault: ## Delete the fault-injection kind clusters.
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER)
