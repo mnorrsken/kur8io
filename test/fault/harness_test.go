@@ -44,14 +44,18 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+	"github.com/mnorrsken/kur8io/internal/plugins/ceph"
 )
 
 const (
@@ -75,6 +79,9 @@ var env struct {
 	// CNI is the cluster's CNI, found at setup: "cilium", "flannel" (k3s's
 	// own) or "kindnet". Tests of one CNI skip the others.
 	CNI string
+	// Ceph is true with Rook-Ceph on the cluster, as on the k3s lab: then
+	// the Ceph plugin is installed.
+	Ceph bool
 	// NodeIPs maps node names to addresses, for SSH on k3s.
 	NodeIPs map[string]string
 	// ControlPlanes are the control-plane node names, in kind's order.
@@ -135,6 +142,9 @@ func setup() error {
 	if env.CNI, err = findCNI(context.Background()); err != nil {
 		return err
 	}
+	if env.Ceph, err = findCeph(context.Background()); err != nil {
+		return err
+	}
 	extra, err := extraEndpoints()
 	if err != nil {
 		return err
@@ -175,6 +185,10 @@ func setup() error {
 		if plugin := cniPlugin(); plugin != "" {
 			pol.Spec.Plugins = []kur8iov1alpha1.PluginPolicy{{Name: kur8iov1alpha1.PluginName(plugin)}}
 		}
+		if env.Ceph {
+			pol.Spec.Plugins = append(pol.Spec.Plugins, kur8iov1alpha1.PluginPolicy{Name: ceph.Name,
+				Actions: []kur8iov1alpha1.PluginCall{ceph.ActionRestartDaemon}})
+		}
 	})
 	return err
 }
@@ -196,6 +210,20 @@ func findCNI(ctx context.Context) (string, error) {
 		return "flannel", nil
 	}
 	return "", errors.New("no known CNI: neither Cilium, kindnet nor k3s's Flannel")
+}
+
+// findCeph reports whether Rook runs a Ceph cluster in its usual namespace.
+func findCeph(ctx context.Context) (bool, error) {
+	list := &unstructured.UnstructuredList{}
+	list.SetGroupVersionKind(schema.GroupVersionKind{Group: "ceph.rook.io", Version: "v1", Kind: "CephClusterList"})
+	err := env.Client.List(ctx, list, client.InNamespace(ceph.DefaultNamespace))
+	if meta.IsNoMatchError(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("listing CephClusters: %w", err)
+	}
+	return len(list.Items) > 0, nil
 }
 
 // cniPlugin is the Kuratio plugin for the cluster's CNI, or "".
@@ -302,6 +330,9 @@ func install(root string, extra []string, replicas string) error {
 		"manager.logLevel=debug"}
 	if plugin := cniPlugin(); plugin != "" {
 		values = append(values, "plugins."+plugin+".enabled=true")
+	}
+	if env.Ceph {
+		values = append(values, "plugins.ceph.enabled=true")
 	}
 	if env.CNI == "kindnet" {
 		// kindnet keeps its host-local allocations in /run/cni-ipam-state.

@@ -1,0 +1,62 @@
+# From Ceph 20.2.4 run by Rook 1.21.5; only what the plugin reads.
+# HELP ceph_health_status Cluster health status
+# TYPE ceph_health_status untyped
+ceph_health_status 0.0
+# HELP ceph_mon_quorum_status Monitors in quorum
+# TYPE ceph_mon_quorum_status gauge
+ceph_mon_quorum_status{ceph_daemon="mon.a"} 1.0
+ceph_mon_quorum_status{ceph_daemon="mon.b"} 1.0
+ceph_mon_quorum_status{ceph_daemon="mon.c"} 1.0
+# HELP ceph_pool_metadata POOL Metadata
+# TYPE ceph_pool_metadata untyped
+ceph_pool_metadata{pool_id="1",name="replicapool",type="replicated",description="replica:3",compression_mode="none",application="Block"} 1.0
+ceph_pool_metadata{pool_id="2",name=".mgr",type="replicated",description="replica:3",compression_mode="none",application="mgr"} 1.0
+# HELP ceph_pg_total PG Total Count per Pool
+# TYPE ceph_pg_total gauge
+ceph_pg_total{pool_id="1"} 32.0
+ceph_pg_total{pool_id="2"} 1.0
+# HELP ceph_health_detail healthcheck status by type (0=inactive, 1=active)
+# TYPE ceph_health_detail gauge
+ceph_health_detail{name="TOO_FEW_OSDS",severity="HEALTH_WARN"} 0.0
+ceph_health_detail{name="PG_AVAILABILITY",severity="HEALTH_WARN"} 0.0
+ceph_health_detail{name="PG_DEGRADED",severity="HEALTH_WARN"} 0.0
+# HELP ceph_osd_up OSD status up
+# TYPE ceph_osd_up untyped
+ceph_osd_up{ceph_daemon="osd.0"} 1.0
+ceph_osd_up{ceph_daemon="osd.1"} 1.0
+ceph_osd_up{ceph_daemon="osd.2"} 1.0
+ceph_osd_up{ceph_daemon="osd.3"} 1.0
+ceph_osd_up{ceph_daemon="osd.4"} 1.0
+ceph_osd_up{ceph_daemon="osd.5"} 1.0
+# HELP ceph_osd_in OSD status in
+# TYPE ceph_osd_in untyped
+ceph_osd_in{ceph_daemon="osd.0"} 1.0
+ceph_osd_in{ceph_daemon="osd.1"} 1.0
+ceph_osd_in{ceph_daemon="osd.2"} 1.0
+ceph_osd_in{ceph_daemon="osd.3"} 1.0
+ceph_osd_in{ceph_daemon="osd.4"} 1.0
+ceph_osd_in{ceph_daemon="osd.5"} 1.0
+# HELP ceph_pg_active PG active per pool
+# TYPE ceph_pg_active gauge
+ceph_pg_active{pool_id="1"} 32.0
+ceph_pg_active{pool_id="2"} 1.0
+# HELP ceph_pg_clean PG clean per pool
+# TYPE ceph_pg_clean gauge
+ceph_pg_clean{pool_id="1"} 32.0
+ceph_pg_clean{pool_id="2"} 1.0
+# HELP ceph_pg_degraded PG degraded per pool
+# TYPE ceph_pg_degraded gauge
+ceph_pg_degraded{pool_id="1"} 0.0
+ceph_pg_degraded{pool_id="2"} 0.0
+# HELP ceph_pg_stale PG stale per pool
+# TYPE ceph_pg_stale gauge
+ceph_pg_stale{pool_id="1"} 0.0
+ceph_pg_stale{pool_id="2"} 0.0
+# HELP ceph_pg_undersized PG undersized per pool
+# TYPE ceph_pg_undersized gauge
+ceph_pg_undersized{pool_id="1"} 0.0
+ceph_pg_undersized{pool_id="2"} 0.0
+# HELP ceph_pool_percent_used DF pool percent_used
+# TYPE ceph_pool_percent_used gauge
+ceph_pool_percent_used{pool_id="1"} 2.0999083005790453e-07
+ceph_pool_percent_used{pool_id="2"} 2.372840572206769e-05

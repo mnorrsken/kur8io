@@ -1,0 +1,134 @@
+{{- /*
+The Ceph plugin, a cluster plugin: the controller calls it, so it runs where
+the controller does. Its rights are in the Rook cluster's namespace only:
+read the CephCluster, the pods and the mgr's endpoints, and delete pods.
+*/}}
+{{- if .Values.plugins.ceph.enabled }}
+{{- $ns := .Values.plugins.ceph.namespace }}
+{{- $full := printf "%s-plugin-ceph" (include "kur8io.fullname" .) }}
+{{- $sel := printf "app.kubernetes.io/name: %s\napp.kubernetes.io/instance: %s\napp.kubernetes.io/component: plugin-ceph" (include "kur8io.name" .) .Release.Name }}
+{{- $labels := printf "helm.sh/chart: %s\n%s\napp.kubernetes.io/version: %s\napp.kubernetes.io/managed-by: %s" (include "kur8io.chart" .) $sel (.Chart.AppVersion | quote) .Release.Service }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $full }}
+  namespace: {{ $ns }}
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: ["ceph.rook.io"]
+    resources: ["cephclusters"]
+    verbs: ["list"]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $full }}
+  namespace: {{ $ns }}
+  labels:
+    {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $full }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $full }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        {{- $sel | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ $full }}
+      hostNetwork: true
+      dnsPolicy: Default
+      {{- with .Values.plugins.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext:
+        # Root with the controller's group: the socket gets that group, so
+        # the controller can call it without root.
+        runAsUser: 0
+        runAsGroup: {{ .Values.podSecurityContext.runAsGroup }}
+        runAsNonRoot: false
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 10
+      containers:
+        - name: plugin
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/plugin-ceph"]
+          args:
+            - --namespace={{ $ns }}
+            - --socket-group={{ .Values.podSecurityContext.runAsGroup }}
+            - --api-endpoints={{ include "kur8io.apiEndpoints" . }}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          resources:
+            {{- toYaml .Values.plugins.ceph.resources | nindent 12 }}
+          volumeMounts:
+            - name: sockets
+              mountPath: /run/kur8io/cluster-plugins
+      volumes:
+        - name: sockets
+          hostPath:
+            path: /run/kur8io/cluster-plugins
+            type: DirectoryOrCreate
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      affinity:
+        nodeAffinity:
+          {{- if .Values.affinity }}
+          {{- toYaml .Values.affinity.nodeAffinity | nindent 10 }}
+          {{- else }}
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: Exists
+          {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

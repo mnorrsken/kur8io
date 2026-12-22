@@ -9,7 +9,7 @@ Application workloads are out of scope.
 > controller and node agent are in place, with built-in rules for the control
 > plane, etcd, kubelet, container runtime, CNI, kube-proxy, DNS and the API
 > machinery (milestone 1), with plugins for Flannel and Cilium. Storage rules
-> for any CSI driver are in progress (milestone 2). Many of them only detect
+> for any CSI driver and for Rook-Ceph are in progress (milestone 2). Many of them only detect
 > and leave the repair to a human. Every domain starts in `observe`, so a new
 > install changes nothing in the cluster.
 
@@ -130,6 +130,21 @@ Application workloads are out of scope.
   none, a human approves each step. `kur8io.nlforge.se/expand: "false"` turns
   it off for a claim; one that Argo CD, Flux or an owner manages grows only
   with the max-size annotation, and never past it.
+- **Ceph run by Rook is checked through a plugin.** `plugins.ceph.enabled`
+  installs it next to the controller, which calls it once the Policy lists
+  it. It reads the CephCluster and the Ceph mgr's metrics and has no Ceph
+  key:
+
+  ```yaml
+  spec:
+    plugins:
+      - name: ceph
+        actions: [RestartDaemon]
+  ```
+
+  An OSD or monitor that crashed gets a new pod, but only while every
+  placement group is active without it. Ceph's health, a pool that is 80%
+  full and placement groups with too few copies go to a human.
 
 ## API
 

@@ -154,14 +154,33 @@ agent:
   ipamDataDirs:
     - /var/lib/cni/networks
 
-# CNI plugins: a DaemonSet each, on the host network, with its own
-# ServiceAccount. A plugin serves probes on /run/kur8io/plugins/<name>.sock
-# for the node agent. The agent calls only the plugins the Policy lists in
-# spec.plugins, so enable one here and list it there:
+# Plugins: a DaemonSet each, on the host network, with its own
+# ServiceAccount. A node plugin (flannel, cilium) serves probes on
+# /run/kur8io/plugins/<name>.sock for the node agent; a cluster plugin (ceph)
+# on /run/kur8io/cluster-plugins/<name>.sock for the controller. Only the
+# plugins the Policy lists in spec.plugins are called, so enable one here and
+# list it there:
 #   spec:
 #     plugins:
 #       - name: cilium
+#       - name: ceph
+#         # Plugin actions Kuratio may run; none without this.
+#         actions: [RestartDaemon]
 plugins:
+  ceph:
+    # Ceph run by Rook. Runs on the controller's nodes; reads the
+    # CephCluster and the mgr's metrics, and may delete pods in the
+    # cluster's namespace. No Ceph key. The mgr's metrics must be on (Rook's
+    # default) and plain HTTP: Rook's metrics over TLS are not supported.
+    enabled: false
+    # Namespace of the Rook cluster. It must exist before this is enabled.
+    namespace: rook-ceph
+    resources:
+      requests:
+        cpu: 5m
+        memory: 32Mi
+      limits:
+        memory: 128Mi
   flannel:
     # Flannel as a DaemonSet or built into k3s. Reads Nodes (their pod
     # ranges) and the node's /run/flannel, /sys and /proc.

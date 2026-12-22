@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -35,6 +36,7 @@ import (
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/actions"
 	"github.com/mnorrsken/kur8io/internal/engine"
+	"github.com/mnorrsken/kur8io/internal/plugins/ceph"
 )
 
 const (
@@ -221,7 +223,11 @@ var _ = Describe("Built-in storage rules", func() {
 				byCheck[c] = rb
 			}
 		}
-		Expect(byCheck).To(HaveLen(5))
+		Expect(byCheck).To(HaveLen(6))
+		restart := byCheck["storage-ceph-daemon-down"].Spec.Steps[0].Action
+		Expect(restart.Type).To(Equal(kur8iov1alpha1.ActionPlugin))
+		Expect(restart.Plugin.Scope).To(Equal(kur8iov1alpha1.PluginScopeCluster))
+		Expect(string(restart.Plugin.Action)).To(Equal(ceph.ActionRestartDaemon))
 		Expect(byCheck["storage-volume-nearly-full"].Spec.Steps[0].Action.ExpandPVC).To(BeNil())
 		Expect(byCheck[csiDriverCheck].Spec.Steps[0].Action.Type).To(Equal(kur8iov1alpha1.ActionRestartPod))
 		Expect(byCheck[mountCheck].Spec.Steps[0].Action.Type).To(Equal(kur8iov1alpha1.ActionRestartPod))
@@ -428,4 +434,98 @@ var _ = Describe("The volume capacity rule", func() {
 		Entry("Argo CD with max-size", "10Gi", map[string]string{kur8iov1alpha1.MaxSizeAnnotation: capSize},
 			map[string]string{"argocd.argoproj.io/instance": "db"}, "storage-expand-pvc"),
 	)
+})
+
+var _ = Describe("The Ceph rules", func() {
+	const (
+		healthCheck = "storage-ceph-health"
+		daemonCheck = "storage-ceph-daemon-down"
+		fullCheck   = "storage-ceph-pool-near-full"
+		pgsCheck    = "storage-ceph-pgs-stuck"
+	)
+	ctx := context.Background()
+	// The probes' results as the plugin gives them, after gRPC: numbers are
+	// doubles.
+	health := func(h string) map[string]any {
+		return map[string]any{"health": h, "checks": []any{"OSD_DOWN"}, "messages": []any{"HEALTH_WARN OSD_DOWN: 1 osds down"}}
+	}
+	daemon := func(crashed bool, unsafe string) map[string]any {
+		return map[string]any{evDaemon: "osd.0", "type": "osd", "up": false, "flapping": false, "in": true, "pod": "rook-ceph-osd-0-x",
+			"podState": crashLoopBackOff, "crashed": crashed, "safe": unsafe == "", "unsafeReason": unsafe}
+	}
+	pool := func(used, active, clean, undersized float64) map[string]any {
+		return map[string]any{"percentUsed": used, "pgTotal": 32.0, "pgActive": active, "pgStale": 0.0, "pgClean": clean,
+			"pgUndersized": undersized, "pgDegraded": undersized}
+	}
+	find := func(name string) *kur8iov1alpha1.Check {
+		GinkgoHelper()
+		checks, _ := loadRules()
+		i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.Check) bool { return c.Name == name })
+		Expect(i).To(BeNumerically(">=", 0))
+		return checks[i]
+	}
+	evaluate := func(chk *kur8iov1alpha1.Check, result map[string]any, maintenance ...string) (bool, map[string]string) {
+		GinkgoHelper()
+		vars := map[string]any{varResult: result, varNode: map[string]any{}, varMaintenance: append([]string{}, maintenance...)}
+		got, err := newEngine().EvalBool(ctx, engine.KindCheckNode, string(chk.Spec.FaultWhen), vars)
+		Expect(err).NotTo(HaveOccurred())
+		evidence := map[string]string{}
+		for _, ev := range chk.Spec.Evidence {
+			evidence[string(ev.Name)], err = newEngine().EvalEvidence(ctx, engine.KindCheckNode, string(ev.Expression), vars)
+			Expect(err).NotTo(HaveOccurred(), "evidence %s", ev.Name)
+		}
+		return got, evidence
+	}
+
+	stale := pool(10, 32, 32, 0)
+	stale["pgStale"] = 3.0
+
+	DescribeTable("judge", func(check string, result map[string]any, maintenance []string, want bool) {
+		got, _ := evaluate(find(check), result, maintenance...)
+		Expect(got).To(Equal(want))
+	},
+		Entry("healthy", healthCheck, health("HEALTH_OK"), nil, false),
+		Entry("a warning", healthCheck, health("HEALTH_WARN"), nil, true),
+		Entry("a warning while a node is in maintenance", healthCheck, health("HEALTH_WARN"), []string{"w1"}, false),
+		Entry("an error while a node is in maintenance", healthCheck, health("HEALTH_ERR"), []string{"w1"}, true),
+		Entry("a pool with room", fullCheck, pool(79, 32, 32, 0), nil, false),
+		Entry("a pool nearly full", fullCheck, pool(80, 32, 32, 0), nil, true),
+		Entry("all groups clean", pgsCheck, pool(10, 32, 32, 0), nil, false),
+		Entry("groups that only move", pgsCheck, pool(10, 32, 20, 0), nil, false),
+		Entry("groups with too few copies", pgsCheck, pool(10, 32, 20, 12), nil, true),
+		Entry("groups with too few copies in maintenance", pgsCheck, pool(10, 32, 20, 12), []string{"w1"}, false),
+		Entry("groups no OSD reports in maintenance", pgsCheck, stale, []string{"w1"}, true),
+		Entry("groups that do not serve in maintenance", pgsCheck, pool(10, 31, 20, 12), []string{"w1"}, true),
+	)
+
+	It("report a daemon that is up only between crashes", func() {
+		result := daemon(true, "")
+		result["up"], result["flapping"] = true, true
+		fault, _ := evaluate(find(daemonCheck), result)
+		Expect(fault).To(BeTrue())
+		result["flapping"] = false
+		fault, _ = evaluate(find(daemonCheck), result)
+		Expect(fault).To(BeFalse())
+	})
+
+	It("restart a daemon only when it crashed and Ceph does without it", func() {
+		_, runbooks := loadRules()
+		i := slices.IndexFunc(runbooks, func(rb *kur8iov1alpha1.Runbook) bool { return rb.Name == "storage-ceph-restart-daemon" })
+		Expect(i).To(BeNumerically(">=", 0))
+		for _, c := range []struct {
+			result map[string]any
+			want   bool
+		}{
+			{daemon(true, ""), true},
+			{daemon(false, ""), false},
+			{daemon(true, "pool rbd has 31 of 32 placement groups active"), false},
+		} {
+			fault, evidence := evaluate(find(daemonCheck), c.result)
+			Expect(fault).To(BeTrue())
+			got, err := newEngine().EvalBool(ctx, engine.KindDiagnosis, string(runbooks[i].Spec.Diagnosis.When),
+				map[string]any{keyIncident: map[string]any{}, "evidence": evidence, "expansion": map[string]any{}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got).To(Equal(c.want), "%v", evidence)
+		}
+	})
 })

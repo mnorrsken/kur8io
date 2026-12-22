@@ -48,6 +48,8 @@ const (
 	storeDaemon2 = "osd-2"
 	// fieldNode is the node field of a plugin target.
 	fieldNode = "node"
+	// evDaemon is a daemon's field and evidence.
+	evDaemon = "daemon"
 )
 
 // storeFake is a cluster plugin whose probe lists daemons, each up or not.
@@ -131,7 +133,7 @@ var _ = Describe("Cluster plugins", func() {
 			Source: kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourcePlugin, Plugin: &kur8iov1alpha1.PluginSource{
 				Plugin: storePlugin, Probe: storeProbe, Scope: kur8iov1alpha1.PluginScopeCluster}},
 			FaultWhen: "!result.up && result.asked == ''",
-			Evidence:  []kur8iov1alpha1.EvidenceRule{{Name: "daemon", Expression: "result.name"}},
+			Evidence:  []kur8iov1alpha1.EvidenceRule{{Name: evDaemon, Expression: "result.name"}},
 		}}
 		create(ctx, chk)
 		incidents := func() []kur8iov1alpha1.Incident {
@@ -166,7 +168,7 @@ var _ = Describe("Cluster plugins", func() {
 		Expect(list[0].Spec.Target).To(Equal(kur8iov1alpha1.Target{Kind: kindDeploy, Namespace: storeNS, Name: storeDaemon1}))
 		Expect(list[0].Spec.NodeName).To(Equal("w-osd-1"))
 		Expect(list[0].Status.FaultPresent).To(BeTrue())
-		Expect(list[0].Status.Evidence).To(ContainElement(kur8iov1alpha1.EvidenceEntry{Name: "daemon", Value: storeDaemon1}))
+		Expect(list[0].Status.Evidence).To(ContainElement(kur8iov1alpha1.EvidenceEntry{Name: evDaemon, Value: storeDaemon1}))
 		Expect(lastResult()).To(Equal(kur8iov1alpha1.CheckFault))
 
 		By("a probe that fails changes no incident")

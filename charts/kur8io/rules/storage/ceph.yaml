@@ -1,0 +1,150 @@
+# Built-in rules for Ceph run by Rook. They need the Ceph plugin
+# (plugins.ceph.enabled, and "ceph" in the Policy's spec.plugins, with
+# actions [RestartDaemon] to let the restart run). The controller calls it.
+#
+# storage-ceph-health: HEALTH_ERR, or HEALTH_WARN with no node in
+# maintenance, for 10 minutes. Detect only: it covers everything Ceph itself
+# complains about.
+#
+# storage-ceph-daemon-down: an OSD is down or a monitor out of quorum for 5
+# minutes, or back only for moments between crashes. Where the daemon's container has crashed and every placement
+# group is active without it (at least min_size copies), its pod is
+# restarted, low risk; the plugin checks both again right before it deletes
+# the pod. The daemon is already down, so a restart takes no copy away. A
+# new pod runs Rook's init containers again, which a container restart does
+# not. A daemon that is down for another reason (node gone, disk removed,
+# scaled away), or that Ceph cannot do without, goes to a human.
+#
+# storage-ceph-pool-near-full: a pool is 80% used for 10 minutes. Detect
+# only.
+#
+# storage-ceph-pgs-stuck: placement groups that do not serve (not active, or
+# stale: no OSD reports them) or, with no node in maintenance, have too few
+# copies, for 15 minutes. Detect only.
+# Groups that only move (backfill, balancer) are no fault.
+#
+# Adding disks, marking OSDs out and pool settings are never automatic.
+#
+# A drained or rebooting node takes its OSDs down with it, which is why the
+# warnings wait until no node is in maintenance.
+#
+# Fault test: test/fault/ceph_test.go (k3s lab with Rook-Ceph).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: storage-ceph-health
+spec:
+  domain: storage
+  interval: 1m
+  for: 10m
+  source:
+    type: Plugin
+    plugin:
+      plugin: ceph
+      probe: Health
+      scope: Cluster
+  faultWhen: >-
+    result.health == 'HEALTH_ERR' ||
+    (result.health != 'HEALTH_OK' && maintenanceNodes.size() == 0)
+  evidence:
+    - name: health
+      expression: result.health
+    - name: checks
+      expression: "result.messages.join('; ')"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: storage-ceph-daemon-down
+spec:
+  domain: storage
+  interval: 30s
+  for: 5m
+  source:
+    type: Plugin
+    plugin:
+      plugin: ceph
+      probe: Daemons
+      scope: Cluster
+  faultWhen: "!result.up || result.flapping"
+  evidence:
+    - name: daemon
+      expression: result.daemon
+    - name: pod
+      expression: "result.pod + ' (' + result.podState + ')'"
+    - name: crashed
+      expression: string(result.crashed)
+    - name: safe-to-restart
+      expression: "result.safe ? 'yes' : result.unsafeReason"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: storage-ceph-restart-daemon
+spec:
+  domain: storage
+  diagnosis:
+    name: ceph-daemon-crashed
+    checks: [storage-ceph-daemon-down]
+    when: >-
+      'crashed' in evidence && evidence['crashed'] == 'true' &&
+      'safe-to-restart' in evidence && evidence['safe-to-restart'] == 'yes'
+  risk: low
+  steps:
+    - name: restart-daemon
+      action:
+        type: Plugin
+        plugin:
+          plugin: ceph
+          action: RestartDaemon
+          scope: Cluster
+      # The plugin waits up to 2 minutes until the crashing container does
+      # not run and Ceph has the daemon down.
+      timeout: 3m
+  verification:
+    delay: 1m
+    retries: 5
+  cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: storage-ceph-pool-near-full
+spec:
+  domain: storage
+  interval: 1m
+  for: 10m
+  source:
+    type: Plugin
+    plugin:
+      plugin: ceph
+      probe: Pools
+      scope: Cluster
+  faultWhen: result.percentUsed >= 80.0
+  evidence:
+    - name: used
+      expression: "string(int(result.percentUsed)) + '%'"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: storage-ceph-pgs-stuck
+spec:
+  domain: storage
+  interval: 1m
+  for: 15m
+  source:
+    type: Plugin
+    plugin:
+      plugin: ceph
+      probe: Pools
+      scope: Cluster
+  faultWhen: >-
+    result.pgActive < result.pgTotal || result.pgStale > 0 ||
+    ((result.pgUndersized > 0 || result.pgDegraded > 0) && maintenanceNodes.size() == 0)
+  evidence:
+    - name: placement-groups
+      expression: >-
+        string(result.pgActive) + ' active and ' + string(result.pgClean) + ' clean of ' +
+        string(result.pgTotal) + '; ' + string(result.pgStale) + ' stale, ' + string(result.pgUndersized) + ' undersized, ' +
+        string(result.pgDegraded) + ' degraded'
