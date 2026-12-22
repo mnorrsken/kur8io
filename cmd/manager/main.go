@@ -300,6 +300,7 @@ func main() {
 		Scheme:   mgr.GetScheme(),
 		Clock:    clk,
 		Recorder: recorder,
+		NoAgent:  !nodeAgent,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "policy")
 		os.Exit(1)

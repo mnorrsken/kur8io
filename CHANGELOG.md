@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
+> The fault-injection suites were **not run** for this release.
+
+### Added
+- **`NodeAgent` condition on the Policy** — `True` when Kuratio is installed with the node agent, `False` with `agent.enabled: false`, so that a UI can see it. It says nothing about the agent's health on a node. Without a Policy it is not reported. No CRD change.
+- **Go package `pkg/decision`** — says what happens to a diagnosed incident as far as the Policy and the Runbook settle it (`Decide`): record, report to a human, skip, wait for approval, or run, with the reason. For other programs that show what comes next, such as Kuratio UI. The controller's safety gate uses the same function.
+
 ## [0.5.0] - 2026-12-22
 
 > The fault-injection suites on kind, three control planes and the k3s lab were

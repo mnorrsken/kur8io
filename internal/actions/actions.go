@@ -102,26 +102,6 @@ func StepTimeout(s *kur8iov1alpha1.Step) time.Duration {
 	return DefaultStepTimeout
 }
 
-// NodeSide reports whether the node agent runs the action. A plugin action
-// with scope Cluster runs in the controller.
-func NodeSide(a kur8iov1alpha1.Action) bool {
-	if a.Type == kur8iov1alpha1.ActionPlugin && a.Plugin != nil && a.Plugin.Scope == kur8iov1alpha1.PluginScopeCluster {
-		return false
-	}
-	switch a.Type {
-	case kur8iov1alpha1.ActionRestartSystemdUnit, kur8iov1alpha1.ActionFreeMemory, kur8iov1alpha1.ActionRebootNode,
-		kur8iov1alpha1.ActionRestartStaticPod, kur8iov1alpha1.ActionEtcdDefragment,
-		kur8iov1alpha1.ActionReleaseStaleIPs, kur8iov1alpha1.ActionPlugin:
-		return true
-	}
-	return false
-}
-
-// NeedsAgent reports whether the node agent runs any of the runbook's steps.
-func NeedsAgent(rb *kur8iov1alpha1.Runbook) bool {
-	return slices.ContainsFunc(rb.Spec.Steps, func(s kur8iov1alpha1.Step) bool { return NodeSide(s.Action) })
-}
-
 // Run runs one action, or one round of a RestartPod or Drain.
 func (e *Executor) Run(ctx context.Context, req Request) (Result, error) {
 	a := req.Action

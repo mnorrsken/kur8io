@@ -36,122 +36,18 @@ import (
 	"github.com/robfig/cron/v3"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+	"github.com/mnorrsken/kur8io/pkg/decision"
 )
 
 // Defaults used when there is no Policy, or a field is unset. They match the
 // CRD defaults.
 const (
-	DefaultMode                   = kur8iov1alpha1.ModeObserve
 	DefaultMaxActionsPerHour      = 6
 	DefaultBackoffBase            = time.Minute
 	DefaultBackoffMax             = time.Hour
 	DefaultCircuitBreakerFailures = 3
 	DefaultCooldown               = 30 * time.Minute
 )
-
-// Route says what happens to a diagnosed incident.
-type Route int
-
-const (
-	// RouteRecord: record the incident only; create no remediation.
-	RouteRecord Route = iota
-	// RouteApproval: create a remediation that waits for a human.
-	RouteApproval
-	// RouteAutomatic: create a remediation that runs without a human.
-	RouteAutomatic
-)
-
-func (r Route) String() string {
-	return [...]string{"Record", "Approval", "Automatic"}[r]
-}
-
-// ModeFor returns the mode of a domain. Without a Policy every domain is in
-// observe mode.
-//
-// A domain set to enforce is in suggest until the Policy's status says its
-// soak is over (see SoakKey and SoakPeriod).
-func ModeFor(policy *kur8iov1alpha1.Policy, domain kur8iov1alpha1.Domain) kur8iov1alpha1.Mode {
-	m := SpecMode(policy, domain)
-	if m != kur8iov1alpha1.ModeEnforce || SoakPeriod(policy) == 0 {
-		return m
-	}
-	key := SoakKey(policy, domain)
-	for _, d := range policy.Status.Domains {
-		if d.Name == key && d.EnforceTime != nil {
-			return kur8iov1alpha1.ModeEnforce
-		}
-	}
-	return kur8iov1alpha1.ModeSuggest
-}
-
-// SpecMode is the mode the Policy's spec sets for a domain.
-func SpecMode(policy *kur8iov1alpha1.Policy, domain kur8iov1alpha1.Domain) kur8iov1alpha1.Mode {
-	if policy == nil {
-		return DefaultMode
-	}
-	for _, d := range policy.Spec.Domains {
-		if d.Name == domain {
-			return d.Mode
-		}
-	}
-	if policy.Spec.DefaultMode != "" {
-		return policy.Spec.DefaultMode
-	}
-	return DefaultMode
-}
-
-// DefaultSoak is the soak period when the Policy does not set one.
-const DefaultSoak = 7 * 24 * time.Hour
-
-// SoakAll is the soak key of the domains that defaultMode covers.
-const SoakAll = "*"
-
-// SoakKey is the name under which a domain's soak is tracked: its own name
-// if the Policy lists it, else SoakAll.
-func SoakKey(policy *kur8iov1alpha1.Policy, domain kur8iov1alpha1.Domain) string {
-	for _, d := range policy.Spec.Domains {
-		if d.Name == domain {
-			return string(domain)
-		}
-	}
-	return SoakAll
-}
-
-// SoakPeriod is the Policy's soak period.
-func SoakPeriod(policy *kur8iov1alpha1.Policy) time.Duration {
-	if policy == nil || policy.Spec.SoakPeriod == nil {
-		return DefaultSoak
-	}
-	return policy.Spec.SoakPeriod.Duration
-}
-
-// AutoApproveAll in the Policy's autoApprove names every high-risk runbook.
-const AutoApproveAll = "*"
-
-// AutoApproved reports whether the Policy lets this runbook run without
-// approval in enforce although its risk is high.
-func AutoApproved(policy *kur8iov1alpha1.Policy, runbook string) bool {
-	return policy != nil && (slices.Contains(policy.Spec.AutoApprove, AutoApproveAll) ||
-		(runbook != "" && slices.Contains(policy.Spec.AutoApprove, runbook)))
-}
-
-// RouteFor maps a mode and a runbook's risk to a route. Only a low-risk
-// runbook in enforce mode runs without approval (checkMode knows the two
-// exceptions: the Policy's autoApprove and an offline last resort). An
-// unknown mode or risk is treated as the safest value.
-func RouteFor(mode kur8iov1alpha1.Mode, risk kur8iov1alpha1.Risk) Route {
-	switch mode {
-	case kur8iov1alpha1.ModeEnforce:
-		if risk == kur8iov1alpha1.RiskLow {
-			return RouteAutomatic
-		}
-		return RouteApproval
-	case kur8iov1alpha1.ModeSuggest:
-		return RouteApproval
-	default:
-		return RouteRecord
-	}
-}
 
 // Outcome is the gate's decision.
 type Outcome int
@@ -172,11 +68,13 @@ func (o Outcome) String() string {
 }
 
 // Reason identifies one rule that stopped a remediation.
-type Reason string
+type Reason = decision.Reason
 
 const (
-	ReasonModeObserve      Reason = "ModeObserve"
-	ReasonAwaitingApproval Reason = "AwaitingApproval"
+	ReasonModeObserve             = decision.ReasonModeObserve
+	ReasonAwaitingApproval        = decision.ReasonAwaitingApproval
+	ReasonNoAgent                 = decision.ReasonNoAgent
+	ReasonPluginNotAllowed        = decision.ReasonPluginNotAllowed
 	ReasonRejected         Reason = "Rejected"
 	ReasonPaused           Reason = "Paused"
 	ReasonMaintenance      Reason = "MaintenanceWindow"
@@ -189,7 +87,6 @@ const (
 	ReasonManagedElsewhere Reason = "ManagedElsewhere"
 	ReasonBlastRadius      Reason = "BlastRadius"
 	ReasonQuorum           Reason = "QuorumAtRisk"
-	ReasonNoAgent          Reason = "NoNodeAgent"
 )
 
 // Finding is one rule that stopped a remediation.
@@ -231,8 +128,6 @@ type StepTarget struct {
 	// component (kube-apiserver, etcd, kube-scheduler,
 	// kube-controller-manager), or when that could not be ruled out.
 	ControlPlanePod bool
-	// NodeSide is set when the node agent runs the step.
-	NodeSide bool
 }
 
 // History is what has happened before, gathered by the caller.
@@ -297,7 +192,7 @@ func Check(in Input) Verdict {
 }
 
 var rules = []func(Input) []Finding{
-	checkMode,
+	checkDecision,
 	checkPause,
 	checkMaintenance,
 	checkExclusions,
@@ -307,8 +202,7 @@ var rules = []func(Input) []Finding{
 	checkRateLimit,
 	checkOwnership,
 	checkBlastRadius,
-	checkPlugins,
-	checkAgent,
+	checkEtcdUnknown,
 }
 
 func combine(fs []Finding) Verdict {
@@ -338,33 +232,20 @@ func refuse(r Reason, format string, args ...any) []Finding {
 	return []Finding{{Reason: r, Outcome: Refuse, Message: fmt.Sprintf(format, args...)}}
 }
 
-func checkMode(in Input) []Finding {
-	domain := in.Runbook.Spec.Domain
-	mode := ModeFor(in.Policy, domain)
-	risk := Risk(in.Runbook, in.Policy)
-	route := RouteFor(mode, risk)
-	if route == RouteApproval && in.LastResort && mode == kur8iov1alpha1.ModeEnforce && in.Runbook.Spec.LastResort {
-		route = RouteAutomatic
+// checkDecision applies what the Policy and the Runbook settle by themselves:
+// mode, risk, approval, the node agent and the plugin actions.
+func checkDecision(in Input) []Finding {
+	d := decision.Decide(decision.Input{Policy: in.Policy, Runbook: in.Runbook, NoAgent: in.NoAgent, LastResort: in.LastResort})
+	switch d.Next {
+	case decision.Run, decision.Approval:
+	default:
+		return refuse(d.Reason, "%s", d.Message)
 	}
-	if route == RouteApproval && mode == kur8iov1alpha1.ModeEnforce && AutoApproved(in.Policy, in.Runbook.Name) {
-		route = RouteAutomatic
-	}
-	switch route {
-	case RouteRecord:
-		return refuse(ReasonModeObserve, "domain %s is in %s mode", domain, mode)
-	case RouteApproval:
-		switch in.Approval {
-		case kur8iov1alpha1.ApprovalApproved:
-			return nil
-		case kur8iov1alpha1.ApprovalRejected:
-			return refuse(ReasonRejected, "rejected by a human")
-		default:
-			return wait(ReasonAwaitingApproval, time.Time{},
-				"needs approval: domain %s is in %s mode and the runbook risk is %s", domain, mode, risk)
-		}
-	}
-	if in.Approval == kur8iov1alpha1.ApprovalRejected {
+	switch {
+	case in.Approval == kur8iov1alpha1.ApprovalRejected:
 		return refuse(ReasonRejected, "rejected by a human")
+	case d.Next == decision.Approval && in.Approval != kur8iov1alpha1.ApprovalApproved:
+		return wait(d.Reason, time.Time{}, "%s", d.Message)
 	}
 	return nil
 }
@@ -628,23 +509,16 @@ func needsQuorum(s StepTarget) bool {
 	}
 }
 
-// checkAgent holds what cannot be done, or not safely, without the node agent.
-// The quorum rule counts members with a faulty etcd incident as down, and
-// only the agent makes those: without it a control-plane component's pod is
-// left alone.
-func checkAgent(in Input) []Finding {
-	if !in.NoAgent {
+// checkEtcdUnknown holds steps on a control-plane component's pod when there is
+// no node agent. The quorum rule counts members with a faulty etcd incident as
+// down, and only the agent makes those.
+func checkEtcdUnknown(in Input) []Finding {
+	if !in.NoAgent || in.ControlPlane == nil ||
+		!slices.ContainsFunc(in.Steps, func(s StepTarget) bool { return s.ControlPlanePod }) {
 		return nil
 	}
-	var fs []Finding
-	if i := slices.IndexFunc(in.Steps, func(s StepTarget) bool { return s.NodeSide }); i >= 0 {
-		fs = append(fs, refuse(ReasonNoAgent, "%s needs the node agent, which is turned off", in.Steps[i].Action)...)
-	}
-	if in.ControlPlane != nil && slices.ContainsFunc(in.Steps, func(s StepTarget) bool { return s.ControlPlanePod }) {
-		fs = append(fs, wait(ReasonQuorum, time.Time{},
-			"without the node agent the health of the etcd members is not known, so quorum is not either")...)
-	}
-	return fs
+	return wait(ReasonQuorum, time.Time{},
+		"without the node agent the health of the etcd members is not known, so quorum is not either")
 }
 
 func checkBlastRadius(in Input) []Finding {

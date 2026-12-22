@@ -42,7 +42,7 @@ import (
 	"github.com/mnorrsken/kur8io/internal/engine"
 	"github.com/mnorrsken/kur8io/internal/incident"
 	"github.com/mnorrsken/kur8io/internal/metrics"
-	"github.com/mnorrsken/kur8io/internal/safety"
+	"github.com/mnorrsken/kur8io/pkg/decision"
 )
 
 // Defaults for reopen handling.
@@ -313,7 +313,7 @@ func (r *IncidentReconciler) escalate(ctx context.Context, inc *kur8iov1alpha1.I
 		return false, err
 	}
 	rb := matches[0]
-	if r.NoAgent && actions.NeedsAgent(rb) {
+	if r.NoAgent && decision.NeedsAgent(rb) {
 		return false, nil
 	}
 	st.Diagnosis = &kur8iov1alpha1.DiagnosisResult{Name: rb.Spec.Diagnosis.Name, RunbookRef: rb.Name}
@@ -384,13 +384,12 @@ func (r *IncidentReconciler) remediate(ctx context.Context, inc *kur8iov1alpha1.
 	if err != nil {
 		return err
 	}
-	risk := safety.Risk(&rb, policy)
-	if safety.RouteFor(safety.ModeFor(policy, inc.Spec.Domain), risk) == safety.RouteRecord {
+	d := decision.Decide(decision.Input{Policy: policy, Runbook: &rb, NoAgent: r.NoAgent})
+	switch d.Next {
+	case decision.Record:
 		return nil
-	}
-	if r.NoAgent && actions.NeedsAgent(&rb) {
-		undiagnosed(st, now, kur8iov1alpha1.UndiagnosedNoMatch,
-			"runbook "+rb.Name+" fits, but it needs the node agent, which is turned off")
+	case decision.Report:
+		undiagnosed(st, now, kur8iov1alpha1.UndiagnosedNoMatch, d.Message)
 		return nil
 	}
 
@@ -405,7 +404,7 @@ func (r *IncidentReconciler) remediate(ctx context.Context, inc *kur8iov1alpha1.
 			IncidentRef:       inc.Name,
 			RunbookRef:        rb.Name,
 			RunbookGeneration: rb.Generation,
-			Risk:              risk,
+			Risk:              d.Risk,
 			Target:            inc.Spec.Target,
 			NodeName:          inc.Spec.NodeName,
 		},

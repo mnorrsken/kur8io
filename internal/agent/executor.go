@@ -34,6 +34,7 @@ import (
 	"github.com/mnorrsken/kur8io/internal/agent/nodeops"
 	"github.com/mnorrsken/kur8io/internal/metrics"
 	"github.com/mnorrsken/kur8io/internal/pluginclient"
+	"github.com/mnorrsken/kur8io/pkg/decision"
 )
 
 // maxStepMessage matches the step message limit used by the controller.
@@ -95,7 +96,7 @@ func (x *Executor) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result
 			continue
 		}
 		spec := findStep(&rb, s.Name)
-		if spec == nil || !actions.NodeSide(spec.Action) {
+		if spec == nil || !decision.NodeSide(spec.Action) {
 			return ctrl.Result{}, nil
 		}
 		if err := x.runStep(ctx, &rem, s, spec); err != nil {

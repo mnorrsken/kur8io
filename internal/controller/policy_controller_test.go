@@ -27,7 +27,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
-	"github.com/mnorrsken/kur8io/internal/safety"
+	"github.com/mnorrsken/kur8io/pkg/decision"
 )
 
 var _ = Describe("Policy Controller", func() {
@@ -59,14 +59,14 @@ var _ = Describe("Policy Controller", func() {
 		p.Spec.Domains = []kur8iov1alpha1.DomainPolicy{{Name: testDomain, Mode: kur8iov1alpha1.ModeEnforce}}
 		Expect(k8sClient.Create(ctx, p)).To(Succeed())
 		DeferCleanup(k8sClient.Delete, ctx, p)
-		Expect(p.Spec.SoakPeriod.Duration).To(Equal(safety.DefaultSoak))
+		Expect(p.Spec.SoakPeriod.Duration).To(Equal(decision.DefaultSoak))
 
 		d, after := run(p)
 		Expect(d.Name).To(Equal(testDomain))
 		Expect(d.Mode).To(Equal(kur8iov1alpha1.ModeSuggest))
 		Expect(d.SinceTime.Time).To(BeTemporally("==", t0))
 		Expect(after).To(Equal(time.Hour))
-		Expect(safety.ModeFor(p, testDomain)).To(Equal(kur8iov1alpha1.ModeSuggest))
+		Expect(decision.ModeFor(p, testDomain)).To(Equal(kur8iov1alpha1.ModeSuggest))
 
 		By("a failed remediation on day 2 restarts the soak")
 		inc := validIncident("soak-inc")
@@ -87,7 +87,7 @@ var _ = Describe("Policy Controller", func() {
 		Expect(after).To(Equal(time.Hour))
 
 		By("seven days after the problem, enforce takes effect")
-		end := failed.Add(safety.DefaultSoak)
+		end := failed.Add(decision.DefaultSoak)
 		clk.SetTime(end.Add(-30 * time.Minute))
 		_, after = run(p)
 		Expect(after).To(Equal(30 * time.Minute))
@@ -96,7 +96,7 @@ var _ = Describe("Policy Controller", func() {
 		Expect(d.Mode).To(Equal(kur8iov1alpha1.ModeEnforce))
 		Expect(d.EnforceTime.Time).To(BeTemporally("==", end))
 		Expect(after).To(BeZero())
-		Expect(safety.ModeFor(p, testDomain)).To(Equal(kur8iov1alpha1.ModeEnforce))
+		Expect(decision.ModeFor(p, testDomain)).To(Equal(kur8iov1alpha1.ModeEnforce))
 
 		By("moving back to suggest ends enforce")
 		p.Spec.Domains[0].Mode = kur8iov1alpha1.ModeSuggest
@@ -112,6 +112,24 @@ var _ = Describe("Policy Controller", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(p), p)).To(Succeed())
 		Expect(p.Status.Domains).To(BeEmpty())
+	})
+
+	It("says whether the node agent is installed, and follows a change", func() {
+		p := validPolicy()
+		create(ctx, p)
+		_, known := decision.NodeAgent(p)
+		Expect(known).To(BeFalse())
+		for _, noAgent := range []bool{false, true, false} {
+			r := &PolicyReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), NoAgent: noAgent,
+				Clock: clocktesting.NewFakePassiveClock(time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC))}
+			_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(p)})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(p), p)).To(Succeed())
+			installed, known := decision.NodeAgent(p)
+			Expect(known).To(BeTrue())
+			Expect(installed).To(Equal(!noAgent))
+			Expect(ready(p.Status.Conditions).Status).To(Equal(metav1.ConditionTrue))
+		}
 	})
 
 	It("lists the nodes in maintenance: cordoned, or Ready for less than 5 minutes", func() {

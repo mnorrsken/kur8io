@@ -514,6 +514,13 @@ To write your own, see [`pkg/plugin/sdk`](pkg/plugin/sdk) and the interface in
 [`proto`](proto). The plugins in [`internal/plugins`](internal/plugins) are
 examples.
 
+## Building on Kuratio
+
+[`api/v1alpha1`](api/v1alpha1) has the Go types. [`pkg/decision`](pkg/decision) says
+what Kuratio does with a diagnosed incident under a given Policy: record, report,
+skip, wait for approval, or run. Use it instead of a copy of the rules, at the
+version of Kuratio that runs in the cluster.
+
 ## Your own rules
 
 `Check` and `Runbook` are normal objects, so you can add your own next to the
@@ -564,7 +571,7 @@ k3s, k3s-agent), whatever a runbook says.
 | A Remediation waits although it is approved | Its `Progressing` condition |
 | A Remediation is `Skipped` | The fault cleared, the runbook changed, or a safety rule refused it; the condition says which |
 | No plugin incidents | `status.plugins` of the Policy, and the `Plugins` condition of the Check |
-| No node or etcd checks at all | `agent.enabled` is `false` |
+| No node or etcd checks at all | `agent.enabled` is `false`; the `NodeAgent` condition of the Policy says so |
 | No results from a node | The agent's log: `kubectl -n kur8io-system logs -l app.kubernetes.io/component=agent` |
 | The agent cannot restart units | AppArmor: keep `agent.appArmorProfile.type: Unconfined`, or allow D-Bus to systemd |
 
