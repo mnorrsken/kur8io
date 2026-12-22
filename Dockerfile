@@ -27,6 +27,7 @@ RUN LDFLAGS="-s -w -X github.com/mnorrsken/kur8io/internal/version.Version=${VER
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags "$LDFLAGS" -o agent ./cmd/agent && \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags "$LDFLAGS" -o plugin-flannel ./cmd/plugin-flannel && \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags "$LDFLAGS" -o plugin-cilium ./cmd/plugin-cilium && \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags "$LDFLAGS" -o plugin-ovn ./cmd/plugin-ovn && \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags "$LDFLAGS" -o plugin-ceph ./cmd/plugin-ceph
 
 # One image for all binaries: the manager is the default entrypoint, the
@@ -34,7 +35,7 @@ RUN LDFLAGS="-s -w -X github.com/mnorrsken/kur8io/internal/version.Version=${VER
 # Refer to https://github.com/GoogleContainerTools/distroless for more details
 FROM gcr.io/distroless/static-debian13:nonroot
 WORKDIR /
-COPY --from=builder /workspace/manager /workspace/agent /workspace/plugin-flannel /workspace/plugin-cilium /workspace/plugin-ceph ./
+COPY --from=builder /workspace/manager /workspace/agent /workspace/plugin-flannel /workspace/plugin-cilium /workspace/plugin-ovn /workspace/plugin-ceph ./
 USER 65532:65532
 
 ENTRYPOINT ["/manager"]
