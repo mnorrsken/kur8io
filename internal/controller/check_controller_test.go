@@ -249,7 +249,7 @@ var _ = Describe("Check Controller", func() {
 				FaultWhen: "result.reachable && !result.lookups[0].answered",
 				Evidence: []kur8iov1alpha1.EvidenceRule{
 					{Name: "node", Expression: "result.node"},
-					{Name: "endpoint", Expression: "result.address"},
+					{Name: keyEndpoint, Expression: "result.address"},
 				},
 			},
 		}
@@ -272,7 +272,7 @@ var _ = Describe("Check Controller", func() {
 		Expect(inc.Spec.NodeName).To(Equal(nodeB))
 		Expect(inc.Status.Evidence).To(ConsistOf(
 			kur8iov1alpha1.EvidenceEntry{Name: "node", Value: nodeB},
-			kur8iov1alpha1.EvidenceEntry{Name: "endpoint", Value: "10.0.0.2:53"}))
+			kur8iov1alpha1.EvidenceEntry{Name: keyEndpoint, Value: "10.0.0.2:53"}))
 
 		By("once the pod is gone from the slice, its incident is no longer faulty")
 		slice.Endpoints = slice.Endpoints[:1]

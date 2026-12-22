@@ -187,6 +187,48 @@ func TestNodeHealth(t *testing.T) {
 	}
 }
 
+// On a real node a frozen northd or ovn-controller hangs the second page,
+// while the first one still answers.
+func TestNodeHealthDaemonHung(t *testing.T) {
+	release := make(chan struct{})
+	hung := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	defer hung.Close()
+	defer close(release)
+	page := fixture(t, "ovnkube.txt")
+	for name, tc := range map[string]struct {
+		page     string
+		problems []string
+	}{
+		"at first":                 {page, []string{partDaemons}},
+		"northd falls behind":      {set(t, page, metricSouthbound, "1.7e+09"), []string{partNorthd, partDaemons}},
+		"and ovnkube cannot write": {set(t, page, metricNorthbound, "0"), []string{partNorthbound, partDaemons}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			start := time.Now()
+			p := &Plugin{OVNKubeAddress: serve(t, tc.page), OVNAddress: strings.TrimPrefix(hung.URL, "http://"),
+				Now: func() time.Time { return at }}
+			res, err := p.nodeHealth(ctx, sdk.ProbeRequest{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.OK || res.Values["reachable"] != true || res.Values["northdStatus"] != "unknown" ||
+				res.Values["controllerConnected"] != false || !reflect.DeepEqual(res.Values["problems"], tc.problems) {
+				t.Errorf("result %+v", res)
+			}
+			if d := time.Since(start); d > 1500*time.Millisecond {
+				t.Errorf("took %s: the answer must come well before the caller's deadline", d)
+			}
+		})
+	}
+	// A first page that says nothing is unknown, whatever the second does.
+	p := &Plugin{OVNKubeAddress: serve(t, set(t, page, metricNorthbound, "")), OVNAddress: strings.TrimPrefix(hung.URL, "http://")}
+	if res, err := p.nodeHealth(context.Background(), sdk.ProbeRequest{}); err == nil {
+		t.Errorf("result %+v; want an error", res)
+	}
+}
+
 // ovnkube not answering is the fault the probe is for, whichever way it does
 // not: refused, an HTTP error, or hung with the connection taken.
 func TestNodeHealthNoAnswer(t *testing.T) {
@@ -201,13 +243,11 @@ func TestNodeHealthNoAnswer(t *testing.T) {
 	defer hung.Close()
 	defer close(release)
 	addr := func(s *httptest.Server) string { return strings.TrimPrefix(s.URL, "http://") }
-	good := func() string { return serve(t, fixture(t, "ovnkube.txt")) }
 
 	for name, p := range map[string]*Plugin{
-		"refused":          {OVNKubeAddress: addr(gone), OVNAddress: addr(gone)},
-		"HTTP error":       {OVNKubeAddress: addr(broken), OVNAddress: addr(broken)},
-		"hung":             {OVNKubeAddress: addr(hung), OVNAddress: addr(hung)},
-		"second page hung": {OVNKubeAddress: good(), OVNAddress: addr(hung)},
+		"refused":    {OVNKubeAddress: addr(gone), OVNAddress: addr(gone)},
+		"HTTP error": {OVNKubeAddress: addr(broken), OVNAddress: addr(broken)},
+		"hung":       {OVNKubeAddress: addr(hung), OVNAddress: addr(hung)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

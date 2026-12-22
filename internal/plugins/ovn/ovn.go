@@ -69,6 +69,10 @@ const (
 	partNorthbound = "northbound"
 	partNorthd     = "northd"
 	partController = "ovn-controller"
+	// partDaemons: the page about the OVN daemons does not answer. ovnkube
+	// asks each daemon while it serves that page, so one that hangs, northd
+	// or ovn-controller, hangs the page.
+	partDaemons = "ovn-daemons"
 )
 
 const northdActive = "active"
@@ -168,31 +172,39 @@ func northdName(v float64) string {
 func (p *Plugin) nodeHealth(ctx context.Context, _ sdk.ProbeRequest) (sdk.Result, error) {
 	v := map[string]any{"reachable": false, "nbAgeSeconds": 0, "sbLagSeconds": 0, "controllerConnected": false,
 		"northdStatus": "unknown", "problems": []string{}}
-	// Both pages within half the time the caller has left, so a hung
-	// ovnkube is still "not ok" instead of the caller's deadline.
+	// Both pages within half the time the caller has left, so a page that
+	// hangs is still "not ok" instead of the caller's deadline.
 	wait := maxWait
 	if dl, ok := ctx.Deadline(); ok {
 		wait = min(wait, time.Until(dl)/4)
 	}
-	var pages [2]page
-	for i, addr := range []string{p.OVNKubeAddress, p.OVNAddress} {
-		f, err := get(ctx, addr, wait)
-		if errors.Is(err, errNoAnswer) {
-			v["problems"] = []string{partOVNKube}
-			return sdk.Result{OK: false, Error: "ovnkube-node " + err.Error(), Values: v}, nil
-		}
-		if err != nil {
-			return sdk.Result{}, err
-		}
-		pages[i] = f
+	own, err := get(ctx, p.OVNKubeAddress, wait)
+	if errors.Is(err, errNoAnswer) {
+		v["problems"] = []string{partOVNKube}
+		return sdk.Result{OK: false, Error: "ovnkube-node " + err.Error(), Values: v}, nil
+	}
+	if err != nil {
+		return sdk.Result{}, err
 	}
 	v["reachable"] = true
-	nb, err1 := pages[0].gauge(metricNorthbound)
-	sb, err2 := pages[0].gauge(metricSouthbound)
-	connected, err3 := pages[1].gauge(metricConnected)
-	northd, err4 := pages[1].gauge(metricNorthd)
-	if err := errors.Join(err1, err2, err3, err4); err != nil {
+	nb, err1 := own.gauge(metricNorthbound)
+	sb, err2 := own.gauge(metricSouthbound)
+	if err := errors.Join(err1, err2); err != nil {
 		return sdk.Result{}, err
+	}
+	daemons, hung := get(ctx, p.OVNAddress, wait)
+	if hung != nil && !errors.Is(hung, errNoAnswer) {
+		return sdk.Result{}, hung
+	}
+	var connected, northd float64
+	if hung == nil {
+		var err1, err2 error
+		connected, err1 = daemons.gauge(metricConnected)
+		northd, err2 = daemons.gauge(metricNorthd)
+		if err := errors.Join(err1, err2); err != nil {
+			return sdk.Result{}, err
+		}
+		v["controllerConnected"], v["northdStatus"] = connected == 1, northdName(northd)
 	}
 
 	parts, problems := []string{}, []string{}
@@ -206,7 +218,6 @@ func (p *Plugin) nodeHealth(ctx context.Context, _ sdk.ProbeRequest) (sdk.Result
 		age, lag = int(float64(p.now().Unix())-nb), int(nb-sb)
 	}
 	v["nbAgeSeconds"], v["sbLagSeconds"] = age, lag
-	v["controllerConnected"], v["northdStatus"] = connected == 1, northdName(northd)
 	switch {
 	case nb <= 0:
 		add(partNorthbound, "ovnkube cannot write to the northbound database")
@@ -214,12 +225,14 @@ func (p *Plugin) nodeHealth(ctx context.Context, _ sdk.ProbeRequest) (sdk.Result
 		add(partNorthbound, "ovnkube last wrote to the northbound database %d seconds ago", age)
 	}
 	switch s := northdName(northd); {
-	case s != northdActive:
+	case hung == nil && s != northdActive:
 		add(partNorthd, "northd is %s", s)
 	case lag > maxAge:
 		add(partNorthd, "the southbound database is %d seconds behind the northbound one", lag)
 	}
-	if connected != 1 {
+	if hung != nil {
+		add(partDaemons, "the metrics of the OVN daemons: ovnkube %v; northd or ovn-controller may hang", hung)
+	} else if connected != 1 {
 		add(partController, "ovn-controller is not connected to the southbound database")
 	}
 	v["problems"] = parts

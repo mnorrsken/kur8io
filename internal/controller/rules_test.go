@@ -117,6 +117,10 @@ const (
 	keySpec           = "spec"
 	keyConditions     = "conditions"
 	keyType           = "type"
+	keyNodeIncidents  = "nodeIncidents"
+	keyTarget         = "target"
+	keyEndpoint       = "endpoint"
+	loadStateLoaded   = "loaded"
 )
 
 // rulesDir holds the built-in rules the chart installs.
@@ -580,11 +584,11 @@ var _ = Describe("Built-in rules", func() {
 				node      map[string]any
 				want      bool
 			}{
-				{false, "loaded", ovnNode, true},
-				{true, "loaded", ovnNode, false},
+				{false, loadStateLoaded, ovnNode, true},
+				{true, loadStateLoaded, ovnNode, false},
 				{false, "not-found", ovnNode, false},
 				{false, "", ovnNode, false},
-				{false, "loaded", otherNode, false},
+				{false, loadStateLoaded, otherNode, false},
 				{false, "not-found", otherNode, false},
 			} {
 				fault, _ := eval(name, engine.KindCheckNode, map[string]any{keyNode: tc.node,
@@ -594,7 +598,7 @@ var _ = Describe("Built-in rules", func() {
 		}
 
 		// The kube-proxy check says whether the node runs OVN-Kubernetes.
-		proxy := map[string]any{"ok": false, keyError: "timeout", "endpointReachable": true, "endpoint": "10.0.0.1:6443"}
+		proxy := map[string]any{"ok": false, keyError: "timeout", "endpointReachable": true, keyEndpoint: "10.0.0.1:6443"}
 		_, ev = eval(proxyCheck, engine.KindCheckNode, map[string]any{keyResult: proxy, keyNode: ovnNode})
 		Expect(ev).To(HaveKeyWithValue("ovn", valueTrue))
 		_, ev = eval(proxyCheck, engine.KindCheckNode, map[string]any{keyResult: proxy, keyNode: otherNode})
@@ -618,14 +622,14 @@ var _ = Describe("Built-in rules", func() {
 			GinkgoHelper()
 			i := slices.IndexFunc(runbooks, func(rb *kur8iov1alpha1.Runbook) bool { return rb.Name == runbook })
 			Expect(i).To(BeNumerically(">=", 0), runbook)
-			list := []any{}
+			list := make([]any, 0, len(others))
 			for _, o := range others {
 				list = append(list, map[string]any{keyName: "x", keyCheckRef: o, keyDomain: domainCNI})
 			}
 			Expect(runbooks[i].Spec.Steps[0].Preconditions).To(HaveLen(1))
 			ok, err := e.EvalBool(ctx, engine.KindPrecondition, string(runbooks[i].Spec.Steps[0].Preconditions[0]),
-				map[string]any{"incident": map[string]any{}, "target": map[string]any{}, "targetObject": map[string]any{},
-					"nodeIncidents": list})
+				map[string]any{keyIncident: map[string]any{}, keyTarget: map[string]any{}, "targetObject": map[string]any{},
+					keyNodeIncidents: list})
 			Expect(err).NotTo(HaveOccurred())
 			return ok
 		}
@@ -677,7 +681,7 @@ var _ = Describe("Built-in rules", func() {
 		Expect(pre).To(HaveLen(2))
 		allTrue := func(pod map[string]any, others []any) bool {
 			vars := map[string]any{"incident": map[string]any{}, "target": map[string]any{}, "targetObject": pod,
-				"nodeIncidents": others}
+				keyNodeIncidents: others}
 			for _, p := range pre {
 				ok, err := e.EvalBool(ctx, engine.KindPrecondition, string(p), vars)
 				Expect(err).NotTo(HaveOccurred(), string(p))
