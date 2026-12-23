@@ -73,4 +73,5 @@ For headless Raspberry Pis and similar, the
 `kubelet_test.go`, `k3s_test.go`, `runtime_test.go`, `pleg_test.go`,
 `memory_test.go`, `certificates_test.go`, `kubelet_csr_test.go`, `offline_test.go`,
 `maintenance_test.go` and `drain_test.go` in [`test/fault`](../../test/fault). The runbooks that
-restart a k3s server have no such test yet: with one server, that stops the API.
+restart a k3s server: `k3s_server_test.go`, with three k3s servers in Docker
+(`make test-fault-k3s-ha`).

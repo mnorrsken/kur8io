@@ -20,7 +20,7 @@
 # Fault test: test/fault/certificates_test.go (kind: a short-lived
 # certificate put in /etc/kubernetes/pki, detect only; the k3s lab: k3s
 # issues the agent's certificates with a short life, and the restart renews
-# them).
+# them), and k3s_server_test.go (three k3s servers).
 apiVersion: kur8io.nlforge.se/v1alpha1
 kind: Check
 metadata:

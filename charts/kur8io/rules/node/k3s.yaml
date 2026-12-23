@@ -5,9 +5,8 @@
 # both faults show at once. Which runbook applies comes from the evidence
 # that both checks record (kubelet-version, control-plane).
 #
-# Fault tests: test/fault/k3s_test.go (k3s lab VMs: k3s-agent.service). The
-# server runbook has none: with one server, stopping k3s stops the API, and
-# acting without the API is an open question.
+# Fault tests: test/fault/k3s_test.go (k3s lab VMs: k3s-agent.service) and
+# test/fault/k3s_server_test.go (three k3s servers in Docker: k3s.service).
 # k3s agent nodes: the kubelet and containerd run inside k3s-agent.
 apiVersion: kur8io.nlforge.se/v1alpha1
 kind: Runbook

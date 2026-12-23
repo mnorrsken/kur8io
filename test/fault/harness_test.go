@@ -68,6 +68,8 @@ const (
 	namespace = "kur8io-system"
 	// topologyK3s is the lab VMs, reached over SSH.
 	topologyK3s = "k3s"
+	// topologyK3sHA is three k3s servers in Docker (test/fault/k3s-ha.sh).
+	topologyK3sHA = "k3s-ha"
 	// topologyOKD is the OKD lab VM, reached over SSH.
 	topologyOKD = "okd"
 	// cniOVN is OVN-Kubernetes, and its plugin.
@@ -85,7 +87,8 @@ var env struct {
 	// (three, test/fault/kind-ha.yaml) or "cilium" (test/fault/kind-cilium.yaml
 	// with Cilium instead of kindnet), "cnpg" (kind.yaml with the
 	// CloudNativePG operator) or "networking" (kind.yaml with MetalLB, Traefik
-	// and cert-manager) on kind, or "k3s" or "okd": the lab VMs
+	// and cert-manager) on kind, "k3s-ha" (three k3s servers in Docker), or
+	// "k3s" or "okd": the lab VMs
 	// of the ansible workspace's cluster/playbooks/k3s-lab.yml and
 	// okd-lab.yml, reached over SSH. Each test needs one of them.
 	Topology string
@@ -112,6 +115,8 @@ func TestMain(m *testing.M) {
 	switch env.Topology {
 	case topologyK3s:
 		env.Context = "default"
+	case topologyK3sHA:
+		env.Context = env.Cluster
 	case topologyOKD:
 		env.Context = "admin"
 	}
@@ -254,7 +259,7 @@ func findCNI(ctx context.Context) (string, error) {
 			return d.Name, nil
 		}
 	}
-	if env.Topology == topologyK3s {
+	if onK3s() {
 		return "flannel", nil
 	}
 	return "", errors.New("no known CNI: neither Cilium, kindnet nor k3s's Flannel")
@@ -273,6 +278,9 @@ func findCeph(ctx context.Context) (bool, error) {
 	}
 	return len(list.Items) > 0, nil
 }
+
+// onK3s says whether the nodes run k3s.
+func onK3s() bool { return env.Topology == topologyK3s || env.Topology == topologyK3sHA }
 
 // cniPlugin is the Kuratio plugin for the cluster's CNI, or "".
 func cniPlugin() string {
@@ -338,6 +346,26 @@ func extraEndpoints() ([]string, error) {
 		// load balancer on 6444, which stops with the unit; the server's
 		// address is the way around it.
 		return []string{getenv("K3S_LAB_SERVER", "10.14.20.20") + ":6443"}, nil
+	}
+	if env.Topology == topologyK3sHA {
+		// Every node has an API server; the others are the way around its
+		// own.
+		var nodes corev1.NodeList
+		if err := env.Client.List(context.Background(), &nodes); err != nil {
+			return nil, err
+		}
+		var extra []string
+		for _, n := range nodes.Items {
+			env.ControlPlanes = append(env.ControlPlanes, n.Name)
+			for _, a := range n.Status.Addresses {
+				if a.Type == corev1.NodeInternalIP {
+					extra = append(extra, a.Address+":6443")
+				}
+			}
+		}
+		slices.Sort(env.ControlPlanes)
+		slices.Sort(extra)
+		return extra, nil
 	}
 	// kind workers have no local API server: give the agents the control
 	// planes' addresses on the kind network.
@@ -405,6 +433,9 @@ func install(root string, extra []string, replicas string) error {
 		// Mounts k3s's own CNI folder too. The watchdog only on the lab VMs,
 		// never on kind, with a short timeout for TestK3sWatchdog.
 		values = append(values, "agent.distribution=k3s", "agent.watchdog.enabled=true", "agent.watchdog.timeout=1m")
+	}
+	if env.Topology == topologyK3sHA {
+		values = append(values, "agent.distribution=k3s")
 	}
 	for _, v := range values {
 		args = append(args, "--set", v)

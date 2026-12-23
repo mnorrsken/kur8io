@@ -27,7 +27,8 @@
 # host network, so it works while the CNI is down.
 #
 # Fault tests: test/fault/cni_rule_test.go (kind: the kindnet configuration
-# is removed; k3s lab: k3s's Flannel configuration is removed).
+# is removed; k3s lab: k3s's Flannel configuration is removed) and
+# k3s_server_test.go (three k3s servers).
 apiVersion: kur8io.nlforge.se/v1alpha1
 kind: Check
 metadata:

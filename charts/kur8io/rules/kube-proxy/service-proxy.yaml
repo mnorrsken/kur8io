@@ -16,7 +16,8 @@
 # Not covered: a single Service broken while others work, and a kube-proxy
 # pod that crash-loops (a restart does not fix its configuration).
 #
-# Fault tests: test/fault/kube_proxy_test.go (kind, k3s).
+# Fault tests: test/fault/kube_proxy_test.go (kind, k3s) and
+# k3s_server_test.go (three k3s servers).
 apiVersion: kur8io.nlforge.se/v1alpha1
 kind: Check
 metadata:

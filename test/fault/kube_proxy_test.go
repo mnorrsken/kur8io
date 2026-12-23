@@ -137,20 +137,23 @@ func apiSettled(ctx context.Context, t *testing.T, node string) {
 }
 
 // restartKubeProxy restarts kube-proxy on a node: its container on kind (the
-// kubelet starts it again), k3s-agent on k3s. It waits until the new
+// kubelet starts it again), k3s-agent or k3s on k3s. It waits until the new
 // kube-proxy has written its rules: its healthz answers 200 only after that.
 func restartKubeProxy(t *testing.T, node string) {
 	t.Helper()
 	old := ""
-	if env.Topology == topologyK3s {
+	switch env.Topology {
+	case topologyK3sHA:
+		_, _ = onNode(node, "systemctl", "restart", "k3s")
+	case topologyK3s:
 		_, _ = onNode(node, "systemctl", "restart", "k3s-agent")
-	} else {
+	default:
 		old, _ = onNode(node, "crictl", "ps", "--name", "kube-proxy", "-q")
 		old = strings.TrimSpace(old)
 		_, _ = onNode(node, "crictl", "stop", old)
 	}
 	eventually(t, "kube-proxy restarted and synced on "+node, 2*time.Minute, func() (bool, string) {
-		if env.Topology != topologyK3s {
+		if !onK3s() {
 			id, _ := onNode(node, "crictl", "ps", "--name", "kube-proxy", "-q")
 			if id = strings.TrimSpace(id); id == "" || id == old {
 				return false, "the old container still runs or none yet"

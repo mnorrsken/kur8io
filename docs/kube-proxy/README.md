@@ -54,4 +54,5 @@ kubectl -n kube-system logs -l k8s-app=kube-proxy --previous
 
 ## Tests
 
-`kube_proxy_test.go` and `crash_loop_test.go` in [`test/fault`](../../test/fault).
+`kube_proxy_test.go`, `crash_loop_test.go` and `k3s_server_test.go` in
+[`test/fault`](../../test/fault).

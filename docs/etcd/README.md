@@ -62,4 +62,4 @@ disk or an SSD, or stop what else uses the disk. SD cards are often too slow.
 
 ## Tests
 
-`etcd_test.go` and `etcd_disk_test.go` in [`test/fault`](../../test/fault).
+`etcd_test.go`, `etcd_disk_test.go` and `k3s_server_test.go` in [`test/fault`](../../test/fault).

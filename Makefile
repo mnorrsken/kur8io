@@ -199,6 +199,7 @@ test-fault-networking: ## Run the fault tests of the domain networking on a fres
 K3S_LAB_SERVER ?= 10.14.20.20
 K3S_LAB_HOSTS ?= 10.14.20.20 10.14.20.21
 K3S_LAB_USER ?= ubuntu
+K3S_HA_KUBECONFIG ?= $(or $(TMPDIR),/tmp)/$(FAULT_CLUSTER)-k3s-ha.yaml
 
 .PHONY: test-fault-k3s
 test-fault-k3s: ## Run the k3s fault tests on the lab VMs. Reset them first: bin/ansible-run cluster k3s-lab --tags reset (ansible workspace).
@@ -209,6 +210,13 @@ test-fault-k3s: ## Run the k3s fault tests on the lab VMs. Reset them first: bin
 	done
 	FAULT_TOPOLOGY=k3s K3S_LAB_SERVER=$(K3S_LAB_SERVER) K3S_LAB_USER=$(K3S_LAB_USER) IMG=$(FAULT_IMG) FAULT_SERVER_IMG=$(FAULT_SERVER_IMG) \
 		go test -tags=fault ./test/fault/ -v -count=1 -timeout 150m
+
+.PHONY: test-fault-k3s-ha
+test-fault-k3s-ha: ## Run the fault tests that restart a k3s server, on three k3s servers in Docker.
+	$(if $(PREBUILT_IMG),$(CONTAINER_TOOL) tag $(PREBUILT_IMG) $(FAULT_IMG),$(CONTAINER_TOOL) build -t $(FAULT_IMG) .)
+	KUBECONFIG=$(K3S_HA_KUBECONFIG) test/fault/k3s-ha.sh up $(FAULT_CLUSTER)-k3s-ha $(FAULT_IMG)
+	KUBECONFIG=$(K3S_HA_KUBECONFIG) KIND_CLUSTER=$(FAULT_CLUSTER)-k3s-ha FAULT_TOPOLOGY=k3s-ha IMG=$(FAULT_IMG) \
+		go test -tags=fault ./test/fault/ -v -count=1 -timeout 60m $(or $(FAULT_ARGS),-run '^TestK3sServer')
 
 OKD_LAB_SERVER ?= 10.14.20.30
 OKD_LAB_USER ?= core
@@ -222,11 +230,12 @@ test-fault-okd: ## Run the OVN-Kubernetes fault tests on the OKD lab VM. Reset i
 		go test -tags=fault ./test/fault/ -v -count=1 -timeout 120m -run '^Test(OVN|OVS)' $(FAULT_ARGS)
 
 .PHONY: cleanup-test-fault
-cleanup-test-fault: ## Delete the fault-injection kind clusters.
+cleanup-test-fault: ## Delete the fault-injection clusters in Docker.
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER)
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-ha
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-cilium
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-networking
+	@test/fault/k3s-ha.sh down $(FAULT_CLUSTER)-k3s-ha
 
 .PHONY: cleanup-test-e2e
 cleanup-test-e2e: ## Tear down the Kind cluster used for e2e tests

@@ -89,5 +89,5 @@ ls -l /etc/cni/net.d      # k3s with Flannel: /var/lib/rancher/k3s/agent/etc/cni
 
 ## Tests
 
-`cni_test.go`, `cni_rule_test.go`, `cni_plugins_test.go` and `ovn_test.go` in
-[`test/fault`](../../test/fault).
+`cni_test.go`, `cni_rule_test.go`, `cni_plugins_test.go`, `ovn_test.go` and
+`k3s_server_test.go` in [`test/fault`](../../test/fault).

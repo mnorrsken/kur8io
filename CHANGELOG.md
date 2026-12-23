@@ -9,6 +9,7 @@
 - **FRR does not take its configuration** — reported per node, with FRR's message (MetalLB in its FRR-K8s mode).
 - **Volumes that nobody deletes** — reported: a volume with the policy `Delete` that is still there 30 minutes after its claim went.
 - **For your own Checks** — a check that aggregates can have a `where`: an expression that is evaluated for each object, and only the objects it is true for are in `objects`.
+- **Fault tests for the repairs that restart a k3s server** — `make test-fault-k3s-ha` makes three k3s servers in Docker and tests all five of these runbooks, with their approval.
 
 ### Fixed
 - **A control-plane node whose API server hangs** — a frozen API server still accepts connections, so the agent and the controller on that node kept trying it and reported nothing. Now a server that takes a connection and says nothing is tried after the others for a minute.

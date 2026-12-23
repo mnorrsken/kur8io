@@ -21,7 +21,8 @@
 #
 # Restore from a snapshot is never automatic.
 #
-# Fault tests: test/fault/etcd_test.go (kind, k3s).
+# Fault tests: test/fault/etcd_test.go (kind, k3s) and k3s_server_test.go
+# (three k3s servers).
 apiVersion: kur8io.nlforge.se/v1alpha1
 kind: Check
 metadata:

@@ -600,6 +600,7 @@ No rule is merged without a test that causes the real fault:
 | `make test-fault-ha` | kind, three control planes |
 | `make test-fault-cilium` | kind with Cilium |
 | `make test-fault-cnpg` | kind with CloudNativePG; not in CI |
+| `make test-fault-k3s-ha` | Three k3s servers in Docker: the repairs that restart a k3s server; not in CI |
 | `make test-fault-networking` | kind with MetalLB, a BGP router, Traefik and cert-manager; not in CI |
 | `make test-fault-k3s` | k3s on lab VMs, with Rook-Ceph; not in CI |
 | `make test-fault-okd` | OKD on a lab VM, the OVN-Kubernetes rules only; not in CI |
