@@ -1,11 +1,17 @@
-# Built-in rules: claims and volumes stuck in deletion for an hour.
+# Built-in rules: claims and volumes that do not go away.
 #
-# A PersistentVolumeClaim waits on kubernetes.io/pvc-protection while a pod
+# Stuck in deletion for an hour: a PersistentVolumeClaim waits on kubernetes.io/pvc-protection while a pod
 # still uses it, a PersistentVolume on kubernetes.io/pv-protection while a
 # claim is bound to it, and on the provisioner's finalizer until the
 # backend deleted the volume. An hour is long for any of them. Detect
 # only: removing a finalizer is never automatic, and the evidence names
 # the finalizers left.
+#
+# storage-pv-delete-failing: a volume whose claim is gone should be deleted
+# (reclaimPolicy Delete), but is still there after 30 minutes. The
+# provisioner fails each time, for example because the volume's folder or
+# image is gone already, or there is no provisioner any more. Detect only:
+# whether the data may go is for a human to say.
 #
 # Fault test: test/fault/storage_test.go (kind: a claim and a volume held
 # by a finalizer of the test's own, then deleted). The API server sets the
@@ -53,3 +59,34 @@ spec:
     - name: claim
       expression: >-
         has(object.spec.claimRef) ? object.spec.claimRef.namespace + '/' + object.spec.claimRef.name : ''
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: storage-pv-delete-failing
+spec:
+  domain: storage
+  interval: 5m
+  for: 30m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: PersistentVolume
+  # Released with the policy Retain is what the owner asked for.
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && has(object.status.phase) &&
+    object.spec.persistentVolumeReclaimPolicy == 'Delete' && object.status.phase in ['Released', 'Failed']
+  evidence:
+    - name: claim
+      expression: >-
+        has(object.spec.claimRef) ? object.spec.claimRef.namespace + '/' + object.spec.claimRef.name : ''
+    - name: provisioner
+      expression: >-
+        has(object.spec.csi) ? object.spec.csi.driver : (has(object.metadata.annotations) &&
+        'pv.kubernetes.io/provisioned-by' in object.metadata.annotations ?
+        object.metadata.annotations['pv.kubernetes.io/provisioned-by'] : '')
+    - name: released-since
+      expression: "has(object.status.lastPhaseTransitionTime) ? object.status.lastPhaseTransitionTime : ''"
+    - name: message
+      expression: "has(object.status.message) ? object.status.message : ''"

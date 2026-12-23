@@ -12,6 +12,7 @@ Nothing to turn on. Kuratio reads what MetalLB writes in the cluster:
 | Services that nobody announces | `ServiceL2Status` and `ServiceBGPStatus` |
 | An invalid configuration | `ConfigurationState` |
 | BGP sessions | `BGPSessionState`: MetalLB in its FRR-K8s mode |
+| The FRR configuration | `FRRNodeState`: the same mode |
 
 A version that does not have one of these is not checked for it. The rules are tested
 with MetalLB 0.16 and kube-vip 1.3.
@@ -56,6 +57,16 @@ kubectl -n metallb-system exec ds/frr-k8s-daemon -c frr -- vtysh -c 'show bgp su
 ```
 
 With the Helm chart the DaemonSet has another name, such as `metallb-frr-k8s`.
+
+**FRR does not take its configuration.** The node goes on with the old one, or with none
+after a restart. The evidence has FRR's message. A line in the `raw` part of an
+`FRRConfiguration` can be wrong, or something on the node keeps FRR from its files, such
+as AppArmor (`journalctl -k | grep DENIED`). Do not restart the pods on the other nodes
+before this is solved: they may still run on a good configuration.
+
+```sh
+kubectl get frrnodestates.frrk8s.metallb.io <node> -o jsonpath='{.status.lastReloadResult}'
+```
 
 **Nobody holds the virtual IP.** The last holder's node has no kube-vip pod now, or
 kube-vip is a static pod, which Kuratio does not restart. Look at the pods and at the

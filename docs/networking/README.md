@@ -22,6 +22,7 @@ rules on each node, [`kube-proxy`](../kube-proxy/README.md).
 | `networking-metallb-config-invalid` | MetalLB says that its configuration is invalid | 5m | report |
 | `networking-bgp-node-lost-sessions` | A node has no BGP session to a router that other nodes have one to | 5m | No session left on the node: `networking-restart-routing-pod`. Else: report |
 | `networking-bgp-router-down` | No node has a BGP session to a router | 5m | report |
+| `networking-frr-config-not-applied` | FRR on a node does not take its configuration | 5m | report |
 | `networking-ingress-controller-not-ready` | A Traefik or ingress-nginx pod runs but is not ready | 3m | `networking-restart-ingress-controller` |
 | `networking-gateway-not-programmed` | No controller took the Gateway, or it or a listener is not usable | 5m | report |
 | `networking-route-not-programmed` | A Gateway refuses an HTTPRoute, or its Service is missing | 5m | report |

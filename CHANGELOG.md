@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Added
+- **Broken and leftover webhooks** — reported: any admission webhook, and any conversion webhook of a CustomResourceDefinition, whose Service or pods are gone, that does not answer, or whose certificate does not fit the `caBundle`. Until now only a webhook that blocked creates in Kuratio's own namespace was found. The controller connects to each webhook's Service and checks the certificate; it sends no request. New check source `Webhooks`.
+- **What holds a drain** — reported: each pod on a cordoned node that the API server refuses to evict, with the PodDisruptionBudget that is the reason, in all namespaces. In the infrastructure namespaces also a budget that can never work: its pods cannot be counted (a DaemonSet with `maxUnavailable`), or another budget covers the same pods.
+- **Stored objects that fill the API server's memory** — reported: a kind whose objects take more than 100 MiB and 1% of the control-plane node's memory, such as a scanner's reports. Needs Kubernetes 1.34. New probe `APIServerStorage`.
+- **FRR does not take its configuration** — reported per node, with FRR's message (MetalLB in its FRR-K8s mode).
+- **Volumes that nobody deletes** — reported: a volume with the policy `Delete` that is still there 30 minutes after its claim went.
+- **For your own Checks** — a check that aggregates can have a `where`: an expression that is evaluated for each object, and only the objects it is true for are in `objects`.
+
+### Fixed
+- **Thousands of failed pods on a slow node** — `capacity-failed-pods-left` and `capacity-eviction-storm` tested all failed pods in one expression, whose time grew with the square of their number. From about 2000 pods, fewer on a small machine such as a Raspberry Pi, they ran into the time limit and found nothing. Now each pod is tested by itself, up to the 5000 that a check reads.
+
+### Changed
+- **The controller may read more** — CustomResourceDefinitions (for their conversion webhooks) and frr-k8s's `FRRNodeState`. Apply the CRDs before the upgrade.
+
 ## [0.8.0] - 2026-12-23
 
 > The full fault-injection suites were **not run** for this release. The tests of the new domain `networking` and of the Cilium plugin pass on kind; the older suites (basic, three control planes, k3s lab) were not run with the changed agent.

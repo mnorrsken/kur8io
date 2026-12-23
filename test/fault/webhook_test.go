@@ -297,3 +297,87 @@ func TestAPIServiceUnavailable(t *testing.T) {
 	serverReplaced(ctx, t, frozen)
 	eventually(t, "APIService available again", 3*time.Minute, available)
 }
+
+// TestWebhookBroken: three webhooks that cannot work, for a resource that
+// does not exist, so that nothing is blocked: the Service is gone, no pod is
+// behind it, the caBundle is another one's. And a CustomResourceDefinition
+// that a removed product left, with a conversion webhook. Kuratio reports
+// each and changes none, and says nothing about the one that works.
+func TestWebhookBroken(t *testing.T) {
+	needTopology(t, "basic")
+	ctx := context.Background()
+	defer dump(t)
+	const check, prefix = "api-machinery-webhook-broken", "kur8io-fault-"
+	ca := startServer(ctx, t)
+	otherCA, _, _ := serverCert(t)
+	quickCheck(t, check)
+	none, fail := admissionregistrationv1.SideEffectClassNone, admissionregistrationv1.Fail
+	config := func(name, service string, ca []byte) *admissionregistrationv1.ValidatingWebhookConfiguration {
+		vwc := &admissionregistrationv1.ValidatingWebhookConfiguration{
+			ObjectMeta: metav1.ObjectMeta{Name: prefix + name},
+			Webhooks: []admissionregistrationv1.ValidatingWebhook{{
+				Name: name + ".kur8io-fault.example.com",
+				ClientConfig: admissionregistrationv1.WebhookClientConfig{CABundle: ca,
+					Service: &admissionregistrationv1.ServiceReference{Namespace: serverNamespace, Name: service}},
+				Rules: []admissionregistrationv1.RuleWithOperations{{
+					Operations: []admissionregistrationv1.OperationType{admissionregistrationv1.Create},
+					APIGroups:  []string{"kur8io-fault.example.com"}, APIVersions: []string{"v1"}, Resources: []string{"nothings"},
+				}},
+				FailurePolicy: &fail, SideEffects: &none, AdmissionReviewVersions: []string{"v1"},
+			}},
+		}
+		if err := env.Client.Create(ctx, vwc); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = env.Client.Delete(ctx, vwc) })
+		return vwc
+	}
+	config("works", serverName, ca)
+	if err := env.Client.Create(ctx, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "empty", Namespace: serverNamespace},
+		Spec: corev1.ServiceSpec{Selector: map[string]string{"app": "nobody"}, Ports: []corev1.ServicePort{{Port: 443}}}}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Minute)
+	if inc := incidentIn(t, check, serverNamespace, ""); inc != nil {
+		t.Fatalf("a webhook that works was reported: %v", inc.Status.Evidence)
+	}
+
+	config("gone", "gone", ca)
+	config("empty", "empty", ca)
+	wrong := config("wrong-ca", serverName, otherCA)
+	apply(t, `
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: leftovers.kur8io-fault.example.com}
+spec:
+  group: kur8io-fault.example.com
+  scope: Namespaced
+  names: {plural: leftovers, singular: leftover, kind: Leftover, listKind: LeftoverList}
+  versions:
+    - {name: v1, served: true, storage: true, schema: {openAPIV3Schema: {type: object}}}
+  conversion:
+    strategy: Webhook
+    webhook:
+      conversionReviewVersions: [v1]
+      clientConfig: {service: {namespace: `+serverNamespace+`, name: webhook-service}}`)
+	reported(t, check, "", prefix+"gone", "does not exist", 3*time.Minute)
+	reported(t, check, "", "leftovers.", "webhook-service does not exist", 3*time.Minute)
+	reported(t, check, serverNamespace, "empty", "no ready endpoint", 3*time.Minute)
+	reported(t, check, serverNamespace, serverName, "unknown authority", 3*time.Minute)
+	if inc := incidentIn(t, check, serverNamespace, serverName); evidence(inc, "configurations") != "ValidatingWebhookConfiguration/"+wrong.Name {
+		t.Fatalf("the incident names %v", inc.Status.Evidence)
+	}
+
+	was := wrong.ResourceVersion
+	if err := env.Client.Get(ctx, client.ObjectKeyFromObject(wrong), wrong); err != nil || wrong.ResourceVersion != was {
+		t.Fatalf("the configuration was changed: %v", err)
+	}
+	wrong.Webhooks[0].ClientConfig.CABundle = ca
+	if err := env.Client.Update(ctx, wrong); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the fault clears with the right caBundle", 3*time.Minute, func() (bool, string) {
+		inc := incidentIn(t, check, serverNamespace, serverName)
+		return inc == nil || !inc.Status.FaultPresent, "still there"
+	})
+}

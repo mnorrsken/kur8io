@@ -155,7 +155,7 @@ func (r *CheckReconciler) webhook(ctx context.Context, name string) (map[string]
 	for _, c := range vs.Items {
 		for _, w := range c.Webhooks {
 			if w.Name == name {
-				found("ValidatingWebhookConfiguration", c.Name, w.ClientConfig.Service)
+				found(kindValidating, c.Name, w.ClientConfig.Service)
 				return res, target, nil
 			}
 		}
@@ -167,7 +167,7 @@ func (r *CheckReconciler) webhook(ctx context.Context, name string) (map[string]
 	for _, c := range ms.Items {
 		for _, w := range c.Webhooks {
 			if w.Name == name {
-				found("MutatingWebhookConfiguration", c.Name, w.ClientConfig.Service)
+				found(kindMutating, c.Name, w.ClientConfig.Service)
 				return res, target, nil
 			}
 		}

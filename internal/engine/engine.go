@@ -74,6 +74,9 @@ const (
 	// KindCheckNetworkPolicy is faultWhen or an evidence rule of a Check with
 	// a NetworkPolicy source. Variables: result, one policy that blocks.
 	KindCheckNetworkPolicy
+	// KindCheckWebhooks is faultWhen or an evidence rule of a Check with a
+	// Webhooks source. Variables: result, one webhook Service.
+	KindCheckWebhooks
 )
 
 func (k Kind) String() string {
@@ -94,6 +97,8 @@ func (k Kind) String() string {
 		return "check (Admission source)"
 	case KindCheckNetworkPolicy:
 		return "check (NetworkPolicy source)"
+	case KindCheckWebhooks:
+		return "check (Webhooks source)"
 	}
 	return fmt.Sprintf("Kind(%d)", int(k))
 }
@@ -118,6 +123,7 @@ var kindVariables = map[Kind][]cel.EnvOption{
 	KindCheckAggregate:     {cel.Variable("objects", cel.ListType(cel.DynType)), cel.Variable("now", cel.TimestampType)},
 	KindCheckAdmission:     {cel.Variable("result", cel.DynType)},
 	KindCheckNetworkPolicy: {cel.Variable("result", cel.DynType)},
+	KindCheckWebhooks:      {cel.Variable("result", cel.DynType)},
 }
 
 const (
@@ -257,6 +263,8 @@ func (k Kind) label() string {
 		return "check_admission"
 	case KindCheckNetworkPolicy:
 		return "check_network_policy"
+	case KindCheckWebhooks:
+		return "check_webhooks"
 	}
 	return "unknown"
 }

@@ -1,6 +1,6 @@
-# Built-in rule: a node stays cordoned for more than 2 hours.
+# Built-in rules: nodes that are cordoned.
 #
-# kubectl drain and kubectl cordon mark a node unschedulable for maintenance.
+# node-cordoned-too-long: a node stays cordoned for more than 2 hours. kubectl drain and kubectl cordon mark a node unschedulable for maintenance.
 # While it is, Kuratio opens no incident on it (Policy status.maintenance),
 # so a node that is forgotten, or that never came back from its maintenance,
 # would go unnoticed. The node lifecycle controller's
@@ -9,12 +9,21 @@
 # Detect only: uncordoning is the admin's call. The incident is Undiagnosed,
 # which sends the notification. Change 2h here for longer maintenance.
 #
+# node-drain-blocked: a pod on a cordoned node cannot be evicted, because of
+# its PodDisruptionBudget: it allows none to go, or the pod has more than
+# one, which the API server always refuses. A drain waits for it for ever.
+# One incident per pod, which names the budget. Pods and budgets are matched
+# by the eviction rules of the API server; pods of DaemonSets and static pods
+# are left out, as a drain does. Detect only: deleting the pod goes against
+# what its owner asked for.
+#
 # nodeName is '' on purpose: an incident about a Node is otherwise on that
 # node, and the maintenance that hides the node's other faults would hide
 # this one too.
 #
-# Fault test: test/fault/maintenance_test.go (kind: a cordoned worker whose
-# taint is dated 3 hours back).
+# Fault tests: test/fault/maintenance_test.go (kind: a cordoned worker whose
+# taint is dated 3 hours back) and test/fault/drain_test.go (kind: pods that
+# an eviction does not get off a cordoned worker).
 apiVersion: kur8io.nlforge.se/v1alpha1
 kind: Check
 metadata:
@@ -36,3 +45,75 @@ spec:
     - name: cordoned-since
       expression: >-
         object.spec.taints.filter(t, t.key == 'node.kubernetes.io/unschedulable').map(t, has(t.timeAdded) ? t.timeAdded : '').join('')
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: node-drain-blocked
+spec:
+  domain: node
+  interval: 1m
+  # A budget often allows no eviction while a pod that was moved starts.
+  for: 15m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Pod
+      fieldSelector: status.phase=Running
+      nodeName: "''"
+      related:
+        - {name: budgets, apiVersion: policy/v1, kind: PodDisruptionBudget}
+  # A pod that is not ready may go while enough others are healthy, or when
+  # its budget says so.
+  faultWhen: >-
+    object.spec.nodeName in cordonedNodes && !has(object.metadata.deletionTimestamp) &&
+    !(has(object.metadata.ownerReferences) &&
+    object.metadata.ownerReferences.exists(o, o.kind in ['DaemonSet', 'Node'])) &&
+    [related.budgets.filter(b,
+    b.metadata.namespace == object.metadata.namespace && has(b.spec.selector) &&
+    (!has(b.spec.selector.matchLabels) || b.spec.selector.matchLabels.all(k,
+    has(object.metadata.labels) && k in object.metadata.labels &&
+    object.metadata.labels[k] == b.spec.selector.matchLabels[k])) &&
+    (!has(b.spec.selector.matchExpressions) || b.spec.selector.matchExpressions.all(e,
+    e.operator in ['NotIn', 'DoesNotExist'] ?
+    !(has(object.metadata.labels) && e.key in object.metadata.labels &&
+    (e.operator == 'DoesNotExist' || object.metadata.labels[e.key] in e.values)) :
+    has(object.metadata.labels) && e.key in object.metadata.labels &&
+    (e.operator == 'Exists' || object.metadata.labels[e.key] in e.values))))].exists(bs, size(bs) > 1 ||
+    bs.exists(b, b.status.disruptionsAllowed == 0 && !(has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type == 'Ready' && c.status != 'True') &&
+    (has(b.spec.unhealthyPodEvictionPolicy) && b.spec.unhealthyPodEvictionPolicy == 'AlwaysAllow' ||
+    b.status.desiredHealthy > 0 && b.status.currentHealthy >= b.status.desiredHealthy))))
+  evidence:
+    - name: node
+      expression: object.spec.nodeName
+    - name: budgets
+      expression: >-
+        related.budgets.filter(b,
+        b.metadata.namespace == object.metadata.namespace && has(b.spec.selector) &&
+        (!has(b.spec.selector.matchLabels) || b.spec.selector.matchLabels.all(k,
+        has(object.metadata.labels) && k in object.metadata.labels &&
+        object.metadata.labels[k] == b.spec.selector.matchLabels[k])) &&
+        (!has(b.spec.selector.matchExpressions) || b.spec.selector.matchExpressions.all(e,
+        e.operator in ['NotIn', 'DoesNotExist'] ?
+        !(has(object.metadata.labels) && e.key in object.metadata.labels &&
+        (e.operator == 'DoesNotExist' || object.metadata.labels[e.key] in e.values)) :
+        has(object.metadata.labels) && e.key in object.metadata.labels &&
+        (e.operator == 'Exists' || object.metadata.labels[e.key] in e.values))))
+        .map(b, b.metadata.name + ' wants ' + string(b.status.desiredHealthy) + ' healthy, has ' +
+        string(b.status.currentHealthy)).join('; ')
+    - name: reason
+      expression: >-
+        size(related.budgets.filter(b,
+        b.metadata.namespace == object.metadata.namespace && has(b.spec.selector) &&
+        (!has(b.spec.selector.matchLabels) || b.spec.selector.matchLabels.all(k,
+        has(object.metadata.labels) && k in object.metadata.labels &&
+        object.metadata.labels[k] == b.spec.selector.matchLabels[k])) &&
+        (!has(b.spec.selector.matchExpressions) || b.spec.selector.matchExpressions.all(e,
+        e.operator in ['NotIn', 'DoesNotExist'] ?
+        !(has(object.metadata.labels) && e.key in object.metadata.labels &&
+        (e.operator == 'DoesNotExist' || object.metadata.labels[e.key] in e.values)) :
+        has(object.metadata.labels) && e.key in object.metadata.labels &&
+        (e.operator == 'Exists' || object.metadata.labels[e.key] in e.values))))) > 1 ?
+        'a pod with more than one budget can never be evicted' : 'the budget allows no pod to go'

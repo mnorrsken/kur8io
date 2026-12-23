@@ -22,7 +22,7 @@ import (
 )
 
 // SourceType says who runs a check.
-// +kubebuilder:validation:Enum=Kubernetes;Node;Endpoints;Admission;Plugin;NetworkPolicy
+// +kubebuilder:validation:Enum=Kubernetes;Node;Endpoints;Admission;Plugin;NetworkPolicy;Webhooks
 type SourceType string
 
 const (
@@ -46,6 +46,9 @@ const (
 	// NetworkPolicies and works out whether they let through traffic that
 	// the cluster needs.
 	SourceNetworkPolicy SourceType = "NetworkPolicy"
+	// SourceWebhooks checks run in the controller: it connects to the
+	// Service of every webhook the API server calls.
+	SourceWebhooks SourceType = "Webhooks"
 )
 
 // NetworkFlow is traffic that the cluster needs.
@@ -83,7 +86,7 @@ const (
 )
 
 // NodeProbe is a typed probe the node agent runs on the host network.
-// +kubebuilder:validation:Enum=KubeletHealthz;ContainerRuntime;CNIConfig;SystemdUnit;HTTP;TCP;DNS;Memory;APIServerReadyz;Etcd;ServiceProxy;Certificates;APIServerFlowControl;HostLocalIPAM;VolumeMounts;VolumeStats;NodeFilesystems;ContainerLogs;KernelLimits;TimeSync;CPUThrottling;NodeNetwork;StaleConntrack
+// +kubebuilder:validation:Enum=KubeletHealthz;ContainerRuntime;CNIConfig;SystemdUnit;HTTP;TCP;DNS;Memory;APIServerReadyz;Etcd;ServiceProxy;Certificates;APIServerFlowControl;HostLocalIPAM;VolumeMounts;VolumeStats;NodeFilesystems;ContainerLogs;KernelLimits;TimeSync;CPUThrottling;NodeNetwork;StaleConntrack;APIServerStorage
 type NodeProbe string
 
 const (
@@ -146,16 +149,20 @@ const (
 	// ProbeStaleConntrack looks in the node's connection tracking table for
 	// UDP entries that still send a Service's packets to a pod that is gone.
 	ProbeStaleConntrack NodeProbe = "StaleConntrack"
+	// ProbeAPIServerStorage reads the node's own API server's /metrics: how
+	// large the stored objects of each resource are.
+	ProbeAPIServerStorage NodeProbe = "APIServerStorage"
 )
 
 // CheckSource says what a check observes.
-// +kubebuilder:validation:XValidation:rule="[has(self.kubernetes), has(self.node), has(self.endpoints), has(self.admission), has(self.plugin), has(self.networkPolicy)].filter(x, x).size() == 1 && (self.type == 'Kubernetes' ? has(self.kubernetes) : self.type == 'Node' ? has(self.node) : self.type == 'Endpoints' ? has(self.endpoints) : self.type == 'Admission' ? has(self.admission) : self.type == 'NetworkPolicy' ? has(self.networkPolicy) : has(self.plugin))",message="set kubernetes for type Kubernetes, node for type Node, endpoints for type Endpoints, admission for type Admission, networkPolicy for type NetworkPolicy and plugin for type Plugin, and only that one"
+// +kubebuilder:validation:XValidation:rule="[has(self.kubernetes), has(self.node), has(self.endpoints), has(self.admission), has(self.plugin), has(self.networkPolicy), has(self.webhooks)].filter(x, x).size() == 1 && (self.type == 'Kubernetes' ? has(self.kubernetes) : self.type == 'Node' ? has(self.node) : self.type == 'Endpoints' ? has(self.endpoints) : self.type == 'Admission' ? has(self.admission) : self.type == 'NetworkPolicy' ? has(self.networkPolicy) : self.type == 'Webhooks' ? has(self.webhooks) : has(self.plugin))",message="set kubernetes for type Kubernetes, node for type Node, endpoints for type Endpoints, admission for type Admission, networkPolicy for type NetworkPolicy, webhooks for type Webhooks and plugin for type Plugin, and only that one"
 type CheckSource struct {
 	// type is Kubernetes (the controller reads API objects), Node (the node
 	// agent runs a probe), Endpoints (the controller probes a Service's
 	// endpoints), Admission (the controller sends dry-run creates through
 	// the admission webhooks), NetworkPolicy (the controller evaluates the
-	// NetworkPolicies) or Plugin (the node agent calls a plugin's probe).
+	// NetworkPolicies), Webhooks (the controller connects to the webhooks'
+	// Services) or Plugin (the node agent calls a plugin's probe).
 	// +required
 	Type SourceType `json:"type"`
 
@@ -185,6 +192,13 @@ type CheckSource struct {
 	// through. A policy that does not is the target of any incident.
 	// +optional
 	NetworkPolicy *NetworkPolicySource `json:"networkPolicy,omitempty"`
+
+	// webhooks has the controller connect to the Service of every admission
+	// webhook and every conversion webhook of a CustomResourceDefinition.
+	// The Service is the target of any incident, or the configuration that
+	// names it when the Service does not exist.
+	// +optional
+	Webhooks *WebhooksSource `json:"webhooks,omitempty"`
 
 	// plugin selects the plugin probe to call. With scope Node the node
 	// agent calls it and the node is the target of any incident; with scope
@@ -282,6 +296,35 @@ type NetworkPolicySource struct {
 	// flow to look at.
 	// +required
 	Flow NetworkFlow `json:"flow"`
+}
+
+// WebhooksSource is every webhook that the API server calls through a
+// Service: those of the ValidatingWebhookConfigurations and
+// MutatingWebhookConfigurations, and the conversion webhooks of the
+// CustomResourceDefinitions. The controller opens a TLS connection to the
+// Service, as the API server does, and checks its certificate against the
+// webhook's caBundle. It sends no request. Webhooks called by URL are left out.
+//
+// Each Service, or configuration whose Service is gone, is `result` in CEL:
+//
+//	service         string  namespace/name
+//	configurations  list    what names it, as kind/name; when it does not
+//	                        work, only those it does not work for
+//	webhooks        list    the names of these webhooks, 10 at most
+//	failClosed      bool    a request fails when one of these webhooks does:
+//	                        failurePolicy Fail, or a conversion
+//	stage           string  what is wrong: service (it or its port does not
+//	                        exist), endpoints (none is ready), connect, tls
+//	                        (no TLS answer) or certificate; empty when ok
+//	ok              bool    the webhook answers with a certificate that its
+//	                        caBundle trusts, or has no caBundle
+//	error           string  what went wrong
+type WebhooksSource struct {
+	// timeout of the connection to one Service.
+	// +optional
+	// +kubebuilder:default="10s"
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1s') && duration(self) <= duration('30s')",message="timeout must be between 1s and 30s"
+	Timeout metav1.Duration `json:"timeout,omitzero"`
 }
 
 // EndpointsSource is a Service whose ready endpoints the controller probes
@@ -480,6 +523,15 @@ type AggregateTarget struct {
 	APIVersion string `json:"apiVersion"`
 
 	Target `json:",inline"`
+
+	// where keeps an object out of `objects` unless it is true for it. It
+	// is a CEL expression that sees the object as `object`, and `now`,
+	// `nodeNames`, `cordonedNodes` and `infraNamespaces`. It is evaluated
+	// once per object, so the engine's limits hold for each object: put
+	// here what is tested on each object, or a list with thousands of them
+	// takes faultWhen past its limits.
+	// +optional
+	Where CELExpression `json:"where,omitempty"`
 }
 
 // NodeSource is a node probe and its parameters. Only the parameters of the
@@ -579,8 +631,8 @@ type CheckSpec struct {
 	// all of them, and `now`. For a Node source it sees `result`, the probe
 	// result, `node`, the Node object, and `maintenanceNodes`, the names of
 	// the nodes in maintenance (Policy status.maintenance); a Plugin source
-	// the same. For an Endpoints, Admission or NetworkPolicy
-	// source it sees `result`.
+	// the same. For an Endpoints, Admission, NetworkPolicy
+	// or Webhooks source it sees `result`.
 	// +required
 	FaultWhen CELExpression `json:"faultWhen"`
 

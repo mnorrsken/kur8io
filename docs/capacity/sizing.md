@@ -53,3 +53,16 @@ stop and delete the pod by hand during the drain.
 Budgets that an operator made and owns are left out: Rook, for one, blocks drains on
 purpose while Ceph recovers. The budget of a CloudNativePG cluster with a **single**
 instance does block a drain, and is not reported. Set `enablePDB: false` on that Cluster.
+
+**`capacity-pdb-broken`**: a budget in the infrastructure namespaces that never lets a pod
+go, whatever its numbers say:
+
+- The API server cannot count its pods, and the evidence has its message. This happens with
+  `maxUnavailable` or a percentage on pods whose owner has no scale, such as a DaemonSet.
+  Use `minAvailable` with a number, or delete the budget: a drain leaves DaemonSets alone.
+- Another budget covers the same pods, for example one from a chart and one of your own.
+  The API server then refuses every eviction. Keep one.
+
+Two budgets are compared by their `matchLabels` only. While a node is cordoned,
+[`node-drain-blocked`](../node/README.md#cordoned-nodes) finds every pod that cannot go,
+in all namespaces.

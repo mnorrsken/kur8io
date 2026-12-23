@@ -194,7 +194,7 @@ test-fault-networking: ## Run the fault tests of the domain networking on a fres
 	kubectl --context $(NETWORKING_CONTEXT) -n traefik rollout status deployment/traefik --timeout 5m
 	kubectl --context $(NETWORKING_CONTEXT) -n cert-manager rollout status deployment/cert-manager-webhook --timeout 5m
 	KIND_CLUSTER=$(FAULT_CLUSTER)-networking FAULT_TOPOLOGY=networking IMG=$(FAULT_IMG) \
-		go test -tags=fault ./test/fault/ -v -count=1 -timeout 90m $(or $(FAULT_ARGS),-run '^Test(MetalLB|BGP|KubeVIP|IngressController|Gateway|Certificate)')
+		go test -tags=fault ./test/fault/ -v -count=1 -timeout 90m $(or $(FAULT_ARGS),-run '^Test(MetalLB|BGP|FRR|KubeVIP|IngressController|Gateway|Certificate)')
 
 K3S_LAB_SERVER ?= 10.14.20.20
 K3S_LAB_HOSTS ?= 10.14.20.20 10.14.20.21

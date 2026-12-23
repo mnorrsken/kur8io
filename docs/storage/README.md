@@ -27,6 +27,7 @@ the redundancy of a storage backend that is degraded.**
 | `storage-volume-filesystem-error` | A volume's filesystem failed | - | report |
 | `storage-pvc-stuck-terminating` | A claim has been terminating for an hour | - | report |
 | `storage-pv-stuck-terminating` | A volume has been terminating for an hour | - | report |
+| `storage-pv-delete-failing` | A volume with the policy `Delete` is still there, but its claim is gone | 30m | report |
 | `storage-volume-nearly-full` | A claim is nearly full, or will be within a day | 5m | `storage-expand-pvc` or `storage-expand-pvc-past-cap` |
 | `storage-ceph-health` | Ceph says `HEALTH_ERR` or `HEALTH_WARN` | 10m | report |
 | `storage-ceph-daemon-down` | An OSD or a monitor is down | 5m | Crashed and safe: `storage-ceph-restart-daemon`. Else: report |

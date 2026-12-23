@@ -125,7 +125,7 @@ var _ = Describe("The networking rules", func() {
 	object := func(doc, related string) map[string]any {
 		GinkgoHelper()
 		return map[string]any{keyObject: decode(doc), keyRelated: decode(related), keyNodeNames: []string{"n1", "n2"},
-			"cordonedNodes": []string{}, "infraNamespaces": []string{}, keyInvolved: map[string]any{}}
+			keyCordoned: []string{}, keyInfra: []string{}, keyInvolved: map[string]any{}}
 	}
 
 	metallbPod := func(labels, ready string) string {

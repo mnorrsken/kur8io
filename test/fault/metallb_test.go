@@ -230,6 +230,33 @@ spec: {myASN: 64501, peerASN: 64500, peerAddress: %s, holdTime: 9s, keepaliveTim
 	}
 }
 
+// TestFRRConfigNotApplied gives FRR on one node a line that it does not
+// know. frr-k8s cannot load the configuration, and Kuratio reports the node.
+func TestFRRConfigNotApplied(t *testing.T) {
+	needTopology(t, topologyNetworking)
+	ctx := context.Background()
+	defer dump(t)
+	const check = "networking-frr-config-not-applied"
+	quickCheck(t, check)
+	node, other := env.Cluster+"-worker", env.Cluster+"-worker2"
+	old := podOn(ctx, t, metallbNamespace, "app", "frr-k8s", node)
+	apply(t, `
+apiVersion: frrk8s.metallb.io/v1beta1
+kind: FRRConfiguration
+metadata: {name: kur8io-fault, namespace: metallb-system}
+spec:
+  nodeSelector: {matchLabels: {kubernetes.io/hostname: `+node+`}}
+  raw: {rawConfig: "no such line in frr"}`)
+	inc := waitUndiagnosed(t, func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, check, node) }, time.Now(), 8*time.Minute)
+	t.Logf("evidence: %v", inc.Status.Evidence)
+	if inc := incidentForTarget(ctx, check, other); inc != nil {
+		t.Fatalf("%s is reported too: %v", other, inc.Status.Evidence)
+	}
+	if replaced(ctx, old) {
+		t.Fatal("the routing pod was restarted")
+	}
+}
+
 // bgpUp counts the sessions that are up, and all of them.
 func bgpUp(ctx context.Context, t *testing.T) (up, all int) {
 	t.Helper()

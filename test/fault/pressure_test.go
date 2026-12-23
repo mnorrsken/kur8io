@@ -148,7 +148,8 @@ func TestCapacityEvictions(t *testing.T) {
 	})
 	start := time.Now()
 	changeCheck(t, left, func(s *kur8iov1alpha1.CheckSpec) {
-		s.FaultWhen = kur8iov1alpha1.CELExpression(strings.ReplaceAll(string(s.FaultWhen), "70m", "90s"))
+		where := &s.Source.Kubernetes.Aggregate.Where
+		*where = kur8iov1alpha1.CELExpression(strings.ReplaceAll(string(*where), "70m", "90s"))
 		s.Interval = metav1.Duration{Duration: 15 * time.Second}
 	})
 	waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, left, "kube-system") },

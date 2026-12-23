@@ -115,6 +115,8 @@ const (
 	keyControlPlane   = "control-plane"
 	condReady         = "Ready"
 	keySpec           = "spec"
+	keyCordoned       = "cordonedNodes"
+	keyInfra          = "infraNamespaces"
 	keyConditions     = "conditions"
 	keyType           = "type"
 	keyNodeIncidents  = "nodeIncidents"

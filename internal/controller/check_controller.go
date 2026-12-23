@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"slices"
 	"time"
 
@@ -55,9 +56,8 @@ const DefaultMaxObjects = 5000
 // EventEvaluationFailed is emitted when faultWhen fails on some objects.
 const EventEvaluationFailed = "EvaluationFailed"
 
-// CheckReconciler validates Checks and runs those with a Kubernetes, an
-// Endpoints or an Admission source on their interval. Checks with a Node
-// source are run by the node agent.
+// CheckReconciler validates Checks and runs them on their interval. Checks
+// with a Node source are run by the node agent.
 type CheckReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
@@ -78,6 +78,9 @@ type CheckReconciler struct {
 	// Admit creates an object with dry run for an Admission-source check.
 	// Nil uses the client.
 	Admit func(ctx context.Context, obj client.Object) error
+	// Dial connects to a webhook's Service for a Webhooks-source check. Nil
+	// uses net.Dialer.
+	Dial func(ctx context.Context, network, address string) (net.Conn, error)
 	// Plugins calls the cluster plugins on this controller's node, for
 	// Plugin-source checks with scope Cluster. Nil calls none.
 	Plugins *pluginclient.Registry
@@ -102,7 +105,8 @@ type CheckReconciler struct {
 // +kubebuilder:rbac:groups=policy,resources=poddisruptionbudgets,verbs=get;list;watch
 // Not bgppeers: their spec can hold a password.
 // +kubebuilder:rbac:groups=metallb.io,resources=ipaddresspools;servicel2statuses;servicebgpstatuses;configurationstates,verbs=get;list;watch
-// +kubebuilder:rbac:groups=frrk8s.metallb.io,resources=bgpsessionstates,verbs=get;list;watch
+// FRR-K8s masks the passwords in the configuration that an FRRNodeState shows.
+// +kubebuilder:rbac:groups=frrk8s.metallb.io,resources=bgpsessionstates;frrnodestates,verbs=get;list;watch
 // +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=gateways;httproutes,verbs=get;list;watch
 // +kubebuilder:rbac:groups=cert-manager.io,resources=certificates,verbs=get;list;watch
 
@@ -159,6 +163,8 @@ func (r *CheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 			res, err = r.runAdmission(ctx, &chk, now)
 		case kur8iov1alpha1.SourceNetworkPolicy:
 			res, err = r.runNetworkPolicy(ctx, &chk, now)
+		case kur8iov1alpha1.SourceWebhooks:
+			res, err = r.runWebhooks(ctx, &chk, now)
 		case kur8iov1alpha1.SourcePlugin:
 			res, err = r.runPlugin(ctx, &chk, now)
 		}
@@ -230,6 +236,11 @@ func validateCheck(e *engine.Engine, spec *kur8iov1alpha1.CheckSpec) []string {
 			problems = append(problems, problemf("source.kubernetes.nodeName: %v", err))
 		}
 	}
+	if k := spec.Source.Kubernetes; k != nil && k.Aggregate != nil && k.Aggregate.Where != "" {
+		if err := e.Compile(engine.KindCheckKubernetes, string(k.Aggregate.Where)); err != nil {
+			problems = append(problems, problemf("source.kubernetes.aggregate.where: %v", err))
+		}
+	}
 	return problems
 }
 
@@ -243,6 +254,8 @@ func exprKind(src *kur8iov1alpha1.CheckSource) engine.Kind {
 		return engine.KindCheckAdmission
 	case kur8iov1alpha1.SourceNetworkPolicy:
 		return engine.KindCheckNetworkPolicy
+	case kur8iov1alpha1.SourceWebhooks:
+		return engine.KindCheckWebhooks
 	}
 	if src.Kubernetes != nil && src.Kubernetes.Aggregate != nil {
 		return engine.KindCheckAggregate
@@ -376,12 +389,15 @@ func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gv
 
 	obs := make([]incident.Observation, 0, len(list.Items))
 	if src.Aggregate != nil {
-		objects := make([]any, len(list.Items))
-		for i := range list.Items {
-			objects[i] = list.Items[i].Object
+		cluster, err := r.clusterVars(ctx, src, infra, false)
+		if err != nil {
+			return kur8iov1alpha1.CheckError, err
 		}
 		o := incident.Observation{Target: src.Aggregate.Target}
-		judge(ctx, r.Engine, chk, engine.KindCheckAggregate, map[string]any{"objects": objects, "now": now}, &o)
+		var objects []any
+		if objects, o.Err = where(ctx, r.Engine, src.Aggregate, list.Items, now, cluster); o.Err == nil {
+			judge(ctx, r.Engine, chk, engine.KindCheckAggregate, map[string]any{"objects": objects, "now": now}, &o)
+		}
 		obs = append(obs, o)
 	} else {
 		cluster, err := r.clusterVars(ctx, src, infra, len(list.Items) > 0)
@@ -441,6 +457,28 @@ func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gv
 			"faultWhen failed on %d of %d objects, first: %s", errCount, len(list.Items), cut(firstErr.Error(), 512))
 	}
 	return summarize(obs), nil
+}
+
+// where returns the objects that agg.Where keeps, all of them without one.
+func where(ctx context.Context, e *engine.Engine, agg *kur8iov1alpha1.AggregateTarget, items []unstructured.Unstructured,
+	now time.Time, cluster map[string]any) ([]any, error) {
+	objects := make([]any, 0, len(items))
+	vars := maps.Clone(cluster)
+	vars["now"], vars["involved"] = now, map[string]any{}
+	for i := range items {
+		if agg.Where != "" {
+			vars["object"] = items[i].Object
+			keep, err := e.EvalBool(ctx, engine.KindCheckKubernetes, string(agg.Where), vars)
+			if err != nil {
+				return nil, fmt.Errorf("aggregate.where on %s/%s: %w", items[i].GetNamespace(), items[i].GetName(), err)
+			}
+			if !keep {
+				continue
+			}
+		}
+		objects = append(objects, items[i].Object)
+	}
+	return objects, nil
 }
 
 // involvedObject is the live object an Event is about: empty when it is gone.

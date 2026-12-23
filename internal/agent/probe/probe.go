@@ -144,7 +144,7 @@ func Known(p kur8iov1alpha1.NodeProbe) bool {
 		kur8iov1alpha1.ProbeAPIServerFlowControl, kur8iov1alpha1.ProbeHostLocalIPAM, kur8iov1alpha1.ProbeVolumeMounts,
 		kur8iov1alpha1.ProbeVolumeStats, kur8iov1alpha1.ProbeNodeFilesystems, kur8iov1alpha1.ProbeContainerLogs,
 		kur8iov1alpha1.ProbeKernelLimits, kur8iov1alpha1.ProbeTimeSync, kur8iov1alpha1.ProbeCPUThrottling,
-		kur8iov1alpha1.ProbeNodeNetwork, kur8iov1alpha1.ProbeStaleConntrack:
+		kur8iov1alpha1.ProbeNodeNetwork, kur8iov1alpha1.ProbeStaleConntrack, kur8iov1alpha1.ProbeAPIServerStorage:
 		return true
 	}
 	return false
@@ -215,6 +215,8 @@ func Run(ctx context.Context, env *Env, src *kur8iov1alpha1.NodeSource) Result {
 		nodeNetwork(ctx, env, r)
 	case kur8iov1alpha1.ProbeStaleConntrack:
 		staleConntrack(ctx, env, r)
+	case kur8iov1alpha1.ProbeAPIServerStorage:
+		apiServerStorage(ctx, env, r)
 	default:
 		r.fail(fmt.Errorf("unknown probe %q", src.Probe))
 	}

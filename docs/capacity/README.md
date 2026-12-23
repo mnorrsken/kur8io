@@ -24,6 +24,7 @@ Nodes that run out of something, and what evictions leave behind.
 | `capacity-infra-pod-unschedulable` | No node has the resources for an infrastructure pod | 10m | report |
 | `capacity-infra-quota-blocks-pods` | A ResourceQuota or LimitRange keeps infrastructure pods from being made | 5m | report |
 | `capacity-pdb-blocks-drain` | A PodDisruptionBudget never lets a pod be evicted | 30m | report |
+| `capacity-pdb-broken` | An infrastructure PodDisruptionBudget cannot work: its pods cannot be counted, or another one covers them too | 10m | report |
 
 ## Runbooks
 
@@ -37,5 +38,5 @@ Nodes that run out of something, and what evictions leave behind.
 
 ## Tests
 
-`capacity_test.go`, `pressure_test.go`, `kernel_test.go` and `sizing_test.go` in
-[`test/fault`](../../test/fault) (kind; a wrong clock on the k3s lab).
+`capacity_test.go`, `pressure_test.go`, `kernel_test.go`, `sizing_test.go` and
+`drain_test.go` in [`test/fault`](../../test/fault) (kind; a wrong clock on the k3s lab).

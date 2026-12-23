@@ -99,8 +99,8 @@ spec:
                   all of them, and `now`. For a Node source it sees `result`, the probe
                   result, `node`, the Node object, and `maintenanceNodes`, the names of
                   the nodes in maintenance (Policy status.maintenance); a Plugin source
-                  the same. For an Endpoints, Admission or NetworkPolicy
-                  source it sees `result`.
+                  the same. For an Endpoints, Admission, NetworkPolicy
+                  or Webhooks source it sees `result`.
                 maxLength: 2048
                 minLength: 1
                 type: string
@@ -236,6 +236,17 @@ spec:
                             description: namespace of the target. Empty for cluster-scoped
                               targets.
                             maxLength: 63
+                            type: string
+                          where:
+                            description: |-
+                              where keeps an object out of `objects` unless it is true for it. It
+                              is a CEL expression that sees the object as `object`, and `now`,
+                              `nodeNames`, `cordonedNodes` and `infraNamespaces`. It is evaluated
+                              once per object, so the engine's limits hold for each object: put
+                              here what is tested on each object, or a list with thousands of them
+                              takes faultWhen past its limits.
+                            maxLength: 2048
+                            minLength: 1
                             type: string
                         required:
                         - apiVersion
@@ -572,6 +583,7 @@ spec:
                         - CPUThrottling
                         - NodeNetwork
                         - StaleConntrack
+                        - APIServerStorage
                         type: string
                       timeout:
                         default: 5s
@@ -708,7 +720,8 @@ spec:
                       agent runs a probe), Endpoints (the controller probes a Service's
                       endpoints), Admission (the controller sends dry-run creates through
                       the admission webhooks), NetworkPolicy (the controller evaluates the
-                      NetworkPolicies) or Plugin (the node agent calls a plugin's probe).
+                      NetworkPolicies), Webhooks (the controller connects to the webhooks'
+                      Services) or Plugin (the node agent calls a plugin's probe).
                     enum:
                     - Kubernetes
                     - Node
@@ -716,21 +729,40 @@ spec:
                     - Admission
                     - Plugin
                     - NetworkPolicy
+                    - Webhooks
                     type: string
+                  webhooks:
+                    description: |-
+                      webhooks has the controller connect to the Service of every admission
+                      webhook and every conversion webhook of a CustomResourceDefinition.
+                      The Service is the target of any incident, or the configuration that
+                      names it when the Service does not exist.
+                    properties:
+                      timeout:
+                        default: 10s
+                        description: timeout of the connection to one Service.
+                        type: string
+                        x-kubernetes-validations:
+                        - message: timeout must be between 1s and 30s
+                          rule: duration(self) >= duration('1s') && duration(self)
+                            <= duration('30s')
+                    type: object
                 required:
                 - type
                 type: object
                 x-kubernetes-validations:
                 - message: set kubernetes for type Kubernetes, node for type Node,
                     endpoints for type Endpoints, admission for type Admission, networkPolicy
-                    for type NetworkPolicy and plugin for type Plugin, and only that
-                    one
+                    for type NetworkPolicy, webhooks for type Webhooks and plugin
+                    for type Plugin, and only that one
                   rule: '[has(self.kubernetes), has(self.node), has(self.endpoints),
-                    has(self.admission), has(self.plugin), has(self.networkPolicy)].filter(x,
-                    x).size() == 1 && (self.type == ''Kubernetes'' ? has(self.kubernetes)
-                    : self.type == ''Node'' ? has(self.node) : self.type == ''Endpoints''
-                    ? has(self.endpoints) : self.type == ''Admission'' ? has(self.admission)
-                    : self.type == ''NetworkPolicy'' ? has(self.networkPolicy) : has(self.plugin))'
+                    has(self.admission), has(self.plugin), has(self.networkPolicy),
+                    has(self.webhooks)].filter(x, x).size() == 1 && (self.type ==
+                    ''Kubernetes'' ? has(self.kubernetes) : self.type == ''Node''
+                    ? has(self.node) : self.type == ''Endpoints'' ? has(self.endpoints)
+                    : self.type == ''Admission'' ? has(self.admission) : self.type
+                    == ''NetworkPolicy'' ? has(self.networkPolicy) : self.type ==
+                    ''Webhooks'' ? has(self.webhooks) : has(self.plugin))'
             required:
             - domain
             - faultWhen

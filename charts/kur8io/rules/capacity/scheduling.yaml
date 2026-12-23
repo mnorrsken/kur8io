@@ -10,10 +10,17 @@
 # cordoned: then it may be what the drain waits for. Budgets that an
 # operator made and owns are left out; it knows how to move its pods.
 #
+# capacity-pdb-broken: a budget in the infrastructure namespaces that cannot
+# work. Either the API server cannot count its pods (their owner has no
+# scale, such as a DaemonSet with maxUnavailable), and then none may ever go;
+# or another budget covers the same pods, and then every eviction is refused.
+# The second is seen when the labels of one selector are part of the other's;
+# node-drain-blocked sees any other overlap, once the node is cordoned.
+#
 # Only reported, with a proposal. Kuratio never changes requests, quotas or
 # PodDisruptionBudgets.
 #
-# Fault test: test/fault/sizing_test.go (kind).
+# Fault tests: test/fault/sizing_test.go and drain_test.go (kind).
 apiVersion: kur8io.nlforge.se/v1alpha1
 kind: Check
 metadata:
@@ -113,3 +120,57 @@ spec:
       expression: >-
         object.status.expectedPods > 1 ? 'maxUnavailable: 1' :
         'run 2 replicas with maxUnavailable: 1; with one replica a drain stops it'
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: capacity-pdb-broken
+spec:
+  domain: capacity
+  interval: 5m
+  for: 10m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: policy/v1
+      kind: PodDisruptionBudget
+      infraNamespaces: true
+      related:
+        - {name: budgets, apiVersion: policy/v1, kind: PodDisruptionBudget, infraNamespaces: true}
+  # Of two budgets that overlap the narrower one is reported, or the last by
+  # name.
+  faultWhen: >-
+    (has(object.status.conditions) && object.status.conditions.exists(c,
+    c.type == 'DisruptionAllowed' && c.reason == 'SyncFailed')) ||
+    (has(object.status.expectedPods) && object.status.expectedPods > 0 &&
+    has(object.spec.selector) && !has(object.spec.selector.matchExpressions) &&
+    related.budgets.exists(o, o.metadata.uid != object.metadata.uid && o.metadata.namespace == object.metadata.namespace &&
+    has(o.spec.selector) && !has(o.spec.selector.matchExpressions) &&
+    (has(o.spec.selector.matchLabels) ? o.spec.selector.matchLabels : {}).all(k,
+    has(object.spec.selector.matchLabels) && k in object.spec.selector.matchLabels &&
+    object.spec.selector.matchLabels[k] == o.spec.selector.matchLabels[k]) &&
+    (size((has(o.spec.selector.matchLabels) ? o.spec.selector.matchLabels : {})) <
+    size((has(object.spec.selector.matchLabels) ? object.spec.selector.matchLabels : {})) ||
+    o.metadata.name < object.metadata.name)))
+  evidence:
+    - name: cannot-count
+      expression: >-
+        has(object.status.conditions) ? object.status.conditions.filter(c, c.type == 'DisruptionAllowed' &&
+        c.reason == 'SyncFailed').map(c, c.message).join('') : ''
+    - name: same-pods-as
+      expression: >-
+        has(object.spec.selector) && !has(object.spec.selector.matchExpressions) ?
+        related.budgets.filter(o, o.metadata.uid != object.metadata.uid && o.metadata.namespace == object.metadata.namespace &&
+        has(o.spec.selector) && !has(o.spec.selector.matchExpressions) &&
+        (has(o.spec.selector.matchLabels) ? o.spec.selector.matchLabels : {}).all(k,
+        has(object.spec.selector.matchLabels) && k in object.spec.selector.matchLabels &&
+        object.spec.selector.matchLabels[k] == o.spec.selector.matchLabels[k]) &&
+        (size((has(o.spec.selector.matchLabels) ? o.spec.selector.matchLabels : {})) <
+        size((has(object.spec.selector.matchLabels) ? object.spec.selector.matchLabels : {})) ||
+        o.metadata.name < object.metadata.name))
+        .map(o, o.metadata.name).join(', ') : ''
+    - name: proposed
+      expression: >-
+        has(object.status.conditions) && object.status.conditions.exists(c,
+        c.type == 'DisruptionAllowed' && c.reason == 'SyncFailed') ?
+        'use minAvailable with a number, or delete the budget' : 'keep one of the budgets'

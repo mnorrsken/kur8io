@@ -162,8 +162,8 @@ depends on what it watches:
   start. So the worst network faults may go unseen.
 - It reaches the API through the `kubernetes` Service, which needs kube-proxy.
   List the API servers in `apiServer.extraEndpoints` to avoid that.
-- A NetworkPolicy must let it reach the API servers and the CoreDNS pods. A fault
-  in its own network can look like broken CoreDNS pods.
+- A NetworkPolicy must let it reach the API servers, the CoreDNS pods and the
+  webhooks. A fault in its own network can look like broken CoreDNS pods or webhooks.
 - For these reasons, leave every domain in `observe`. The chart refuses the
   `node-recovery` and `unsafe` packs, but it cannot check a Policy of your own.
 
@@ -556,9 +556,10 @@ With no runbook for it, this check only reports. Sources a check can use:
 | Source | Runs in | Looks at |
 | --- | --- | --- |
 | `Kubernetes` | Controller | API objects and Events |
-| `Node` | Agent | The node: `KubeletHealthz`, `ContainerRuntime`, `CNIConfig`, `SystemdUnit`, `HTTP`, `TCP`, `DNS`, `Memory`, `APIServerReadyz`, `APIServerFlowControl`, `Etcd`, `ServiceProxy`, `Certificates`, `HostLocalIPAM`, `VolumeMounts`, `VolumeStats` |
+| `Node` | Agent | The node: `KubeletHealthz`, `ContainerRuntime`, `CNIConfig`, `SystemdUnit`, `HTTP`, `TCP`, `DNS`, `Memory`, `APIServerReadyz`, `APIServerFlowControl`, `APIServerStorage`, `Etcd`, `ServiceProxy`, `Certificates`, `HostLocalIPAM`, `VolumeMounts`, `VolumeStats` |
 | `Endpoints` | Controller | Each ready pod of a Service, asked directly |
 | `Admission` | Controller | Admission webhooks, with creates that are dry runs |
+| `Webhooks` | Controller | The Service and certificate of every webhook, without a request |
 | `Plugin` | Agent or controller | A probe of a plugin |
 
 The files in [`charts/kur8io/rules`](charts/kur8io/rules) are the best examples.

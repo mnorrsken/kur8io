@@ -11,6 +11,7 @@ The API server, the scheduler and the controller-manager. etcd has
 | `control-plane-no-leader` | The Lease of the scheduler or controller-manager was not renewed for a minute | 1m | `control-plane-restart-scheduler` or `control-plane-restart-controller-manager` |
 | `control-plane-crash-loop` | A control-plane pod is in a crash loop (kubeadm) | 5m | report |
 | `control-plane-apiserver-throttling` | The API server turns away more than 10 requests a minute (429) | 5m | report |
+| `control-plane-stored-objects-large` | The objects of one kind take more than 100 MiB and 1% of the node's memory | 15m | report |
 | `control-plane-pods-not-scheduled` | Pods wait for 2 minutes and the scheduler never looked at them | 1m | report |
 
 ## Runbooks
@@ -58,6 +59,16 @@ kubectl get --raw /debug/api_priority_and_fairness/dump_priority_levels
 kubectl get flowschemas,prioritylevelconfigurations
 ```
 
+**Large stored objects.** The API server keeps them in memory, several times as large as
+in etcd. On a small control-plane node a few hundred MiB can fill the memory. It is often
+a scanner or policy engine that writes a report for every image or pod. The evidence
+names the largest kinds. Turn off the reports you do not read, or let them expire sooner.
+Kubernetes tells these sizes since 1.34; older versions pass.
+
+```sh
+kubectl get --raw /metrics | grep apiserver_resource_size_estimate_bytes | sort -g -k2 | tail -5
+```
+
 **Pods not scheduled.** There is one incident for all such pods, not one per pod. The
 scheduler holds its Lease but does no work, or does not run at all. Look at its log;
 on k3s, check that it was not started with `--disable-scheduler`. Pods with another
@@ -66,5 +77,5 @@ on k3s, check that it was not started with `--disable-scheduler`. Pods with anot
 ## Tests
 
 `control_plane_test.go` (three control-plane nodes), `apiserver_test.go`,
-`crash_loop_test.go`, `flowcontrol_test.go` and `unscheduled_test.go` in
-[`test/fault`](../../test/fault).
+`crash_loop_test.go`, `flowcontrol_test.go`, `stored_objects_test.go` and
+`unscheduled_test.go` in [`test/fault`](../../test/fault).

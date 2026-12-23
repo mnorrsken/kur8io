@@ -1,6 +1,6 @@
-# Built-in rule: an admission webhook that cannot be called blocks creates.
+# Built-in rules: webhooks that the API server cannot call.
 #
-# A webhook with failurePolicy Fail that the API server cannot reach (its
+# api-machinery-webhook-failing-closed: a webhook with failurePolicy Fail that the API server cannot reach (its
 # pods hang, its Service has no endpoints, its certificate expired) makes
 # every create it matches fail, in every namespace it matches: often all Pod
 # creates, so nothing can be scheduled or replaced. The controller creates a
@@ -15,8 +15,18 @@
 # cannot help. Turning the webhook to fail open is never done: it changes
 # the webhook's configuration, which belongs to its owner.
 #
-# Fault test: test/fault/webhook_test.go (kind and the k3s lab: a test
-# webhook that fails closed, whose process is frozen).
+# api-machinery-webhook-broken: any other webhook that does not work, also one
+# for another kind or namespace, one that fails open, and the conversion
+# webhook of a CustomResourceDefinition. The usual causes are a product that
+# was removed and left its configuration behind, and a caBundle that no
+# longer fits the certificate. The controller connects to each webhook's
+# Service as the API server does and checks the certificate; it sends no
+# request. Detect only: the leftover is deleted, or the certificate renewed,
+# by a human. It waits 10 minutes, so that the first rule can repair a pod.
+#
+# Fault tests: test/fault/webhook_test.go (kind and the k3s lab: a test
+# webhook that fails closed, whose process is frozen; kind: webhooks whose
+# Service is gone, without a ready pod, or with the wrong caBundle).
 apiVersion: kur8io.nlforge.se/v1alpha1
 kind: Check
 metadata:
@@ -62,3 +72,38 @@ spec:
     delay: 1m
     retries: 3
   cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: api-machinery-webhook-broken
+spec:
+  domain: api-machinery
+  interval: 5m
+  for: 10m
+  source:
+    type: Webhooks
+    webhooks:
+      timeout: 10s
+  faultWhen: "!result.ok"
+  evidence:
+    - name: configurations
+      expression: "result.configurations.join(', ')"
+    - name: webhooks
+      expression: "result.webhooks.join(', ')"
+    - name: service
+      expression: result.service
+    - name: error
+      expression: result.error
+    - name: effect
+      expression: >-
+        result.configurations.exists(c, c.startsWith('CustomResourceDefinition/')) ?
+        'objects of this kind cannot be converted between versions; that can also block deleting a namespace' :
+        (result.failClosed ? 'every request that the webhook matches fails' :
+        'requests that the webhook matches go on without it, after a wait')
+    - name: look-at
+      expression: >-
+        result.stage == 'service' ? 'delete the configuration, if its product was removed' :
+        (result.stage == 'endpoints' ? 'the pods of the Service; if the product was removed, delete the configuration' :
+        (result.stage == 'certificate' ? 'what writes the caBundle, such as the cert-manager cainjector' :
+        'the pods of the Service, and NetworkPolicies that keep the control-plane nodes out'))

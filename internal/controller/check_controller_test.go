@@ -515,6 +515,49 @@ var _ = Describe("Check Controller", func() {
 		}).Should(BeFalse())
 	})
 
+	It("aggregates only the objects that where keeps", func() {
+		ns := &corev1.Namespace{Name: "check-aggregate-where"}
+		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
+		for _, name := range []string{"a", "b", "c"} {
+			Expect(k8sClient.Create(ctx, &corev1.ConfigMap{Name: name, Namespace: ns.Name})).To(Succeed())
+		}
+		agg := &kur8iov1alpha1.AggregateTarget{APIVersion: "v1", Kind: "Namespace", Name: ns.Name,
+			Where: "object.metadata.name != 'b' && now > timestamp('2020-01-01T00:00:00Z')"}
+		c := &kur8iov1alpha1.Check{
+			Name: "aggregate-where",
+			Spec: kur8iov1alpha1.CheckSpec{
+				Domain: testDomain,
+				Source: kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourceKubernetes,
+					Kubernetes: &kur8iov1alpha1.KubernetesSource{APIVersion: "v1", Kind: kindCM, Namespace: ns.Name,
+						FieldSelector: "metadata.name!=kube-root-ca.crt", Aggregate: agg}},
+				FaultWhen: "objects.map(o, o.metadata.name).join(',') == 'a,c'",
+			},
+		}
+		Expect(k8sClient.Create(ctx, c)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, c)
+		DeferCleanup(func() {
+			Expect(k8sClient.DeleteAllOf(ctx, &kur8iov1alpha1.Incident{},
+				client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
+		})
+		reconcileCheck(c.Name)
+		Expect(getCheck(c.Name).Status.LastResult).To(Equal(kur8iov1alpha1.CheckFault))
+
+		By("a where that fails on an object is an error, not a pass")
+		c = getCheck(c.Name)
+		c.Spec.Source.Kubernetes.Aggregate.Where = "object.data.state == 'bad'"
+		Expect(k8sClient.Update(ctx, c)).To(Succeed())
+		clk.SetTime(clk.Now().Add(10 * time.Minute))
+		reconcileCheck(c.Name)
+		Expect(getCheck(c.Name).Status.LastResult).To(Equal(kur8iov1alpha1.CheckError))
+
+		By("a where that does not compile is reported")
+		c = getCheck(c.Name)
+		c.Spec.Source.Kubernetes.Aggregate.Where = "objects.size() > 0"
+		Expect(k8sClient.Update(ctx, c)).To(Succeed())
+		reconcileCheck(c.Name)
+		Expect(ready(getCheck(c.Name).Status.Conditions).Message).To(ContainSubstring("aggregate.where"))
+	})
+
 	It("reports a field selector that does not parse, and object in an aggregate", func() {
 		c := &kur8iov1alpha1.Check{
 			Name: "bad-aggregate",

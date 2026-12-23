@@ -100,7 +100,7 @@ var _ = Describe("The sizing and scheduling rules", func() {
 			Expect(i).To(BeNumerically(">=", 0))
 			chk := checks[i]
 			vars := map[string]any{keyObject: object(doc), keyNow: testT0, keyNodeNames: []string{"w1"}, keyInvolved: map[string]any{},
-				"cordonedNodes": append([]string{}, cordoned...), "infraNamespaces": []string{"kube-system"}}
+				keyCordoned: append([]string{}, cordoned...), keyInfra: []string{"kube-system"}}
 			got, err := newEngine().EvalBool(ctx, engine.KindCheckKubernetes, string(chk.Spec.FaultWhen), vars)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got).To(Equal(want != ""))

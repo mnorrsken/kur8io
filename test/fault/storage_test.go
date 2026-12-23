@@ -290,6 +290,45 @@ func TestStorageStuckTerminating(t *testing.T) {
 	}
 }
 
+// TestStorageVolumeDeleteFailing: a volume of a claim that is gone should be
+// deleted, but nobody can. One that is to be kept is no fault.
+func TestStorageVolumeDeleteFailing(t *testing.T) {
+	needTopology(t, "basic")
+	ctx := context.Background()
+	defer dump(t)
+	const check, driver = "storage-pv-delete-failing", "gone.kur8io-fault.example.com"
+	quickCheck(t, check)
+	volume := func(name string, policy corev1.PersistentVolumeReclaimPolicy) {
+		pv := &corev1.PersistentVolume{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Annotations: map[string]string{"pv.kubernetes.io/provisioned-by": driver}},
+			Spec: corev1.PersistentVolumeSpec{
+				AccessModes:                   []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+				StorageClassName:              "kur8io-fault-none",
+				PersistentVolumeReclaimPolicy: policy,
+				Capacity:                      corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Mi")},
+				ClaimRef: &corev1.ObjectReference{Kind: "PersistentVolumeClaim", APIVersion: "v1", Namespace: storageNamespace,
+					Name: "kur8io-fault-gone", UID: "00000000-0000-0000-0000-000000000001"},
+				PersistentVolumeSource: corev1.PersistentVolumeSource{
+					CSI: &corev1.CSIPersistentVolumeSource{Driver: driver, VolumeHandle: name}},
+			},
+		}
+		if err := env.Client.Create(ctx, pv); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = env.Client.Delete(ctx, pv) })
+		eventually(t, name+" released", 2*time.Minute, func() (bool, string) {
+			err := env.Client.Get(ctx, client.ObjectKeyFromObject(pv), pv)
+			return pv.Status.Phase == corev1.VolumeReleased || pv.Status.Phase == corev1.VolumeFailed, fmt.Sprint(pv.Status.Phase, err)
+		})
+	}
+	volume("kur8io-fault-keep", corev1.PersistentVolumeReclaimRetain)
+	volume("kur8io-fault-remove", corev1.PersistentVolumeReclaimDelete)
+	reported(t, check, "", "kur8io-fault-remove", driver, 3*time.Minute)
+	if inc := incidentIn(t, check, "", "kur8io-fault-keep"); inc != nil {
+		t.Fatalf("a volume with the policy Retain was reported: %v", inc.Status.Evidence)
+	}
+}
+
 // quickCopy installs a copy of a check that waits a minute where the check
 // waits an hour, deleted with its incidents at the end of the test.
 func quickCopy(ctx context.Context, t *testing.T, check string) string {

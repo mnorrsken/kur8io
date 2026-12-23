@@ -25,6 +25,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	clocktesting "k8s.io/utils/clock/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -133,7 +134,13 @@ var _ = Describe("The capacity rules", func() {
 			checks, _ := loadRules()
 			i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.Check) bool { return c.Name == check })
 			Expect(i).To(BeNumerically(">=", 0))
-			vars := map[string]any{"objects": pods, keyNow: testT0}
+			items := make([]unstructured.Unstructured, len(pods))
+			for i := range pods {
+				items[i].Object = pods[i].(map[string]any)
+			}
+			objects, err := where(ctx, newEngine(), checks[i].Spec.Source.Kubernetes.Aggregate, items, testT0, map[string]any{})
+			Expect(err).NotTo(HaveOccurred())
+			vars := map[string]any{"objects": objects, keyNow: testT0}
 			got, err := newEngine().EvalBool(ctx, engine.KindCheckAggregate, string(checks[i].Spec.FaultWhen), vars)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got).To(Equal(want))
@@ -150,7 +157,8 @@ var _ = Describe("The capacity rules", func() {
 		Entry("ten recent ones", leftoverCheck, evictedPods(10, time.Hour, replicaSet), false),
 		Entry("failed pods of a Job", leftoverCheck, evictedPods(50, 24*time.Hour, "Job"), false),
 		// The engine's limits hold with as many pods as a check reads.
-		Entry("2000 leftovers", leftoverCheck, evictedPods(2000, 24*time.Hour, replicaSet), true),
+		Entry("5000 leftovers", leftoverCheck, evictedPods(DefaultMaxObjects, 24*time.Hour, replicaSet), true),
+		Entry("5000 evictions", stormCheck, evictedPods(DefaultMaxObjects, 10*time.Minute, replicaSet), true),
 	)
 
 	n := 0

@@ -10,6 +10,12 @@
 # networking-bgp-router-down: no node has a session to a router. That router,
 # or the way to it, is at fault, so it is one incident and no restart.
 #
+# networking-frr-config-not-applied: FRR on a node refuses its
+# configuration, or cannot reload it. It goes on with the old one, or with
+# none after a restart, so the node announces nothing new. Nobody notices
+# until the other nodes stop announcing. Detect only: a restart reads the
+# same configuration again.
+#
 # frr-k8s refreshes its states only about every two minutes, so for a while a
 # state can be old on one node and new on another. The checks wait 5 minutes.
 #
@@ -104,3 +110,29 @@ spec:
         .map(o, o.status.peer)].map(up, objects.filter(s, has(s.status) && has(s.status.bgpStatus) &&
         s.status.bgpStatus != 'Established' && !(s.status.peer in up))
         .map(s, s.status.peer + ' from ' + s.status.node + ' ' + s.status.bgpStatus).join(', ')).join('')
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-frr-config-not-applied
+spec:
+  domain: networking
+  interval: 1m
+  for: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: frrk8s.metallb.io/v1beta1
+      kind: FRRNodeState
+      optional: true
+      nodeName: object.metadata.name
+  # Named after its node. Both are empty until FRR has started.
+  faultWhen: >-
+    object.metadata.name in nodeNames && has(object.status) &&
+    ((has(object.status.lastReloadResult) && !(object.status.lastReloadResult in ['', 'success'])) ||
+    (has(object.status.lastConversionResult) && !(object.status.lastConversionResult in ['', 'success'])))
+  evidence:
+    - name: reload
+      expression: "has(object.status.lastReloadResult) ? object.status.lastReloadResult : ''"
+    - name: conversion
+      expression: "has(object.status.lastConversionResult) ? object.status.lastConversionResult : ''"

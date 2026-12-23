@@ -57,24 +57,19 @@ spec:
         apiVersion: v1
         kind: Namespace
         name: kube-system
-  faultWhen: >-
-    objects.filter(p, has(p.status.reason) && p.status.reason == 'Evicted' && has(p.status.conditions) &&
-      p.status.conditions.exists(c, has(c.lastTransitionTime) && c.lastTransitionTime != null &&
-      now - timestamp(c.lastTransitionTime) < duration('30m'))).size() >= 10
+        where: >-
+          has(object.status.reason) && object.status.reason == 'Evicted' && has(object.status.conditions) &&
+          object.status.conditions.exists(c, has(c.lastTransitionTime) && c.lastTransitionTime != null &&
+          now - timestamp(c.lastTransitionTime) < duration('30m'))
+  faultWhen: objects.size() >= 10
   evidence:
     - name: evicted-in-30m
-      expression: >-
-        string(objects.filter(p, has(p.status.reason) && p.status.reason == 'Evicted' && has(p.status.conditions) &&
-          p.status.conditions.exists(c, has(c.lastTransitionTime) && c.lastTransitionTime != null &&
-          now - timestamp(c.lastTransitionTime) < duration('30m'))).size())
+      expression: "string(objects.size())"
     - name: pods
-      # Cut to the evidence limit.
       expression: >-
-        objects.filter(p, has(p.status.reason) && p.status.reason == 'Evicted' && has(p.status.conditions) &&
-          p.status.conditions.exists(c, has(c.lastTransitionTime) && c.lastTransitionTime != null &&
-          now - timestamp(c.lastTransitionTime) < duration('30m')))
-        .map(p, p.metadata.namespace + '/' + p.metadata.name + ' on ' + (has(p.spec.nodeName) ? p.spec.nodeName : '?'))
-        .join(', ')
+        objects.slice(0, objects.size() < 50 ? objects.size() : 50)
+        .map(p, p.metadata.namespace + '/' + p.metadata.name + ' on ' +
+        (has(p.spec.nodeName) ? p.spec.nodeName : '?')).join(', ')
 ---
 # 70 minutes here and an hour in the action, so that the action always finds
 # the pods the check counted.
@@ -95,21 +90,27 @@ spec:
         apiVersion: v1
         kind: Namespace
         name: kube-system
-  faultWhen: >-
-    objects.filter(p, !has(p.metadata.deletionTimestamp) && has(p.metadata.ownerReferences) &&
-      p.metadata.ownerReferences.exists(o, o.kind == 'ReplicaSet' && has(o.controller) && o.controller) &&
-      now - timestamp(p.metadata.creationTimestamp) > duration('70m') &&
-      (!has(p.status.conditions) || p.status.conditions.all(c, !has(c.lastTransitionTime) ||
-      c.lastTransitionTime == null || now - timestamp(c.lastTransitionTime) > duration('70m')))).size() >= 10
+        where: >-
+          !has(object.metadata.deletionTimestamp) && has(object.metadata.ownerReferences) &&
+          object.metadata.ownerReferences.exists(o, o.kind == 'ReplicaSet' && has(o.controller) && o.controller) &&
+          now - timestamp(object.metadata.creationTimestamp) > duration('70m') &&
+          (!has(object.status.conditions) || object.status.conditions.all(c, !has(c.lastTransitionTime) ||
+          c.lastTransitionTime == null || now - timestamp(c.lastTransitionTime) > duration('70m')))
+  faultWhen: objects.size() >= 10
   evidence:
     - name: failed-pods
       expression: "string(objects.size())"
+    # Of the first 1000, and names of the first 50: enough to see what they
+    # are, and quick with thousands of pods.
     - name: reasons
       expression: >-
-        string(objects.filter(p, has(p.status.reason) && p.status.reason == 'Evicted').size()) + ' evicted, ' +
-        string(objects.filter(p, !has(p.status.reason) || p.status.reason != 'Evicted').size()) + ' other'
+        string(objects.slice(0, objects.size() < 1000 ? objects.size() : 1000)
+        .filter(p, has(p.status.reason) && p.status.reason == 'Evicted').size()) + ' evicted' +
+        (objects.size() > 1000 ? ', of the first 1000' : '')
     - name: pods
-      expression: "objects.map(p, p.metadata.namespace + '/' + p.metadata.name).join(', ')"
+      expression: >-
+        objects.slice(0, objects.size() < 50 ? objects.size() : 50)
+        .map(p, p.metadata.namespace + '/' + p.metadata.name).join(', ')
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
 kind: Runbook

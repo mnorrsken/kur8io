@@ -102,3 +102,14 @@ Reported after an hour in `Terminating`. The evidence names the finalizers that 
 
 Kuratio never removes a finalizer. If you remove the driver's one by hand, the volume can
 stay behind in the backend, with nothing in Kubernetes that points to it.
+
+**A volume that nobody deletes** (`storage-pv-delete-failing`): its claim is gone and its
+policy is `Delete`, but it is still there after 30 minutes. Often the provisioner fails
+each time because the folder or image is already gone, or the provisioner was removed.
+
+```sh
+kubectl describe pv <name>
+```
+
+When the data in the backend is gone too, delete the PersistentVolume. A volume with the
+policy `Retain` waits for you by design and is not reported.

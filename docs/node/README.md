@@ -17,6 +17,7 @@ The kubelet, the container runtime, memory, certificates and cordoned nodes.
 | `node-certificates-expiring` | A certificate on the node expires within 30 days | - | k3s: `node-renew-k3s-agent-certificates` or `node-renew-k3s-server-certificates`. kubeadm: report |
 | `node-kubelet-csr-pending` | A kubelet's certificate request has waited 5 minutes | - | Serving certificate: `node-approve-kubelet-serving-csr`. Else: report |
 | `node-cordoned-too-long` | A node has been cordoned for more than 2 hours | - | report |
+| `node-drain-blocked` | A pod on a cordoned node cannot be evicted, because of a PodDisruptionBudget | 15m | report |
 
 ## Runbooks
 
@@ -48,6 +49,18 @@ has been cordoned. Kuratio never uncordons a node.
 kubectl uncordon <node>
 ```
 
+**`node-drain-blocked`** tells you why `kubectl drain` does not finish: one incident for
+each pod that the API server refuses to evict, with the budget's name. Pods of DaemonSets
+and static pods are left out, as a drain does.
+
+- The budget allows no pod to go. Look at why the other pods are not healthy. With a
+  single pod, run two, or delete it by hand and accept the stop.
+- The pod has more than one budget. The API server always refuses that. Keep one.
+
+Some operators block a drain on purpose for a while: Rook while Ceph recovers,
+CloudNativePG until another instance is primary. Wait for them first. A node that you
+cordoned without wanting to drain it is reported too.
+
 ## Nodes nobody can reach
 
 For headless Raspberry Pis and similar, the
@@ -58,6 +71,6 @@ For headless Raspberry Pis and similar, the
 ## Tests
 
 `kubelet_test.go`, `k3s_test.go`, `runtime_test.go`, `pleg_test.go`,
-`memory_test.go`, `certificates_test.go`, `kubelet_csr_test.go`, `offline_test.go`
-and `maintenance_test.go` in [`test/fault`](../../test/fault). The runbooks that
+`memory_test.go`, `certificates_test.go`, `kubelet_csr_test.go`, `offline_test.go`,
+`maintenance_test.go` and `drain_test.go` in [`test/fault`](../../test/fault). The runbooks that
 restart a k3s server have no such test yet: with one server, that stops the API.
