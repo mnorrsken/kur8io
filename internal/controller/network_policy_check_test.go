@@ -127,9 +127,9 @@ var _ = Describe("NetworkPolicy checks", func() {
 		policy(infraNS, "a-open", networkingv1.NetworkPolicySpec{PolicyTypes: egress, Egress: []networkingv1.NetworkPolicyEgressRule{dnsRule},
 			PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{appLabel: "open"}}})
 		Expect(run("networking-policy-blocks-dns")).To(Equal(map[string]map[string]string{
-			infraNS + "/z-deny-all": {"policies": "z-deny-all", "blocked-pods": infraNS + "/operator", "how-many": "1"}}))
+			infraNS + "/z-deny-all": {"policies": "z-deny-all", keyBlocked: infraNS + "/operator", "how-many": "1"}}))
 		Expect(run("networking-policy-blocks-api")).To(Equal(map[string]map[string]string{
-			infraNS + "/z-deny-all": {"policies": "z-deny-all", "blocked-pods": infraNS + "/operator", "how-many": "1"}}))
+			infraNS + "/z-deny-all": {"policies": "z-deny-all", keyBlocked: infraNS + "/operator", "how-many": "1"}}))
 
 		By("the DNS server lets in its own namespace only")
 		policy(metav1.NamespaceSystem, "dns-in", networkingv1.NetworkPolicySpec{
@@ -137,7 +137,7 @@ var _ = Describe("NetworkPolicy checks", func() {
 			Ingress:     []networkingv1.NetworkPolicyIngressRule{{From: []networkingv1.NetworkPolicyPeer{{PodSelector: &metav1.LabelSelector{}}}}}})
 		got := run("networking-policy-blocks-dns-server")
 		Expect(got).To(HaveKey("kube-system/dns-in"))
-		Expect(got["kube-system/dns-in"]).To(HaveKeyWithValue("blocked-pods",
+		Expect(got["kube-system/dns-in"]).To(HaveKeyWithValue(keyBlocked,
 			appNS+"/app, "+infraNS+"/cache, "+infraNS+"/open, "+infraNS+"/operator"))
 	})
 })

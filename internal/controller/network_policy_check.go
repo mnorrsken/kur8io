@@ -30,7 +30,9 @@ import (
 	discoveryv1 "k8s.io/api/discovery/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -44,18 +46,23 @@ import (
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=list
 // Only to know that they are there: Kuratio does not evaluate them.
 // +kubebuilder:rbac:groups=cilium.io,resources=ciliumnetworkpolicies;ciliumclusterwidenetworkpolicies,verbs=list
-// +kubebuilder:rbac:groups=policy.networking.k8s.io,resources=adminnetworkpolicies;clusternetworkpolicies,verbs=list
+// +kubebuilder:rbac:groups=policy.networking.k8s.io,resources=clusternetworkpolicies,verbs=list
 // +kubebuilder:rbac:groups=crd.projectcalico.org,resources=networkpolicies;globalnetworkpolicies,verbs=list
 
 const (
-	// dnsServiceName is the Service of the cluster's DNS server, in
-	// kube-system.
-	dnsServiceName = "kube-dns"
 	// nodeLocalDNS is where NodeLocal DNSCache listens on each node.
 	nodeLocalDNS = "169.254.20.10"
 	// maxNamed caps the pods named in a result.
 	maxNamed = 10
 )
+
+// dnsServices are where distributions keep the cluster's DNS server; the
+// first that exists counts.
+var dnsServices = []client.ObjectKey{
+	{Namespace: metav1.NamespaceSystem, Name: "kube-dns"},
+	// OKD and OpenShift.
+	{Namespace: "openshift-dns", Name: "dns-default"},
+}
 
 // otherPolicies are kinds that can allow what a NetworkPolicy does not.
 var otherPolicies = []struct {
@@ -64,7 +71,6 @@ var otherPolicies = []struct {
 }{
 	{schema.GroupVersionKind{Group: "cilium.io", Version: "v2", Kind: "CiliumClusterwideNetworkPolicy"}, false},
 	{schema.GroupVersionKind{Group: "cilium.io", Version: "v2", Kind: "CiliumNetworkPolicy"}, true},
-	{schema.GroupVersionKind{Group: "policy.networking.k8s.io", Version: "v1alpha1", Kind: "AdminNetworkPolicy"}, false},
 	{schema.GroupVersionKind{Group: "policy.networking.k8s.io", Version: "v1alpha2", Kind: "ClusterNetworkPolicy"}, false},
 	{schema.GroupVersionKind{Group: "crd.projectcalico.org", Version: "v1", Kind: "GlobalNetworkPolicy"}, false},
 	{schema.GroupVersionKind{Group: "crd.projectcalico.org", Version: "v1", Kind: "NetworkPolicy"}, true},
@@ -73,7 +79,85 @@ var otherPolicies = []struct {
 // blockedPod is a pod whose connection the policies do not allow.
 type blockedPod struct {
 	name     string
-	policies []*networkingv1.NetworkPolicy
+	policies []policyRef
+}
+
+// policyRef is a policy to blame.
+type policyRef struct {
+	kind, namespace, name string
+	// all: it selects all pods of its namespace.
+	all bool
+}
+
+const (
+	kindNetworkPolicy  = "NetworkPolicy"
+	kindAdminPolicy    = "AdminNetworkPolicy"
+	kindBaselinePolicy = "BaselineAdminNetworkPolicy"
+)
+
+// tiers are the cluster-wide policies around the NetworkPolicies: the admin
+// ones decide before them, the baseline for pods that they do not limit.
+type tiers struct {
+	admin, baseline []netpol.AdminPolicy
+}
+
+func (t tiers) empty() bool { return len(t.admin)+len(t.baseline) == 0 }
+
+// blame returns the policies that keep pod from a connection with other, or
+// nothing if they allow it. by are the NetworkPolicies that limit the pod in
+// this direction, and allowed is what they say.
+func (t tiers) blame(dir networkingv1.PolicyType, pod, other netpol.Peer, port netpol.Port,
+	by []*networkingv1.NetworkPolicy, allowed bool) []policyRef {
+	verdict, p := netpol.AdminVerdict(t.admin, dir, pod, other, port)
+	if verdict == netpol.Denied {
+		return []policyRef{{kind: kindAdminPolicy, name: p.Name}}
+	}
+	if verdict != netpol.NoVerdict {
+		return nil
+	}
+	if len(by) > 0 {
+		if allowed {
+			return nil
+		}
+		out := make([]policyRef, len(by))
+		for i, p := range by {
+			out[i] = policyRef{kind: kindNetworkPolicy, namespace: p.Namespace, name: p.Name, all: selectsAll(p)}
+		}
+		return out
+	}
+	if verdict, p = netpol.AdminVerdict(t.baseline, dir, pod, other, port); verdict == netpol.Denied {
+		return []policyRef{{kind: kindBaselinePolicy, name: p.Name}}
+	}
+	return nil
+}
+
+// readTiers reads the cluster-wide policies; none where the API server does
+// not serve them.
+func (r *CheckReconciler) readTiers(ctx context.Context) (tiers, error) {
+	var t tiers
+	for kind, into := range map[string]*[]netpol.AdminPolicy{kindAdminPolicy: &t.admin, kindBaselinePolicy: &t.baseline} {
+		gvk := schema.GroupVersionKind{Group: "policy.networking.k8s.io", Version: "v1alpha1", Kind: kind}
+		if _, err := r.RESTMapper.RESTMapping(gvk.GroupKind(), gvk.Version); notServed(err) {
+			continue
+		} else if err != nil {
+			return t, fmt.Errorf("looking for %s: %w", kind, err)
+		}
+		list := &unstructured.UnstructuredList{}
+		list.SetGroupVersionKind(gvk.GroupVersion().WithKind(kind + "List"))
+		if err := r.APIReader.List(ctx, list); notServed(err) {
+			continue
+		} else if err != nil {
+			return t, fmt.Errorf("listing %s: %w", kind, err)
+		}
+		for i := range list.Items {
+			var p netpol.AdminPolicy
+			if err := runtime.DefaultUnstructuredConverter.FromUnstructured(list.Items[i].Object, &p); err != nil {
+				return t, fmt.Errorf("reading %s %s: %w", kind, list.Items[i].GetName(), err)
+			}
+			*into = append(*into, p)
+		}
+	}
+	return t, nil
 }
 
 // runNetworkPolicy looks for traffic of the source's flow that no policy
@@ -84,15 +168,19 @@ func (r *CheckReconciler) runNetworkPolicy(ctx context.Context, chk *kur8iov1alp
 	if err != nil {
 		return kur8iov1alpha1.CheckError, err
 	}
+	t, err := r.readTiers(ctx)
+	if err != nil {
+		return kur8iov1alpha1.CheckError, err
+	}
 	flow := chk.Spec.Source.NetworkPolicy.Flow
 	var blocked []blockedPod
 	switch flow {
 	case kur8iov1alpha1.FlowDNS:
-		blocked, err = r.blockedFromDNS(ctx, incident.InfraNamespaces(pol, r.Namespace))
+		blocked, err = r.blockedFromDNS(ctx, t, incident.InfraNamespaces(pol, r.Namespace))
 	case kur8iov1alpha1.FlowAPI:
-		blocked, err = r.blockedFromAPI(ctx, incident.InfraNamespaces(pol, r.Namespace))
+		blocked, err = r.blockedFromAPI(ctx, t, incident.InfraNamespaces(pol, r.Namespace))
 	case kur8iov1alpha1.FlowDNSServer:
-		blocked, err = r.blockedAtDNSServer(ctx)
+		blocked, err = r.blockedAtDNSServer(ctx, t)
 	default:
 		err = fmt.Errorf("unknown flow %q", flow)
 	}
@@ -129,23 +217,22 @@ func byPolicy(blocked []blockedPod) []policyResult {
 	type group struct {
 		names, pods []string
 	}
-	groups := map[client.ObjectKey]*group{}
+	groups := map[policyRef]*group{}
 	for _, b := range blocked {
-		first := slices.MinFunc(b.policies, func(a, b *networkingv1.NetworkPolicy) int {
-			if x, y := selectsAll(a), selectsAll(b); x != y {
-				if x {
+		key := slices.MinFunc(b.policies, func(a, b policyRef) int {
+			if a.all != b.all {
+				if a.all {
 					return -1
 				}
 				return 1
 			}
-			return cmp.Compare(a.Name, b.Name)
+			return cmp.Compare(a.name, b.name)
 		})
-		key := client.ObjectKeyFromObject(first)
 		if groups[key] == nil {
 			groups[key] = &group{}
 		}
 		for _, p := range b.policies {
-			groups[key].names = append(groups[key].names, p.Name)
+			groups[key].names = append(groups[key].names, p.name)
 		}
 		groups[key].pods = append(groups[key].pods, b.name)
 	}
@@ -154,13 +241,14 @@ func byPolicy(blocked []blockedPod) []policyResult {
 		slices.Sort(g.names)
 		slices.Sort(g.pods)
 		out = append(out, policyResult{
-			target: kur8iov1alpha1.Target{Kind: "NetworkPolicy", Namespace: key.Namespace, Name: key.Name},
+			target: kur8iov1alpha1.Target{Kind: key.kind, Namespace: key.namespace, Name: key.name},
 			values: map[string]any{"policies": slices.Compact(g.names), "podCount": int64(len(g.pods)),
 				"pods": g.pods[:min(len(g.pods), maxNamed)]},
 		})
 	}
 	slices.SortFunc(out, func(a, b policyResult) int {
-		return cmp.Or(cmp.Compare(a.target.Namespace, b.target.Namespace), cmp.Compare(a.target.Name, b.target.Name))
+		return cmp.Or(cmp.Compare(a.target.Namespace, b.target.Namespace), cmp.Compare(a.target.Name, b.target.Name),
+			cmp.Compare(a.target.Kind, b.target.Kind))
 	})
 	return out
 }
@@ -175,18 +263,25 @@ func onPodNetwork(p *corev1.Pod) bool {
 	return !p.Spec.HostNetwork && p.DeletionTimestamp == nil && p.Status.Phase == corev1.PodRunning
 }
 
-// limited calls each for the pods in the namespaces whose outgoing traffic is
-// limited, with the policies that do so. A pod that a policy selects by its
+// limited calls each for the pods in the namespaces whose outgoing traffic may
+// be limited, with the NetworkPolicies that do so: only for pods that have
+// some, or for all if there are cluster-wide policies. A pod that a policy selects by its
 // labels and lets connect to nothing at all is left out: that is on purpose.
-func (r *CheckReconciler) limited(ctx context.Context, namespaces []string,
-	each func(*corev1.Pod, []*networkingv1.NetworkPolicy)) error {
+func (r *CheckReconciler) limited(ctx context.Context, t tiers, namespaces []string,
+	each func(netpol.Peer, []*networkingv1.NetworkPolicy)) error {
 	for _, ns := range namespaces {
 		var policies networkingv1.NetworkPolicyList
 		if err := r.APIReader.List(ctx, &policies, client.InNamespace(ns)); err != nil {
 			return fmt.Errorf("listing the NetworkPolicies in %s: %w", ns, err)
 		}
-		if len(policies.Items) == 0 {
+		if len(policies.Items) == 0 && t.empty() {
 			continue
+		}
+		var namespace corev1.Namespace
+		if !t.empty() {
+			if err := r.APIReader.Get(ctx, client.ObjectKey{Name: ns}, &namespace); client.IgnoreNotFound(err) != nil {
+				return fmt.Errorf("reading namespace %s: %w", ns, err)
+			}
 		}
 		var pods corev1.PodList
 		if err := r.APIReader.List(ctx, &pods, client.InNamespace(ns)); err != nil {
@@ -200,8 +295,8 @@ func (r *CheckReconciler) limited(ctx context.Context, namespaces []string,
 			by := netpol.Isolating(policies.Items, pod, networkingv1.PolicyTypeEgress)
 			locked := !slices.ContainsFunc(by, func(p *networkingv1.NetworkPolicy) bool { return len(p.Spec.Egress) > 0 }) &&
 				slices.ContainsFunc(by, func(p *networkingv1.NetworkPolicy) bool { return !selectsAll(p) })
-			if len(by) > 0 && !locked {
-				each(pod, by)
+			if !locked && (len(by) > 0 || !t.empty()) {
+				each(netpol.Peer{Pod: pod, Namespace: namespace.Labels}, by)
 			}
 		}
 	}
@@ -218,27 +313,28 @@ func usesClusterDNS(p *corev1.Pod) bool {
 func (r *CheckReconciler) dnsServers(ctx context.Context) ([]netpol.Peer, netpol.Port, error) {
 	port := netpol.Port{Protocol: corev1.ProtocolUDP, Numbers: []int32{53}}
 	var svc corev1.Service
-	key := client.ObjectKey{Namespace: metav1.NamespaceSystem, Name: dnsServiceName}
-	if err := r.APIReader.Get(ctx, key, &svc); err != nil {
-		if client.IgnoreNotFound(err) == nil {
-			return nil, port, nil
+	for _, key := range dnsServices {
+		err := r.APIReader.Get(ctx, key, &svc)
+		if err == nil {
+			break
+		} else if client.IgnoreNotFound(err) != nil {
+			return nil, port, fmt.Errorf("reading the DNS Service: %w", err)
 		}
-		return nil, port, fmt.Errorf("reading the DNS Service: %w", err)
 	}
 	if len(svc.Spec.Selector) == 0 {
 		return nil, port, nil
 	}
 	for _, p := range svc.Spec.Ports {
 		if p.Protocol == corev1.ProtocolUDP && p.TargetPort.IntVal != 0 {
-			port.Numbers = append(port.Numbers, p.TargetPort.IntVal)
+			port.Listen = append(port.Listen, p.TargetPort.IntVal)
 		}
 	}
 	var ns corev1.Namespace
-	if err := r.APIReader.Get(ctx, client.ObjectKey{Name: metav1.NamespaceSystem}, &ns); err != nil {
+	if err := r.APIReader.Get(ctx, client.ObjectKey{Name: svc.Namespace}, &ns); err != nil {
 		return nil, port, fmt.Errorf("reading the namespace of the DNS Service: %w", err)
 	}
 	var pods corev1.PodList
-	if err := r.APIReader.List(ctx, &pods, client.InNamespace(metav1.NamespaceSystem),
+	if err := r.APIReader.List(ctx, &pods, client.InNamespace(svc.Namespace),
 		client.MatchingLabelsSelector{Selector: labels.SelectorFromSet(svc.Spec.Selector)}); err != nil {
 		return nil, port, fmt.Errorf("listing the DNS pods: %w", err)
 	}
@@ -247,8 +343,19 @@ func (r *CheckReconciler) dnsServers(ctx context.Context) ([]netpol.Peer, netpol
 		if p := &pods.Items[i]; onPodNetwork(p) {
 			ips := addresses(append(svc.Spec.ClusterIPs, svc.Spec.ClusterIP, p.Status.PodIP, nodeLocalDNS)...)
 			out = append(out, netpol.Peer{Pod: p, Namespace: ns.Labels, IPs: ips})
+			// OKD's Service names the port of its pods.
+			for _, sp := range svc.Spec.Ports {
+				if n := netpol.NamedPort(p, sp.TargetPort.StrVal, corev1.ProtocolUDP); sp.Protocol == corev1.ProtocolUDP &&
+					n != 0 && !slices.Contains(port.Listen, n) {
+					port.Listen = append(port.Listen, n)
+				}
+			}
 		}
 	}
+	if len(port.Listen) == 0 {
+		port.Listen = port.Numbers
+	}
+	port.Numbers = append(port.Numbers, port.Listen...)
 	return out, port, nil
 }
 
@@ -264,23 +371,32 @@ func addresses(in ...string) []netip.Addr {
 
 // blockedFromDNS returns the pods in the namespaces that may not ask any DNS
 // server.
-func (r *CheckReconciler) blockedFromDNS(ctx context.Context, namespaces []string) ([]blockedPod, error) {
+func (r *CheckReconciler) blockedFromDNS(ctx context.Context, t tiers, namespaces []string) ([]blockedPod, error) {
 	servers, port, err := r.dnsServers(ctx)
 	if err != nil || len(servers) == 0 {
 		return nil, err
 	}
 	var out []blockedPod
-	err = r.limited(ctx, namespaces, func(pod *corev1.Pod, by []*networkingv1.NetworkPolicy) {
-		if usesClusterDNS(pod) && !slices.ContainsFunc(servers, func(s netpol.Peer) bool { return netpol.EgressAllowed(by, s, port) }) {
-			out = append(out, blockedPod{name: pod.Namespace + "/" + pod.Name, policies: by})
+	err = r.limited(ctx, t, namespaces, func(pod netpol.Peer, by []*networkingv1.NetworkPolicy) {
+		if !usesClusterDNS(pod.Pod) {
+			return
 		}
+		// One server that the pod can reach is enough.
+		var blame []policyRef
+		for _, s := range servers {
+			blame = t.blame(networkingv1.PolicyTypeEgress, pod, s, port, by, netpol.EgressAllowed(by, s, port))
+			if len(blame) == 0 {
+				return
+			}
+		}
+		out = append(out, blockedPod{name: pod.Pod.Namespace + "/" + pod.Pod.Name, policies: blame})
 	})
 	return out, err
 }
 
 // blockedFromAPI returns the pods in the namespaces that use the API but may
 // not connect to any API server.
-func (r *CheckReconciler) blockedFromAPI(ctx context.Context, namespaces []string) ([]blockedPod, error) {
+func (r *CheckReconciler) blockedFromAPI(ctx context.Context, t tiers, namespaces []string) ([]blockedPod, error) {
 	var svc corev1.Service
 	key := client.ObjectKey{Namespace: metav1.NamespaceDefault, Name: "kubernetes"}
 	if err := r.APIReader.Get(ctx, key, &svc); err != nil {
@@ -299,6 +415,7 @@ func (r *CheckReconciler) blockedFromAPI(ctx context.Context, namespaces []strin
 		for _, p := range s.Ports {
 			if p.Port != nil {
 				port.Numbers = append(port.Numbers, *p.Port)
+				port.Listen = append(port.Listen, *p.Port)
 			}
 		}
 		for _, e := range s.Endpoints {
@@ -309,9 +426,13 @@ func (r *CheckReconciler) blockedFromAPI(ctx context.Context, namespaces []strin
 		return nil, errors.New("the API's Service has no address")
 	}
 	var out []blockedPod
-	err := r.limited(ctx, namespaces, func(pod *corev1.Pod, by []*networkingv1.NetworkPolicy) {
-		if usesAPI(pod) && !netpol.EgressAllowed(by, api, port) {
-			out = append(out, blockedPod{name: pod.Namespace + "/" + pod.Name, policies: by})
+	err := r.limited(ctx, t, namespaces, func(pod netpol.Peer, by []*networkingv1.NetworkPolicy) {
+		if !usesAPI(pod.Pod) {
+			return
+		}
+		blame := t.blame(networkingv1.PolicyTypeEgress, pod, api, port, by, netpol.EgressAllowed(by, api, port))
+		if len(blame) > 0 {
+			out = append(out, blockedPod{name: pod.Pod.Namespace + "/" + pod.Pod.Name, policies: blame})
 		}
 	})
 	return out, err
@@ -331,18 +452,18 @@ func usesAPI(p *corev1.Pod) bool {
 
 // blockedAtDNSServer returns the pods of the whole cluster that no DNS server
 // lets in.
-func (r *CheckReconciler) blockedAtDNSServer(ctx context.Context) ([]blockedPod, error) {
+func (r *CheckReconciler) blockedAtDNSServer(ctx context.Context, t tiers) ([]blockedPod, error) {
 	servers, port, err := r.dnsServers(ctx)
 	if err != nil || len(servers) == 0 {
 		return nil, err
 	}
 	var policies networkingv1.NetworkPolicyList
-	if err := r.APIReader.List(ctx, &policies, client.InNamespace(metav1.NamespaceSystem)); err != nil {
+	if err := r.APIReader.List(ctx, &policies, client.InNamespace(servers[0].Pod.Namespace)); err != nil {
 		return nil, fmt.Errorf("listing the NetworkPolicies of the DNS server: %w", err)
 	}
 	by := make([][]*networkingv1.NetworkPolicy, len(servers))
 	for i, s := range servers {
-		if by[i] = netpol.Isolating(policies.Items, s.Pod, networkingv1.PolicyTypeIngress); len(by[i]) == 0 {
+		if by[i] = netpol.Isolating(policies.Items, s.Pod, networkingv1.PolicyTypeIngress); len(by[i]) == 0 && t.empty() {
 			return nil, nil
 		}
 	}
@@ -367,12 +488,16 @@ func (r *CheckReconciler) blockedAtDNSServer(ctx context.Context) ([]blockedPod,
 				continue
 			}
 			from := netpol.Peer{Pod: pod, Namespace: nsLabels[pod.Namespace], IPs: addresses(pod.Status.PodIP)}
-			allowed := false
-			for i, s := range servers {
-				allowed = allowed || netpol.IngressAllowed(by[i], s.Pod, from, port)
+			var blame []policyRef
+			for i, s := range slices.Backward(servers) {
+				blame = t.blame(networkingv1.PolicyTypeIngress, s, from, port, by[i],
+					netpol.IngressAllowed(by[i], s.Pod, from, port))
+				if len(blame) == 0 {
+					break
+				}
 			}
-			if !allowed {
-				out = append(out, blockedPod{name: pod.Namespace + "/" + pod.Name, policies: by[0]})
+			if len(blame) > 0 {
+				out = append(out, blockedPod{name: pod.Namespace + "/" + pod.Name, policies: blame})
 			}
 		}
 		if pods.Continue == "" {
@@ -411,6 +536,6 @@ func (r *CheckReconciler) withoutOtherPolicies(ctx context.Context, blocked []bl
 	}
 	return slices.DeleteFunc(blocked, func(b blockedPod) bool {
 		ns, _, _ := strings.Cut(b.name, "/")
-		return known[ns] || known[b.policies[0].Namespace]
+		return known[ns] || known[b.policies[0].namespace]
 	}), nil
 }

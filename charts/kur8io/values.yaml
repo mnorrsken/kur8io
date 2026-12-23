@@ -234,12 +234,23 @@ plugins:
     metrics: 127.0.0.1:9962
   ovn:
     # OVN-Kubernetes on OKD and OpenShift. Reads ovnkube-node's metrics on
-    # the node's loopback address; needs no API access.
+    # the node's loopback address, the node's northbound database, and pods,
+    # namespaces and EgressIPs from the API.
     enabled: false
     # Where ovnkube-node serves its own metrics and the OVN daemons', plain
     # HTTP.
     ovnkubeMetrics: 127.0.0.1:29103
     ovnMetrics: 127.0.0.1:29105
+    # Where the node keeps ovnnb_db.sock and Multus' socket/multus.sock.
+    databaseDir: /run/ovn-ic
+    multusDir: /run/multus
+    # More than the other node plugins: it lists pods.
+    resources:
+      requests:
+        cpu: 5m
+        memory: 32Mi
+      limits:
+        memory: 256Mi
   priorityClassName: system-node-critical
   tolerations:
     - operator: Exists

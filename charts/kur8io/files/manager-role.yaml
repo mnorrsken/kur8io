@@ -162,6 +162,20 @@ rules:
   - list
   - watch
 - apiGroups:
+  - k8s.ovn.org
+  resources:
+  - adminpolicybasedexternalroutes
+  - clusteruserdefinednetworks
+  - egressfirewalls
+  - egressips
+  - egressqoses
+  - egressservices
+  - userdefinednetworks
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
   - kur8io.nlforge.se
   resources:
   - checks
@@ -237,9 +251,25 @@ rules:
   - policy.networking.k8s.io
   resources:
   - adminnetworkpolicies
+  - baselineadminnetworkpolicies
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - policy.networking.k8s.io
+  resources:
   - clusternetworkpolicies
   verbs:
   - list
+- apiGroups:
+  - route.openshift.io
+  resources:
+  - routes
+  verbs:
+  - get
+  - list
+  - watch
 - apiGroups:
   - storage.k8s.io
   resources:

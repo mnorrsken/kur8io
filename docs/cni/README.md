@@ -6,6 +6,7 @@ reach each other's pods.
 - [Flannel](flannel.md)
 - [Cilium](cilium.md)
 - [OVN-Kubernetes](ovn-kubernetes.md) (OKD, OpenShift)
+- [Multus](multus.md)
 
 The checks on this page need no plugin and work for any CNI. Flannel, Cilium and
 OVN-Kubernetes have more, in their own pages. For Calico and others only this page applies, and most
@@ -57,6 +58,7 @@ When a CNI comes back, most pods start by themselves on the next try. Some stay 
 because the kubelet waits longer after each failure. `cni-recreate-stuck-pod` deletes
 such a pod, but only if:
 
+- it is not stuck because of a [Multus network it cannot have](multus.md);
 - a controller owns it, so a new one is made;
 - the node has no other open `cni` incident, so the network works again;
 - the pod is still `Pending` and no container has started.
@@ -89,5 +91,5 @@ ls -l /etc/cni/net.d      # k3s with Flannel: /var/lib/rancher/k3s/agent/etc/cni
 
 ## Tests
 
-`cni_test.go`, `cni_rule_test.go`, `cni_plugins_test.go` and `ovn_test.go` in
-[`test/fault`](../../test/fault).
+`cni_test.go`, `cni_rule_test.go`, `cni_plugins_test.go`, `ovn_test.go` and
+`openshift_test.go` in [`test/fault`](../../test/fault).

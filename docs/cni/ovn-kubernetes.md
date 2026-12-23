@@ -7,7 +7,10 @@ Tested on OKD 5.0 with one node.
 Kuratio does not support OKD as a distribution yet. Its rules for the control plane, etcd,
 DNS and certificates expect kubeadm or k3s, and some report faults on OKD that are none
 (such as `control-plane-no-leader`). On OKD, put only the domain `cni` in `suggest` or
-`enforce`, and leave the rest in `observe`.
+`enforce`, and also [`networking`](../networking/README.md) if you like. Leave the rest in
+`observe`.
+
+EgressIPs have a page of their own: [EgressIPs](../networking/egress-ip.md).
 
 ## Checks
 
@@ -15,6 +18,7 @@ DNS and certificates expect kubeadm or k3s, and some report faults on OKD that a
 | --- | --- | --- | --- |
 | `cni-ovn-node-health` | A part of `ovnkube-node` hangs or lost its database (needs the plugin) | 3m | `cni-restart-ovnkube-node` |
 | `cni-ovn-node-not-ready` | An `ovnkube-node` pod runs but is not ready | 5m | `cni-restart-ovnkube-node-not-ready` |
+| `cni-ovn-ports-out-of-sync` | OVN has no port for a pod that runs on the node, or one for a pod that is gone (needs the plugin) | 5m | `cni-restart-ovnkube-node-ports` |
 | `cni-ovn-control-plane-no-leader` | Nobody renewed the control plane's Lease for 5 minutes | 1m | `cni-restart-ovnkube-control-plane` |
 | `cni-ovn-vswitchd-down` | `ovs-vswitchd.service` is not active on the node | 1m | report |
 | `cni-ovn-ovsdb-down` | `ovsdb-server.service` is not active on the node | 1m | report |
@@ -25,9 +29,10 @@ DNS and certificates expect kubeadm or k3s, and some report faults on OKD that a
 | --- | --- | --- | --- | --- |
 | `cni-restart-ovnkube-node` | Deletes the node's `ovnkube-node` pod | high | 30m | no |
 | `cni-restart-ovnkube-node-not-ready` | Deletes that one pod | high | 30m | no |
+| `cni-restart-ovnkube-node-ports` | Deletes the node's `ovnkube-node` pod | high | 1h | no |
 | `cni-restart-ovnkube-control-plane` | Deletes the control-plane pods, one at a time | high | 1h | no |
 
-All three wait for approval. What a restart of `ovnkube-node` did on our test node, which
+All of them wait for approval. What a restart of `ovnkube-node` did on our test node, which
 stayed Ready:
 
 - **Running pods** kept their traffic to other pods, Services and the API, and from
@@ -35,7 +40,7 @@ stayed Ready:
 - **New pods** got no network until OVN's CNI file was back, after about 7 seconds. The
   `ovnkube-node` pod was fully ready after about 40.
 
-The two `ovnkube-node` runbooks do nothing while OVS is down on that node: a restart does
+The `ovnkube-node` runbooks do nothing while OVS is down on that node: a restart does
 not help then.
 
 ## Turn on the plugin
@@ -52,9 +57,16 @@ spec:
     - name: ovn
 ```
 
-It has one check and no actions. It reads the metrics that `ovnkube-node` serves on the
-node itself (`127.0.0.1:29103` and `127.0.0.1:29105`, values `plugins.ovn.ovnkubeMetrics`
-and `plugins.ovn.ovnMetrics`) and does not use the API.
+It has four probes and no actions. It reads:
+
+- the metrics that `ovnkube-node` serves on the node itself (`127.0.0.1:29103` and
+  `127.0.0.1:29105`, values `plugins.ovn.ovnkubeMetrics` and `plugins.ovn.ovnMetrics`);
+- the node's northbound database, `ovnnb_db.sock` in `/run/ovn-ic`
+  (`plugins.ovn.databaseDir`). The socket would also take changes; the plugin only sends
+  `select`;
+- the health of the node's Multus daemon, on its socket in `/run/multus`
+  (`plugins.ovn.multusDir`), see [Multus](multus.md);
+- pods, namespaces, its Node and EgressIPs from the API.
 
 The plugin is the only way to see a hung `northd`, `ovn-controller` or `ovnkube`. Their
 containers have no liveness probe, so the pod looks fine and nobody restarts it. If a new
@@ -107,13 +119,21 @@ kubectl -n openshift-ovn-kubernetes get pods -o wide
 kubectl -n openshift-ovn-kubernetes logs <ovnkube-node pod> -c northd --tail=50
 ```
 
+**Ports out of sync after a restart.** Compare them by hand. The ports of pods are called
+`<namespace>_<pod>`:
+
+```sh
+kubectl -n openshift-ovn-kubernetes exec <ovnkube-node pod> -c nbdb -- ovn-nbctl lsp-list <node>
+```
+
 **`node-network-not-ready` on OKD.** Nothing is restarted for it. The kubelet's CNI
-configuration comes from Multus, so look there too (namespace `openshift-multus`).
+configuration comes from Multus, so look there too (namespace `openshift-multus`, see
+[Multus](multus.md)).
 
 **Not found:** nodes that cannot reach each other. OVN-Kubernetes needs UDP port 6081
 between the nodes.
 
 ## Tests
 
-`ovn_test.go` in [`test/fault`](../../test/fault), on an OKD lab VM
+`ovn_test.go` and `openshift_test.go` in [`test/fault`](../../test/fault), on an OKD lab VM
 (`make test-fault-okd`).

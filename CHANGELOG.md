@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Added
+- **EgressIPs that do not work** (OKD, OpenShift) — the pods' traffic then leaves with the address of their node, and nothing in the cluster fails. Reported: an EgressIP that no node holds, with OVN-Kubernetes' reason, one that is held only in part, and an EgressService without a node. With the OVN plugin also the case that the status hides: the EgressIP is assigned, but OVN's database on a node does not have it for a pod. The runbook `networking-restart-ovnkube-node-egressip` restarts the node's `ovnkube-node` pod, high risk, with approval. New probe `EgressIP`.
+- **AdminNetworkPolicy** — the checks for policies that block DNS or the API evaluate AdminNetworkPolicies and the BaselineAdminNetworkPolicy, and name them. Before, one such policy turned these checks off for the whole cluster. They also find the DNS server of OKD and OpenShift.
+- **Multus** (OKD, OpenShift) — in `enforce`, a Multus daemon that hangs is restarted (needs the OVN plugin; new probe `Multus`). A pod that asks for a network that does not exist, or that it may not use, is reported.
+- **More for OKD and OpenShift** — with the OVN plugin: a pod without a port in OVN, or a port without a pod (new probe `LogicalPorts`), repaired with approval. Reported only: router pods that are not ready, Routes that a router refuses, and AdminNetworkPolicies, EgressFirewalls, EgressQoS, external routes and UserDefinedNetworks that OVN-Kubernetes takes but does not enforce.
+
+### Changed
+- **The OVN plugin reads more** — the node's northbound database, the socket of Multus, and pods, namespaces, Nodes and EgressIPs from the API. It had no API access before. Values `plugins.ovn.databaseDir` and `plugins.ovn.multusDir`.
+- **The controller may read** OVN-Kubernetes' objects, (Baseline)AdminNetworkPolicies and OpenShift Routes.
+- **`cni-recreate-stuck-pod` leaves pods alone that wait for a Multus network they cannot have** — a new pod would ask for the same.
+
 ## [0.8.0] - 2026-12-23
 
 > The full fault-injection suites were **not run** for this release. The tests of the new domain `networking` and of the Cilium plugin pass on kind; the older suites (basic, three control planes, k3s lab) were not run with the changed agent.

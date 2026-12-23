@@ -49,6 +49,9 @@ type Peer struct {
 type Port struct {
 	Protocol corev1.Protocol
 	Numbers  []int32
+	// Listen are the ports of the pods, or API servers, themselves: what
+	// admin policies are compared with.
+	Listen []int32
 }
 
 // Isolating returns the policies that limit the pod's traffic in one

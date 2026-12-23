@@ -14,9 +14,10 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package ovn is the OVN-Kubernetes plugin: it reads the metrics that
+// Package ovn is the OVN-Kubernetes plugin. It reads the metrics that
 // ovnkube-node serves on its node's loopback address and says whether the
-// node's OVN daemons work. It reads only, and needs no API access.
+// node's OVN daemons work. It also compares what the API says about pods and
+// EgressIPs with what the node's northbound database has. It reads only.
 package ovn
 
 import (
@@ -32,6 +33,8 @@ import (
 	dto "github.com/prometheus/client_model/go"
 	"github.com/prometheus/common/expfmt"
 	"github.com/prometheus/common/model"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
 
 	"github.com/mnorrsken/kur8io/pkg/plugin/sdk"
 )
@@ -77,10 +80,22 @@ const (
 
 const northdActive = "active"
 
-// Plugin reads one node's ovnkube-node metrics.
+// Plugin looks at OVN-Kubernetes on one node.
 type Plugin struct {
 	// OVNKubeAddress and OVNAddress are host:port.
 	OVNKubeAddress, OVNAddress string
+	// Node is the node's name.
+	Node string
+	// Northbound is the socket of the node's northbound database.
+	Northbound string
+	// MultusSocket is the socket of the node's Multus daemon.
+	MultusSocket string
+	// Kube and Dynamic are nil without API access; only NodeHealth works then.
+	Kube    kubernetes.Interface
+	Dynamic dynamic.Interface
+	// Recheck is how long after a difference between the API and the database
+	// both are read again.
+	Recheck time.Duration
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 }
@@ -94,6 +109,22 @@ func (p *Plugin) SDK(version string) *sdk.Plugin {
 			"ovn-controller is connected to it. Values: reachable, nbAgeSeconds, sbLagSeconds, " +
 			"controllerConnected, northdStatus, problems.",
 		Run: p.nodeHealth,
+	}, {
+		Name: "EgressIP",
+		Description: "Whether the node's northbound database has what the assigned EgressIPs need: a policy for each pod " +
+			"on this node, and an address translation for each pod that leaves through this node. Values: checked, " +
+			"podCount, pods, egressIPs, missing, nodeAddressCount (pods whose traffic leaves with the node's address).",
+		Run: p.egressIPProbe,
+	}, {
+		Name: "LogicalPorts",
+		Description: "Whether the node's northbound database has a port for each running pod on this node, and none for " +
+			"a pod that is gone. Values: checked, missingCount, missing, staleCount, stale.",
+		Run: p.ports,
+	}, {
+		Name: "Multus",
+		Description: "Whether the node's Multus daemon answers on its socket. New pods wait for it. Values: installed; " +
+			"false when the node has no such socket.",
+		Run: p.multus,
 	}}}
 }
 

@@ -103,7 +103,8 @@ bounded, redacted evidence bundle and a notification; then a human acts.
 - PVC expansion: +50% (min 1Gi) to a Policy cap (none by default) or max-size annotation;
   opt-out annotation; past the cap with approval. CSI, low risk: restart not-ready driver pods
   (node pods too), delete a VolumeAttachment of a Node gone 10 min, restart a stuck provisioner.
-- Networking (2026-12-22): only what the user's cluster runs; no egress IPs, Multus or OVN database checks yet. Agents
+- Networking (2026-12-22): only what the user's cluster runs. OpenShift (2026-12-23): EgressIP, Multus, AdminNetworkPolicy and
+  the OVN database; the OVN plugin sends that database only `select`. Agents
   test the node network to each other (one host port, no new pods). BGP: restart a node's routing pod only when it has no
   session left and other nodes do. Stale conntrack entries: UDP to a gone pod only, low risk.
 - Capacity: unused images go automatically only after 24h without a container, largest first, until the

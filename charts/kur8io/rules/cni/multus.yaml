@@ -1,0 +1,82 @@
+# Built-in rules for Multus, which gives pods more than one network.
+#
+# cni-multus-not-answering: the node's Multus daemon does not answer (needs the
+# OVN plugin). On OKD and OpenShift every new pod waits for it, and the daemon
+# has no liveness or readiness probe there. Restart it, low risk: running pods
+# do not use it, and new ones get no network already.
+#
+# cni-multus-attachment-refused: a pod asks for a network that does not exist,
+# that it may not use, or that Multus cannot read. Only reported: the pod's
+# annotation or the missing NetworkAttachmentDefinition is the owner's to fix,
+# and the kubelet then starts the pod by itself.
+#
+# Fault tests: test/fault/openshift_test.go (OKD lab, make test-fault-okd).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: cni-multus-not-answering
+spec:
+  domain: cni
+  interval: 30s
+  for: 2m
+  source:
+    type: Plugin
+    plugin:
+      plugin: ovn
+      probe: Multus
+  faultWhen: "!result.ok"
+  evidence:
+    - name: error
+      expression: result.error
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: cni-restart-multus
+spec:
+  domain: cni
+  diagnosis:
+    name: multus-daemon-hangs
+    checks: [cni-multus-not-answering]
+  risk: low
+  steps:
+    - name: restart-pod
+      action:
+        type: RestartPod
+        restartPod:
+          namespace: openshift-multus
+          labelSelector:
+            matchLabels:
+              app: multus
+      timeout: 3m
+  verification:
+    delay: 1m
+    retries: 3
+  cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: cni-multus-attachment-refused
+spec:
+  domain: cni
+  interval: 1m
+  for: 2m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Event
+      fieldSelector: reason=FailedCreatePodSandBox,involvedObject.kind=Pod
+      involvedObject: true
+  faultWhen: >-
+    now - (has(object.lastTimestamp) && object.lastTimestamp != null ?
+    timestamp(object.lastTimestamp) : timestamp(object.eventTime)) < duration('5m') &&
+    ['cannot find a network-attachment-definition', 'namespace isolation enabled', 'parsePodNetworkAnnotation']
+    .exists(s, object.message.contains(s))
+  evidence:
+    - name: node
+      expression: "has(object.source.host) ? object.source.host : ''"
+    # The start of the message is the same for all; the reason is at the end.
+    - name: reason
+      expression: "object.message.substring(object.message.lastIndexOf('k8s args: ') + 10)"

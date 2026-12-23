@@ -28,9 +28,9 @@ every repair, and what to do about the faults Kuratio only reports.
 | [`node`](docs/node/README.md) | A hung kubelet, k3s-agent or container runtime; a node out of memory | Reboot, k3s server restart, certificates, kubelet CSRs, a node left cordoned |
 | [`control-plane`](docs/control-plane/README.md) | An API server that stays not ready; a scheduler or controller-manager without a leader (kubeadm) | Crash loops, throttling (429), pods nobody schedules |
 | [`etcd`](docs/etcd/README.md) | A hung member; a fragmented database | No leader, a full database, `NOSPACE`, a slow disk |
-| [`cni`](docs/cni/README.md) | A broken Flannel, Cilium or kindnet agent on a node; leaked pod addresses; stuck pods | OVN-Kubernetes, Cilium operator, nodes that cannot reach each other, full pod ranges, MTU |
+| [`cni`](docs/cni/README.md) | A broken Flannel, Cilium or kindnet agent on a node; leaked pod addresses; stuck pods | OVN-Kubernetes, Multus networks a pod cannot have, Cilium operator, nodes that cannot reach each other, full pod ranges, MTU |
 | [`kube-proxy`](docs/kube-proxy/README.md) | Lost Service rules on a node | Crash loops |
-| [`networking`](docs/networking/README.md) | A hung MetalLB, kube-vip, Traefik or ingress-nginx pod; a node that lost its BGP sessions; UDP that still goes to a pod that is gone | Services without an address or an announcement, routers that are down, Gateways and routes that do not work, certificates that are not renewed; nodes that cannot reach each other, a wrong MTU between them; endpoints that are not written; NetworkPolicies that block DNS or the API |
+| [`networking`](docs/networking/README.md) | A hung MetalLB, kube-vip, Traefik or ingress-nginx pod; a node that lost its BGP sessions; UDP that still goes to a pod that is gone | Services without an address or an announcement, routers that are down, Gateways and routes that do not work, certificates that are not renewed; nodes that cannot reach each other, a wrong MTU between them; endpoints that are not written; NetworkPolicies that block DNS or the API; EgressIPs that are not used, so that traffic leaves with the address of the node |
 | [`dns`](docs/dns/README.md) | A CoreDNS pod that is stuck | Upstream DNS, forwarding loops, missing replicas |
 | [`api-machinery`](docs/api-machinery/README.md) | A webhook or aggregated API whose pods hang | Namespaces stuck in `Terminating` |
 | [`storage`](docs/storage/README.md) | Hung CSI drivers and provisioners, stale attachments, claims that fill up (within a cap), crashed Ceph daemons | Failed filesystems, stuck claims, Ceph health |
@@ -491,7 +491,7 @@ socket on the node. It answers questions; it never decides anything.
 | --- | --- | --- |
 | `flannel` | Node agent | [Flannel's backend on each node](docs/cni/flannel.md) |
 | `cilium` | Node agent | [The Cilium agent, its addresses and its view of the other nodes](docs/cni/cilium.md) |
-| `ovn` | Node agent | [OVN-Kubernetes' daemons on each node (OKD)](docs/cni/ovn-kubernetes.md) |
+| `ovn` | Node agent | [OVN-Kubernetes on each node (OKD)](docs/cni/ovn-kubernetes.md): its daemons and database, [EgressIPs](docs/networking/egress-ip.md), [Multus](docs/cni/multus.md) |
 | `ceph` | Controller | [Ceph run by Rook](docs/storage/ceph.md) |
 | `cnpg` | Controller | [PostgreSQL run by CloudNativePG](docs/database/cnpg.md) |
 
@@ -601,7 +601,7 @@ No rule is merged without a test that causes the real fault:
 | `make test-fault-cnpg` | kind with CloudNativePG; not in CI |
 | `make test-fault-networking` | kind with MetalLB, a BGP router, Traefik and cert-manager; not in CI |
 | `make test-fault-k3s` | k3s on lab VMs, with Rook-Ceph; not in CI |
-| `make test-fault-okd` | OKD on a lab VM, the OVN-Kubernetes rules only; not in CI |
+| `make test-fault-okd` | OKD on a lab VM, the OVN-Kubernetes and OpenShift network rules only; not in CI |
 
 `FAULT_ARGS='-run TestName'` runs a part of `test-fault`.
 
