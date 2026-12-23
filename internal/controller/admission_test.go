@@ -128,6 +128,11 @@ var _ = Describe("Agent admission policy", func() {
 			{Name: pluginCilium, Node: "worker-7", Scope: kur8iov1alpha1.PluginScopeNode},
 		}
 		Expect(k8sClient.Status().Update(ctx, pol)).To(Succeed())
+		// Another policy than the one for incidents, which the API server
+		// makes active at another moment.
+		Eventually(func() error {
+			return agentClient("").Status().Update(ctx, pol.DeepCopy(), client.DryRunAll)
+		}).WithTimeout(30 * time.Second).Should(MatchError(ContainSubstring("names no node")))
 		pol.Status.Plugins = append(pol.Status.Plugins,
 			kur8iov1alpha1.PluginStatus{Name: pluginCilium, Node: testNode, Scope: kur8iov1alpha1.PluginScopeNode})
 		Expect(ac.Status().Update(ctx, pol)).To(Succeed())

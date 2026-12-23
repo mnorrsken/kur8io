@@ -363,6 +363,20 @@ func TestCiliumIPAMExhausted(t *testing.T) {
 	ctx := context.Background()
 	defer dump(t)
 	node, _ := ciliumWorker(ctx, t)
+	// A pod of an earlier test that still ends holds an address. Counted as
+	// used, it would leave the range one short of full.
+	eventually(t, "no pod of an earlier test on "+node, 3*time.Minute, func() (bool, string) {
+		var pods corev1.PodList
+		if err := env.Client.List(ctx, &pods, client.MatchingFields{"spec.nodeName": node}); err != nil {
+			return false, err.Error()
+		}
+		for _, p := range pods.Items {
+			if p.Namespace == metav1.NamespaceDefault || p.DeletionTimestamp != nil {
+				return false, p.Namespace + "/" + p.Name + " is still there"
+			}
+		}
+		return true, ""
+	})
 	used, capacity := ciliumIPAM(t, node)
 	labels := map[string]string{"app": "kur8io-fault-fill"}
 	n := int32(capacity - used)
