@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-23
+
+> The full fault-injection suites were **not run** for this release. The tests of the new domain `networking` and of the Cilium plugin pass on kind; the older suites (basic, three control planes, k3s lab) were not run with the changed agent.
+
 ### Added
 - **New domain `networking`: load balancers and BGP** (milestone 4) — in `enforce`, a MetalLB pod that runs but is not ready is restarted, and so are kube-vip when nobody holds the virtual IP of the control plane, and the routing pod of a node that lost all its BGP sessions while other nodes still have theirs. Reported only: a Service of type `LoadBalancer` without an address (names the full pools) or that no node announces, an invalid MetalLB configuration, and a router that no node has a session to. Without MetalLB and kube-vip the checks pass. Fault tests: `make test-fault-networking`.
 - **Ingress, Gateway API and certificates** — in `enforce`, a Traefik or ingress-nginx pod that runs but is not ready is restarted. Reported only, with the reason the controller gives: Gateways and HTTPRoutes that do not work, and cert-manager certificates that are not ready or were not renewed in time.
