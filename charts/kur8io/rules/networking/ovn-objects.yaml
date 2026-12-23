@@ -1,0 +1,175 @@
+# Built-in rules: objects that OVN-Kubernetes (OKD, OpenShift) takes and then
+# cannot put to work. The API server accepts them, and only their status says
+# that a node refused them.
+#
+# networking-admin-policy-not-applied, networking-baseline-policy-not-applied:
+# an AdminNetworkPolicy, such as one with a priority above 99, or the
+# BaselineAdminNetworkPolicy is not enforced.
+# networking-egress-firewall-not-applied: an EgressFirewall is not enforced as
+# written.
+# networking-egress-qos-not-applied: an EgressQoS is not.
+# networking-external-route-not-applied: an AdminPolicyBasedExternalRoute.
+# networking-user-network-not-created, networking-cluster-user-network-not-created:
+# the pods of a UserDefinedNetwork have no network.
+#
+# Detect only: what is wrong is in the object.
+#
+# Fault tests: test/fault/openshift_test.go (OKD lab, make test-fault-okd).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-admin-policy-not-applied
+spec:
+  domain: networking
+  interval: 1m
+  for: 3m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: policy.networking.k8s.io/v1alpha1
+      kind: AdminNetworkPolicy
+      optional: true
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && has(object.status) && has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type.startsWith('Ready-In-Zone-') && c.status == 'False')
+  evidence:
+    - name: problems
+      expression: >-
+        object.status.conditions.filter(c, c.type.startsWith('Ready-In-Zone-') && c.status == 'False')
+        .map(c, c.type.replace('Ready-In-Zone-', '') + ': ' + c.message).join('; ')
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-baseline-policy-not-applied
+spec:
+  domain: networking
+  interval: 1m
+  for: 3m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: policy.networking.k8s.io/v1alpha1
+      kind: BaselineAdminNetworkPolicy
+      optional: true
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && has(object.status) && has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type.startsWith('Ready-In-Zone-') && c.status == 'False')
+  evidence:
+    - name: problems
+      expression: >-
+        object.status.conditions.filter(c, c.type.startsWith('Ready-In-Zone-') && c.status == 'False')
+        .map(c, c.type.replace('Ready-In-Zone-', '') + ': ' + c.message).join('; ')
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-egress-firewall-not-applied
+spec:
+  domain: networking
+  interval: 1m
+  for: 3m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: k8s.ovn.org/v1
+      kind: EgressFirewall
+      optional: true
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && has(object.status) && has(object.status.status) &&
+    object.status.status.contains('not correctly applied')
+  evidence:
+    # One message per node.
+    - name: problems
+      expression: "has(object.status.messages) ? object.status.messages.join('; ') : ''"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-egress-qos-not-applied
+spec:
+  domain: networking
+  interval: 1m
+  for: 3m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: k8s.ovn.org/v1
+      kind: EgressQoS
+      optional: true
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && has(object.status) && has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type.startsWith('Ready-In-Zone-') && c.status == 'False')
+  evidence:
+    - name: problems
+      expression: >-
+        object.status.conditions.filter(c, c.type.startsWith('Ready-In-Zone-') && c.status == 'False')
+        .map(c, c.type.replace('Ready-In-Zone-', '') + ': ' + c.message).join('; ')
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-external-route-not-applied
+spec:
+  domain: networking
+  interval: 1m
+  for: 3m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: k8s.ovn.org/v1
+      kind: AdminPolicyBasedExternalRoute
+      optional: true
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && has(object.status) && has(object.status.status) &&
+    object.status.status == 'Fail'
+  evidence:
+    # One message per node.
+    - name: problems
+      expression: "has(object.status.messages) ? object.status.messages.join('; ') : ''"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-user-network-not-created
+spec:
+  domain: networking
+  interval: 1m
+  for: 3m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: k8s.ovn.org/v1
+      kind: UserDefinedNetwork
+      optional: true
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && has(object.status) && has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type == 'NetworkCreated' && c.status == 'False')
+  evidence:
+    - name: problems
+      expression: >-
+        object.status.conditions.filter(c, c.type == 'NetworkCreated' && c.status == 'False')
+        .map(c, c.reason + ': ' + c.message).join('; ')
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-cluster-user-network-not-created
+spec:
+  domain: networking
+  interval: 1m
+  for: 3m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: k8s.ovn.org/v1
+      kind: ClusterUserDefinedNetwork
+      optional: true
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && has(object.status) && has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type == 'NetworkCreated' && c.status == 'False')
+  evidence:
+    - name: problems
+      expression: >-
+        object.status.conditions.filter(c, c.type == 'NetworkCreated' && c.status == 'False')
+        .map(c, c.reason + ': ' + c.message).join('; ')

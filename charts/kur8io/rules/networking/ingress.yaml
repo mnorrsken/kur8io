@@ -4,13 +4,19 @@
 # runs but is not ready, so it gets no traffic already. Restart it, low
 # risk. Their admission webhooks have a rule in the domain api-machinery.
 #
+# networking-openshift-router-not-ready: the same for a router pod of OKD and
+# OpenShift, but only reported. It has an hour to stop, and one whose HAProxy
+# hangs takes all of it. It keeps its host ports that long, so where no other
+# node is free the new pod cannot start.
+#
 # The others are only reported: what is wrong is in the configuration, or at
 # the issuer of the certificate. They pass without the Gateway API or
 # cert-manager. A certificate that cert-manager does not manage is not seen:
 # Kuratio may not read Secrets.
 #
 # Fault tests: test/fault/ingress_test.go (kind with Traefik and
-# cert-manager, make test-fault-networking).
+# cert-manager, make test-fault-networking) and openshift_test.go (OKD lab,
+# make test-fault-okd).
 apiVersion: kur8io.nlforge.se/v1alpha1
 kind: Check
 metadata:
@@ -59,6 +65,63 @@ spec:
     delay: 1m
     retries: 3
   cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-openshift-router-not-ready
+spec:
+  domain: networking
+  interval: 30s
+  for: 3m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Pod
+      namespace: openshift-ingress
+      labelSelector:
+        matchExpressions:
+          - {key: ingresscontroller.operator.openshift.io/deployment-ingresscontroller, operator: Exists}
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && object.status.phase == 'Running' &&
+    has(object.status.containerStatuses) && object.status.containerStatuses.all(c, has(c.state.running)) &&
+    has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type == 'Ready' && c.status == 'False')
+  evidence:
+    - name: node
+      expression: "has(object.spec.nodeName) ? object.spec.nodeName : ''"
+    - name: ingress-controller
+      expression: object.metadata.labels['ingresscontroller.operator.openshift.io/deployment-ingresscontroller']
+    - name: restarts
+      expression: object.status.containerStatuses.map(c, c.restartCount).sum()
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-openshift-route-not-admitted
+spec:
+  domain: networking
+  interval: 1m
+  for: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: route.openshift.io/v1
+      kind: Route
+      optional: true
+  # Several ingress controllers may look at a Route, each with an entry.
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && has(object.status) && has(object.status.ingress) &&
+    object.status.ingress.exists(i, has(i.conditions) && i.conditions.exists(c, c.type == 'Admitted' && c.status == 'False'))
+  evidence:
+    - name: host
+      expression: "has(object.spec.host) ? object.spec.host : ''"
+    - name: problems
+      expression: >-
+        object.status.ingress.map(i, has(i.conditions) ? i.conditions.filter(c, c.type == 'Admitted' && c.status == 'False')
+        .map(c, i.routerName + ' ' + (has(c.reason) ? c.reason : '') + ': ' + (has(c.message) ? c.message : '')).join('; ') : '')
+        .filter(s, s != '').join('; ')
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
 kind: Check

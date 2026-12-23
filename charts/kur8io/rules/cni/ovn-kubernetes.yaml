@@ -18,6 +18,11 @@
 # outside failed for about a second when ovnkube came back. New pods wait
 # until then too: ovnkube-node removes its CNI configuration when it stops.
 #
+# cni-ovn-ports-out-of-sync: OVN's database on the node has no port for a pod
+# that runs there, so the pod has no network, or still has one of a pod that
+# is gone (needs the plugin). ovnkube-node compares them only when it starts,
+# so restart it, high risk like the others.
+#
 # cni-ovn-control-plane-no-leader: nobody renews the control plane's Lease, so
 # new nodes get no pod range. It works for the whole cluster, so its restart
 # is high risk too. On a cluster with one control-plane node the Lease lasts
@@ -145,6 +150,54 @@ spec:
     delay: 1m
     retries: 3
   cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: cni-ovn-ports-out-of-sync
+spec:
+  domain: cni
+  interval: 2m
+  for: 5m
+  source:
+    type: Plugin
+    plugin:
+      plugin: ovn
+      probe: LogicalPorts
+      timeout: 30s
+  faultWhen: "!result.ok"
+  evidence:
+    - name: pods-without-a-port
+      expression: "string(result.missingCount) + (result.missingCount > 0 ? ': ' + result.missing.join(', ') : '')"
+    - name: ports-without-a-pod
+      expression: "string(result.staleCount) + (result.staleCount > 0 ? ': ' + result.stale.join(', ') : '')"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: cni-restart-ovnkube-node-ports
+spec:
+  domain: cni
+  diagnosis:
+    name: ovn-ports-out-of-sync
+    checks: [cni-ovn-ports-out-of-sync]
+  risk: high
+  steps:
+    - name: restart-pod
+      preconditions:
+        - "!nodeIncidents.exists(i, i.checkRef in ['cni-ovn-node-health', 'cni-ovn-vswitchd-down', 'cni-ovn-ovsdb-down'])"
+      action:
+        type: RestartPod
+        restartPod:
+          namespace: openshift-ovn-kubernetes
+          labelSelector:
+            matchLabels:
+              app: ovnkube-node
+      timeout: 5m
+  verification:
+    delay: 1m
+    retries: 3
+  cooldown: 1h
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
 kind: Check

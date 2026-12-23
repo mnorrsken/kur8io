@@ -17,6 +17,9 @@
 # minutes). Otherwise the remediation stops and is tried again after the
 # cooldown.
 #
+# A pod that asks Multus for a network it cannot have is not counted here: a
+# new pod asks for the same (cni-multus-attachment-refused reports it).
+#
 # Fault test: test/fault/cni_plugins_test.go (kind with Cilium: the agent
 # frozen, a pod scheduled on its node).
 apiVersion: kur8io.nlforge.se/v1alpha1
@@ -38,7 +41,9 @@ spec:
   # eventTime is for events.k8s.io writers.
   faultWhen: >-
     now - (has(object.lastTimestamp) && object.lastTimestamp != null ?
-    timestamp(object.lastTimestamp) : timestamp(object.eventTime)) < duration('5m')
+    timestamp(object.lastTimestamp) : timestamp(object.eventTime)) < duration('5m') &&
+    !['cannot find a network-attachment-definition', 'namespace isolation enabled', 'parsePodNetworkAnnotation']
+    .exists(s, object.message.contains(s))
   evidence:
     - name: node
       expression: "has(object.source.host) ? object.source.host : ''"

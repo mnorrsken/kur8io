@@ -42,15 +42,18 @@ func changeCheck(t *testing.T, name string, change func(*kur8iov1alpha1.CheckSpe
 	if err := env.Client.Get(ctx, client.ObjectKey{Name: name}, &c); err != nil {
 		t.Fatal(err)
 	}
-	was := c.Spec.DeepCopy()
+	was := c.DeepCopy()
 	change(&c.Spec)
-	if err := env.Client.Update(ctx, &c); err != nil {
+	// A patch: the controller writes the status all the time, and an update
+	// would conflict with that.
+	if err := env.Client.Patch(ctx, &c, client.MergeFrom(was)); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		if err := env.Client.Get(ctx, client.ObjectKey{Name: name}, &c); err == nil {
-			c.Spec = *was
-			_ = env.Client.Update(ctx, &c)
+			base := c.DeepCopy()
+			c.Spec = was.Spec
+			_ = env.Client.Patch(ctx, &c, client.MergeFrom(base))
 		}
 	})
 }

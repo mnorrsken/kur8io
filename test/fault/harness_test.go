@@ -210,7 +210,8 @@ func setup() error {
 		if env.Topology == topologyOKD {
 			// Kuratio has no OKD adapter yet and sees faults in the control
 			// plane that are none, such as a scheduler without a leader.
-			pol.Spec.Domains = []kur8iov1alpha1.DomainPolicy{{Name: "cni", Mode: kur8iov1alpha1.ModeEnforce}}
+			pol.Spec.Domains = []kur8iov1alpha1.DomainPolicy{{Name: "cni", Mode: kur8iov1alpha1.ModeEnforce},
+				{Name: "networking", Mode: kur8iov1alpha1.ModeEnforce}}
 		}
 		// The suite tests the rules, not the soak or the hourly cap: it
 		// starts more remediations in an hour than the default allows.

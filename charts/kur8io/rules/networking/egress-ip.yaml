@@ -1,0 +1,184 @@
+# Built-in rules: EgressIPs of OVN-Kubernetes (OKD, OpenShift). An EgressIP
+# gives the traffic that pods send out of the cluster a fixed source address.
+# When it does not work, the pods mostly still get out, but with the address of
+# their node: a firewall outside then blocks them, or lets in what it should
+# not. Without OVN-Kubernetes these checks pass.
+#
+# networking-egressip-not-assigned: no node holds an address of the EgressIP,
+# so the traffic leaves with the address of each pod's node. No node has the
+# label k8s.ovn.org/egress-assignable, none that has it is reachable or in the
+# address's network, or the address is in use. OVN-Kubernetes assigns it by
+# itself once it can.
+#
+# networking-egressip-partly-assigned: some addresses are held. The traffic
+# uses those, but fewer nodes can take over.
+#
+# networking-egressip-not-applied: the status says that the address is
+# assigned, but OVN's database on the node lacks the policy or the address
+# translation of a pod (needs the plugin). Nothing in the API shows it. The
+# traffic leaves with the node's address or is lost. ovnkube-node writes them
+# again when it starts, so restart it: high risk, see cni/ovn-kubernetes.yaml.
+#
+# networking-egress-service-no-node: the same for an EgressService, whose pods
+# should leave with the address of their load balancer.
+#
+# Only the last restart is offered: labels on nodes and addresses are the
+# admin's.
+#
+# Fault tests: test/fault/openshift_test.go (OKD lab, make test-fault-okd).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-egressip-not-assigned
+spec:
+  domain: networking
+  interval: 30s
+  for: 2m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: k8s.ovn.org/v1
+      kind: EgressIP
+      optional: true
+      related:
+        - name: nodes
+          apiVersion: v1
+          kind: Node
+          labelSelector:
+            matchExpressions:
+              - {key: k8s.ovn.org/egress-assignable, operator: Exists}
+        # OVN-Kubernetes writes them there, as the EgressIP has no namespace.
+        - {name: events, apiVersion: v1, kind: Event, namespace: default}
+  # Per address family: an IPv4 address does nothing for IPv6 traffic. An
+  # EgressIP that was never assigned has no status at all.
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) &&
+    object.spec.egressIPs.exists(ip, !(has(object.status) && has(object.status.items) &&
+    object.status.items.exists(i, i.egressIP.contains(':') == ip.contains(':'))))
+  evidence:
+    - name: addresses
+      expression: "object.spec.egressIPs.join(', ')"
+    - name: effect
+      expression: "'the traffic of the selected pods leaves with the address of their node'"
+    - name: egress-nodes
+      expression: >-
+        size(related.nodes) == 0 ? 'no node has the label k8s.ovn.org/egress-assignable' :
+        related.nodes.map(n, n.metadata.name + (has(n.status.conditions) &&
+        n.status.conditions.exists(c, c.type == 'Ready' && c.status == 'True') ? '' : ' (not ready)')).join(', ')
+    - name: reason
+      expression: >-
+        related.events.filter(e, e.involvedObject.kind == 'EgressIP' && e.involvedObject.name == object.metadata.name &&
+        e.type == 'Warning').map(e, e.reason + ': ' + e.message).join('; ')
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-egressip-partly-assigned
+spec:
+  domain: networking
+  interval: 1m
+  for: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: k8s.ovn.org/v1
+      kind: EgressIP
+      optional: true
+      related:
+        - name: nodes
+          apiVersion: v1
+          kind: Node
+          labelSelector:
+            matchExpressions:
+              - {key: k8s.ovn.org/egress-assignable, operator: Exists}
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && has(object.status) && has(object.status.items) &&
+    size(object.status.items) < size(object.spec.egressIPs) &&
+    object.spec.egressIPs.all(ip, object.status.items.exists(i, i.egressIP.contains(':') == ip.contains(':')))
+  evidence:
+    - name: assigned
+      expression: "object.status.items.map(i, i.egressIP + ' on ' + i.node).join(', ')"
+    - name: not-assigned
+      expression: "object.spec.egressIPs.filter(ip, !object.status.items.exists(i, i.egressIP == ip)).join(', ')"
+    # A node holds one address of an EgressIP at most.
+    - name: egress-nodes
+      expression: "related.nodes.map(n, n.metadata.name).join(', ')"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-egressip-not-applied
+spec:
+  domain: networking
+  interval: 1m
+  for: 3m
+  source:
+    type: Plugin
+    plugin:
+      plugin: ovn
+      probe: EgressIP
+      timeout: 30s
+  faultWhen: "!result.ok"
+  evidence:
+    - name: egress-ips
+      expression: "result.egressIPs.join(', ')"
+    - name: missing
+      expression: "result.missing.join(', ')"
+    - name: pods
+      expression: "string(result.podCount) + ': ' + result.pods.join(', ')"
+    - name: leave-with-the-node-address
+      expression: result.nodeAddressCount
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: networking-restart-ovnkube-node-egressip
+spec:
+  domain: networking
+  diagnosis:
+    name: egressip-not-applied
+    checks: [networking-egressip-not-applied]
+  risk: high
+  steps:
+    - name: restart-pod
+      # cni-ovn-node-health restarts the same pod; without OVS it does not help.
+      preconditions:
+        - "!nodeIncidents.exists(i, i.checkRef in ['cni-ovn-node-health', 'cni-ovn-vswitchd-down', 'cni-ovn-ovsdb-down'])"
+      action:
+        type: RestartPod
+        restartPod:
+          namespace: openshift-ovn-kubernetes
+          labelSelector:
+            matchLabels:
+              app: ovnkube-node
+      timeout: 5m
+  verification:
+    delay: 1m
+    retries: 3
+  cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-egress-service-no-node
+spec:
+  domain: networking
+  interval: 1m
+  for: 3m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: k8s.ovn.org/v1
+      kind: EgressService
+      optional: true
+  # The host is ALL when each pod may leave through its own node.
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) &&
+    !(has(object.status) && has(object.status.host) && object.status.host != '')
+  evidence:
+    - name: source-address
+      expression: "has(object.spec.sourceIPBy) ? object.spec.sourceIPBy : ''"
+    - name: node-selector
+      expression: >-
+        has(object.spec.nodeSelector) && has(object.spec.nodeSelector.matchLabels) ?
+        object.spec.nodeSelector.matchLabels.map(k, k + '=' + object.spec.nodeSelector.matchLabels[k]).join(', ') : ''

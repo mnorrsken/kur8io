@@ -109,6 +109,9 @@ type CheckReconciler struct {
 // +kubebuilder:rbac:groups=frrk8s.metallb.io,resources=bgpsessionstates;frrnodestates,verbs=get;list;watch
 // +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=gateways;httproutes,verbs=get;list;watch
 // +kubebuilder:rbac:groups=cert-manager.io,resources=certificates,verbs=get;list;watch
+// +kubebuilder:rbac:groups=k8s.ovn.org,resources=egressips;egressservices;egressfirewalls;egressqoses;adminpolicybasedexternalroutes;userdefinednetworks;clusteruserdefinednetworks,verbs=get;list;watch
+// +kubebuilder:rbac:groups=policy.networking.k8s.io,resources=adminnetworkpolicies;baselineadminnetworkpolicies,verbs=get;list;watch
+// +kubebuilder:rbac:groups=route.openshift.io,resources=routes,verbs=get;list;watch
 
 // Reconcile validates a Check and, when it is due, runs it.
 func (r *CheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {

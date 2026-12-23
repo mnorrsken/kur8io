@@ -8,6 +8,14 @@ Kuratio restarts a pod of Traefik or ingress-nginx that runs but is not ready fo
 minutes. Such a pod gets no traffic already, so nothing is lost. It finds the pods by the
 label `app.kubernetes.io/name`, in any namespace, so also the Traefik that k3s installs.
 
+A router pod of OKD or OpenShift (namespace `openshift-ingress`) is only reported. It has an
+hour to stop, and one whose HAProxy hangs takes all of it. It keeps ports 80 and 443 of its
+node that long, so the new pod needs another free node. A shorter `--grace-period` did not
+help in a test.
+
+A Route that a router refuses is reported with the router's reason, such as
+`HostAlreadyClaimed`.
+
 An admission webhook of a controller that does not answer has its own rule, in
 [`api-machinery`](../api-machinery/README.md).
 

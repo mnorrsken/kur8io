@@ -45,6 +45,40 @@ subjects:
   - kind: ServiceAccount
     name: {{ $full }}
     namespace: {{ $root.Release.Namespace }}
+{{- else if eq $name "ovn" }}
+---
+# The OVN plugin compares pods and EgressIPs with the node's OVN database.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "namespaces"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get"]
+  - apiGroups: ["k8s.ovn.org"]
+    resources: ["egressips"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $full }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $full }}
+    namespace: {{ $root.Release.Namespace }}
 {{- end }}
 ---
 apiVersion: apps/v1
@@ -71,7 +105,7 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ $full }}
-      automountServiceAccountToken: {{ eq $name "flannel" }}
+      automountServiceAccountToken: {{ has $name (list "flannel" "ovn") }}
       hostNetwork: true
       dnsPolicy: Default
       {{- with $root.Values.plugins.priorityClassName }}
@@ -97,6 +131,13 @@ spec:
           args:
             - --ovnkube-metrics={{ $p.ovnkubeMetrics }}
             - --ovn-metrics={{ $p.ovnMetrics }}
+            - --northbound={{ $p.databaseDir }}/ovnnb_db.sock
+            - --multus={{ $p.multusDir }}/socket/multus.sock
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
           {{- end }}
           securityContext:
             readOnlyRootFilesystem: true
@@ -104,7 +145,7 @@ spec:
             capabilities:
               drop: [ALL]
           resources:
-            {{- toYaml $root.Values.plugins.resources | nindent 12 }}
+            {{- toYaml ($p.resources | default $root.Values.plugins.resources) | nindent 12 }}
           volumeMounts:
             - name: sockets
               mountPath: /run/kur8io/plugins
@@ -116,6 +157,15 @@ spec:
             {{- else if eq $name "cilium" }}
             - name: cilium
               mountPath: {{ $p.socketDir }}
+              readOnly: true
+              mountPropagation: HostToContainer
+            {{- else if eq $name "ovn" }}
+            - name: ovn
+              mountPath: {{ $p.databaseDir }}
+              readOnly: true
+              mountPropagation: HostToContainer
+            - name: multus
+              mountPath: {{ $p.multusDir }}
               readOnly: true
               mountPropagation: HostToContainer
             {{- end }}
@@ -133,6 +183,15 @@ spec:
         - name: cilium
           hostPath:
             path: {{ $p.socketDir }}
+            type: DirectoryOrCreate
+        {{- else if eq $name "ovn" }}
+        - name: ovn
+          hostPath:
+            path: {{ $p.databaseDir }}
+            type: DirectoryOrCreate
+        - name: multus
+          hostPath:
+            path: {{ $p.multusDir }}
             type: DirectoryOrCreate
         {{- end }}
       {{- with $root.Values.plugins.nodeSelector }}

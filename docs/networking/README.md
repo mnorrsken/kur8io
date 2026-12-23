@@ -7,6 +7,8 @@ Traffic into the cluster, and between its nodes.
 - [The network between nodes](node-network.md)
 - [Services](services.md): endpoints and stale connection tracking entries
 - [NetworkPolicies](network-policy.md) that block DNS or the API
+- [EgressIPs](egress-ip.md) (OKD, OpenShift): traffic that leaves with the node's address
+- [OVN-Kubernetes objects](ovn-objects.md) that are not in force (OKD, OpenShift)
 
 The pod network has its own domain, [`cni`](../cni/README.md), and so have the Service
 rules on each node, [`kube-proxy`](../kube-proxy/README.md).
@@ -24,6 +26,8 @@ rules on each node, [`kube-proxy`](../kube-proxy/README.md).
 | `networking-bgp-router-down` | No node has a BGP session to a router | 5m | report |
 | `networking-frr-config-not-applied` | FRR on a node does not take its configuration | 5m | report |
 | `networking-ingress-controller-not-ready` | A Traefik or ingress-nginx pod runs but is not ready | 3m | `networking-restart-ingress-controller` |
+| `networking-openshift-router-not-ready` | A router pod of OKD or OpenShift runs but is not ready | 3m | report |
+| `networking-openshift-route-not-admitted` | A router refuses a Route, such as one whose host is taken | 5m | report |
 | `networking-gateway-not-programmed` | No controller took the Gateway, or it or a listener is not usable | 5m | report |
 | `networking-route-not-programmed` | A Gateway refuses an HTTPRoute, or its Service is missing | 5m | report |
 | `networking-certificate-not-renewed` | A cert-manager certificate is not ready, or should have been renewed an hour ago | 30m | report |
@@ -33,6 +37,11 @@ rules on each node, [`kube-proxy`](../kube-proxy/README.md).
 | `networking-conntrack-stale` | A node still sends a Service's UDP packets to a pod that is gone | 3m | `networking-flush-stale-conntrack` |
 | `networking-endpoints-missing` | An infrastructure Service has ready pods, but no ready endpoint | 3m | report |
 | `networking-endpoints-stale` | An EndpointSlice of an infrastructure Service has a pod that is gone | 3m | report |
+| `networking-egressip-not-assigned` | No node holds an EgressIP: traffic leaves with the node's address | 2m | report |
+| `networking-egressip-partly-assigned` | Some addresses of an EgressIP are not held | 5m | report |
+| `networking-egressip-not-applied` | An EgressIP is assigned, but OVN on a node does not use it (needs the OVN plugin) | 3m | `networking-restart-ovnkube-node-egressip` |
+| `networking-egress-service-no-node` | An EgressService has no node | 3m | report |
+| Seven checks `networking-…-not-applied` and `-not-created` | OVN-Kubernetes refuses an object, see [the list](ovn-objects.md) | 3m | report |
 | `networking-policy-blocks-dns` | A NetworkPolicy keeps infrastructure pods from the DNS server | 3m | report |
 | `networking-policy-blocks-api` | A NetworkPolicy keeps infrastructure pods from the API servers | 3m | report |
 | `networking-policy-blocks-dns-server` | The DNS server's own NetworkPolicy keeps pods out | 3m | report |
@@ -45,6 +54,7 @@ rules on each node, [`kube-proxy`](../kube-proxy/README.md).
 | `networking-restart-kube-vip` | Deletes the kube-vip pod on the last holder's node | low | 30m | no |
 | `networking-restart-routing-pod` | Deletes the node's frr-k8s pod | low | 1h | no |
 | `networking-restart-ingress-controller` | Deletes that one pod | low | 30m | no |
+| `networking-restart-ovnkube-node-egressip` | Deletes the node's `ovnkube-node` pod | high | 30m | no |
 | `networking-flush-stale-conntrack` | Deletes those UDP connection tracking entries on the node | low | 30m | no |
 
 A product that is not in the cluster is not checked: its checks pass.
@@ -54,4 +64,5 @@ A product that is not in the cluster is not checked: its checks pass.
 `metallb_test.go` and `ingress_test.go` in [`test/fault`](../../test/fault):
 `make test-fault-networking`, on kind with MetalLB, a router (FRR) in a container next to
 the nodes, Traefik and cert-manager. `node_network_test.go`,
-`services_test.go` and `network_policy_test.go`: `make test-fault`.
+`services_test.go` and `network_policy_test.go`: `make test-fault`. `openshift_test.go`:
+`make test-fault-okd`, on an OKD lab VM.
