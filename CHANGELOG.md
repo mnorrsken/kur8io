@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-23
+
+> The full fault-injection suites were **not run** for this release. The OpenShift tests pass on the OKD lab, on the code from before the merge with 0.9.0. The older OVN-Kubernetes tests were not run with the changed OVN plugin.
+
 ### Added
 - **EgressIPs that do not work** (OKD, OpenShift) — the pods' traffic then leaves with the address of their node, and nothing in the cluster fails. Reported: an EgressIP that no node holds, with OVN-Kubernetes' reason, one that is held only in part, and an EgressService without a node. With the OVN plugin also the case that the status hides: the EgressIP is assigned, but OVN's database on a node does not have it for a pod. The runbook `networking-restart-ovnkube-node-egressip` restarts the node's `ovnkube-node` pod, high risk, with approval. New probe `EgressIP`.
 - **AdminNetworkPolicy** — the checks for policies that block DNS or the API evaluate AdminNetworkPolicies and the BaselineAdminNetworkPolicy, and name them. Before, one such policy turned these checks off for the whole cluster. They also find the DNS server of OKD and OpenShift.
