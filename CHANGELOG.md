@@ -11,6 +11,7 @@
 - **For your own Checks** — a check that aggregates can have a `where`: an expression that is evaluated for each object, and only the objects it is true for are in `objects`.
 
 ### Fixed
+- **A control-plane node whose API server hangs** — a frozen API server still accepts connections, so the agent and the controller on that node kept trying it and reported nothing. Now a server that takes a connection and says nothing is tried after the others for a minute.
 - **Thousands of failed pods on a slow node** — `capacity-failed-pods-left` and `capacity-eviction-storm` tested all failed pods in one expression, whose time grew with the square of their number. From about 2000 pods, fewer on a small machine such as a Raspberry Pi, they ran into the time limit and found nothing. Now each pod is tested by itself, up to the 5000 that a check reads.
 
 ### Changed

@@ -100,6 +100,60 @@ func TestDialerOrder(t *testing.T) {
 	}
 }
 
+// TestDialerHungServer: the first API server is frozen. It takes connections
+// and says nothing.
+func TestDialerHungServer(t *testing.T) {
+	hung, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = hung.Close() }()
+	srv, _ := tlsServer(t)
+	first, second := hung.Addr().String(), strings.TrimPrefix(srv.URL, "https://")
+	d := &Dialer{Endpoints: []string{first, second}, Timeout: time.Second}
+	// handshake returns the endpoint it got, and whether TLS worked.
+	handshake := func() (string, bool) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		conn, err := d.DialContext(ctx, "tcp", "ignored:443")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close() }()
+		ep := d.Current()
+		if ep == first {
+			_ = conn.SetDeadline(time.Now().Add(100 * time.Millisecond))
+		}
+		err = tls.Client(conn, &tls.Config{InsecureSkipVerify: true}).HandshakeContext(ctx) //nolint:gosec // A test server.
+		return ep, err == nil
+	}
+	if ep, ok := handshake(); ep != first || ok {
+		t.Fatalf("first connection to %s, ok %t", ep, ok)
+	}
+	for range 2 {
+		if ep, ok := handshake(); ep != second || !ok {
+			t.Fatalf("after silence: %s, ok %t; want %s", ep, ok, second)
+		}
+	}
+	// It gets another try later: the endpoints are in order of preference.
+	d.mu.Lock()
+	d.silent[first] = time.Now().Add(-time.Second)
+	d.mu.Unlock()
+	if ep, _ := handshake(); ep != first {
+		t.Fatalf("a minute later: %s; want %s", ep, first)
+	}
+	// With every endpoint silent, all are still tried, in order.
+	d.heard(second, false)
+	if got := d.order(); !slices.Equal(got, []string{first, second}) {
+		t.Fatalf("all silent: %v", got)
+	}
+	d.heard(first, true)
+	if got := d.order(); got[0] != first {
+		t.Fatalf("after an answer: %v", got)
+	}
+}
+
 const svc = "10.96.0.1:443"
 
 func TestHostPort(t *testing.T) {

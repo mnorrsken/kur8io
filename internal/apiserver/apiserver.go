@@ -18,7 +18,10 @@ limitations under the License.
 // those are what is broken.
 //
 // The endpoints are tried in order for every new connection, so a local API
-// server is used while it answers and the next endpoint when it does not.
+// server is used while it answers and the next endpoint when it does not. One
+// that hangs still takes connections, because the kernel accepts them: when a
+// connection ends without a byte from the server, its endpoint goes last for
+// a while.
 // TLS is checked against the name kubernetes.default.svc, which every API
 // server certificate carries, so the endpoints can be plain IP addresses.
 package apiserver
@@ -47,6 +50,10 @@ const Local = "local"
 
 // DefaultDialTimeout bounds the connection attempt to each endpoint.
 const DefaultDialTimeout = 3 * time.Second
+
+// silentFor is how long an endpoint that took a connection and said nothing
+// is tried after the others.
+const silentFor = time.Minute
 
 // Parse splits a comma-separated endpoint list and replaces Local with the
 // local endpoints. Each endpoint is host:port. Duplicates are dropped.
@@ -102,6 +109,8 @@ type Dialer struct {
 	mu      sync.Mutex
 	last    string
 	learned []string
+	// silent has the endpoints that said nothing, and until when they go last.
+	silent map[string]time.Time
 }
 
 // SetLearned sets the endpoints tried after Endpoints, such as the API
@@ -151,6 +160,61 @@ func HostPort(host string) string {
 	return net.JoinHostPort(u.Hostname(), "443")
 }
 
+// order is all, with the silent endpoints last.
+func (d *Dialer) order() []string {
+	eps := d.all()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	now := time.Now()
+	slices.SortStableFunc(eps, func(a, b string) int {
+		as, bs := now.Before(d.silent[a]), now.Before(d.silent[b])
+		switch {
+		case as == bs:
+			return 0
+		case as:
+			return 1
+		}
+		return -1
+	})
+	return eps
+}
+
+// heard records whether an endpoint said anything on a connection.
+func (d *Dialer) heard(ep string, any bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if any {
+		delete(d.silent, ep)
+		return
+	}
+	if d.silent == nil {
+		d.silent = map[string]time.Time{}
+	}
+	d.silent[ep] = time.Now().Add(silentFor)
+}
+
+// heardConn tells the Dialer whether the server said anything before the
+// connection ended.
+type heardConn struct {
+	net.Conn
+	report func(any bool)
+	// once is for the first of: a byte from the server, or the end.
+	once sync.Once
+}
+
+func (c *heardConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if n > 0 {
+		c.once.Do(func() { c.report(true) })
+	}
+	return n, err
+}
+
+func (c *heardConn) Close() error {
+	c.once.Do(func() { c.report(false) })
+	return c.Conn.Close()
+}
+
 // DialContext ignores addr and dials the endpoints in order.
 func (d *Dialer) DialContext(ctx context.Context, network, _ string) (net.Conn, error) {
 	timeout := d.Timeout
@@ -158,14 +222,14 @@ func (d *Dialer) DialContext(ctx context.Context, network, _ string) (net.Conn, 
 		timeout = DefaultDialTimeout
 	}
 	var errs []error
-	for _, ep := range d.all() {
+	for _, ep := range d.order() {
 		var nd net.Dialer
 		dctx, cancel := context.WithTimeout(ctx, timeout)
 		conn, err := nd.DialContext(dctx, network, ep)
 		cancel()
 		if err == nil {
 			d.use(ep)
-			return conn, nil
+			return &heardConn{Conn: conn, report: func(any bool) { d.heard(ep, any) }}, nil
 		}
 		errs = append(errs, err)
 		if ctx.Err() != nil {
