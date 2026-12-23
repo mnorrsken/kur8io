@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-23
+
+> The full fault-injection suites were **not run** for this release. The tests of the new checks, of the five k3s server repairs and of the changed connection to the API servers pass.
+
 ### Added
 - **Broken and leftover webhooks** — reported: any admission webhook, and any conversion webhook of a CustomResourceDefinition, whose Service or pods are gone, that does not answer, or whose certificate does not fit the `caBundle`. Until now only a webhook that blocked creates in Kuratio's own namespace was found. The controller connects to each webhook's Service and checks the certificate; it sends no request. New check source `Webhooks`.
 - **What holds a drain** — reported: each pod on a cordoned node that the API server refuses to evict, with the PodDisruptionBudget that is the reason, in all namespaces. In the infrastructure namespaces also a budget that can never work: its pods cannot be counted (a DaemonSet with `maxUnavailable`), or another budget covers the same pods.
