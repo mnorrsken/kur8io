@@ -43,7 +43,8 @@ const (
 	// KindCheckKubernetes is faultWhen, an evidence rule or nodeName of a
 	// Check with a Kubernetes source. Variables: object, now (timestamp of
 	// the run), nodeNames (names of the Nodes that exist), cordonedNodes, infraNamespaces
-	// (the infrastructure namespaces, see the Policy), involved (the live
+	// (the infrastructure namespaces, see the Policy), related (lists of
+	// related objects by name), involved (the live
 	// object an Event is about, with getInvolvedObject; else an empty map).
 	KindCheckKubernetes Kind = iota
 	// KindCheckNode is faultWhen or an evidence rule of a Check with a Node
@@ -70,6 +71,9 @@ const (
 	// KindCheckAdmission is faultWhen or an evidence rule of a Check with an
 	// Admission source. Variables: result, one failed webhook call.
 	KindCheckAdmission
+	// KindCheckNetworkPolicy is faultWhen or an evidence rule of a Check with
+	// a NetworkPolicy source. Variables: result, one policy that blocks.
+	KindCheckNetworkPolicy
 )
 
 func (k Kind) String() string {
@@ -88,6 +92,8 @@ func (k Kind) String() string {
 		return "check (Kubernetes source, aggregate)"
 	case KindCheckAdmission:
 		return "check (Admission source)"
+	case KindCheckNetworkPolicy:
+		return "check (NetworkPolicy source)"
 	}
 	return fmt.Sprintf("Kind(%d)", int(k))
 }
@@ -97,6 +103,7 @@ var kindVariables = map[Kind][]cel.EnvOption{
 		cel.Variable("nodeNames", cel.ListType(cel.StringType)),
 		cel.Variable("cordonedNodes", cel.ListType(cel.StringType)),
 		cel.Variable("infraNamespaces", cel.ListType(cel.StringType)),
+		cel.Variable("related", cel.MapType(cel.StringType, cel.ListType(cel.DynType))),
 		cel.Variable("involved", cel.MapType(cel.StringType, cel.DynType))},
 	KindCheckNode: {cel.Variable("result", cel.DynType), cel.Variable("node", cel.DynType),
 		cel.Variable("maintenanceNodes", cel.ListType(cel.StringType))},
@@ -107,9 +114,10 @@ var kindVariables = map[Kind][]cel.EnvOption{
 	},
 	KindPrecondition: {cel.Variable("incident", cel.DynType), cel.Variable("target", cel.DynType),
 		cel.Variable("targetObject", cel.DynType), cel.Variable("nodeIncidents", cel.ListType(cel.DynType))},
-	KindCheckEndpoints: {cel.Variable("result", cel.DynType)},
-	KindCheckAggregate: {cel.Variable("objects", cel.ListType(cel.DynType)), cel.Variable("now", cel.TimestampType)},
-	KindCheckAdmission: {cel.Variable("result", cel.DynType)},
+	KindCheckEndpoints:     {cel.Variable("result", cel.DynType)},
+	KindCheckAggregate:     {cel.Variable("objects", cel.ListType(cel.DynType)), cel.Variable("now", cel.TimestampType)},
+	KindCheckAdmission:     {cel.Variable("result", cel.DynType)},
+	KindCheckNetworkPolicy: {cel.Variable("result", cel.DynType)},
 }
 
 const (
@@ -247,6 +255,8 @@ func (k Kind) label() string {
 		return "check_aggregate"
 	case KindCheckAdmission:
 		return "check_admission"
+	case KindCheckNetworkPolicy:
+		return "check_network_policy"
 	}
 	return "unknown"
 }

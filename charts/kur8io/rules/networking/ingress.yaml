@@ -1,0 +1,155 @@
+# Built-in rules: Ingress controllers, Gateway API and certificates.
+#
+# networking-ingress-controller-not-ready: a pod of Traefik or ingress-nginx
+# runs but is not ready, so it gets no traffic already. Restart it, low
+# risk. Their admission webhooks have a rule in the domain api-machinery.
+#
+# The others are only reported: what is wrong is in the configuration, or at
+# the issuer of the certificate. They pass without the Gateway API or
+# cert-manager. A certificate that cert-manager does not manage is not seen:
+# Kuratio may not read Secrets.
+#
+# Fault tests: test/fault/ingress_test.go (kind with Traefik and
+# cert-manager, make test-fault-networking).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-ingress-controller-not-ready
+spec:
+  domain: networking
+  interval: 30s
+  for: 3m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Pod
+      labelSelector:
+        matchExpressions:
+          - {key: app.kubernetes.io/name, operator: In, values: [traefik, ingress-nginx]}
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && object.status.phase == 'Running' &&
+    has(object.status.containerStatuses) && object.status.containerStatuses.all(c, has(c.state.running)) &&
+    has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type == 'Ready' && c.status == 'False')
+  evidence:
+    - name: node
+      expression: "has(object.spec.nodeName) ? object.spec.nodeName : ''"
+    - name: not-ready-containers
+      expression: "object.status.containerStatuses.filter(c, !c.ready).map(c, c.name).join(', ')"
+    - name: restarts
+      expression: object.status.containerStatuses.map(c, c.restartCount).sum()
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: networking-restart-ingress-controller
+spec:
+  domain: networking
+  diagnosis:
+    name: ingress-controller-pod-not-ready
+    checks: [networking-ingress-controller-not-ready]
+  risk: low
+  steps:
+    - name: restart-pod
+      action:
+        type: RestartPod
+      timeout: 3m
+  verification:
+    delay: 1m
+    retries: 3
+  cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-gateway-not-programmed
+spec:
+  domain: networking
+  interval: 1m
+  for: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: gateway.networking.k8s.io/v1
+      kind: Gateway
+      optional: true
+  # A new Gateway has these conditions as Unknown until a controller takes
+  # it. A listener's Conflicted is False when all is well, so only the three
+  # types that must be True count.
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && has(object.status) &&
+    ((has(object.status.conditions) && object.status.conditions.exists(c,
+    c.type in ['Accepted', 'Programmed'] && c.status != 'True')) ||
+    (has(object.status.listeners) && object.status.listeners.exists(l, l.conditions.exists(c,
+    c.type in ['Accepted', 'Programmed', 'ResolvedRefs'] && c.status == 'False'))))
+  evidence:
+    - name: class
+      expression: object.spec.gatewayClassName
+    - name: gateway
+      expression: >-
+        has(object.status.conditions) ? object.status.conditions.filter(c, c.type in ['Accepted', 'Programmed'] &&
+        c.status != 'True').map(c, c.type + ' ' + c.reason + ': ' + c.message).join('; ') : ''
+    - name: listeners
+      expression: >-
+        has(object.status.listeners) ? object.status.listeners.map(l, l.conditions.filter(c,
+        c.type in ['Accepted', 'Programmed', 'ResolvedRefs'] && c.status == 'False')
+        .map(c, l.name + ' ' + c.type + ' ' + c.reason + ': ' + c.message).join('; ')).filter(s, s != '').join('; ') : ''
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-route-not-programmed
+spec:
+  domain: networking
+  interval: 1m
+  for: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: gateway.networking.k8s.io/v1
+      kind: HTTPRoute
+      optional: true
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && has(object.status) && has(object.status.parents) &&
+    object.status.parents.exists(p, has(p.conditions) && p.conditions.exists(c,
+    c.type in ['Accepted', 'ResolvedRefs'] && c.status == 'False'))
+  evidence:
+    - name: problems
+      expression: >-
+        object.status.parents.map(p, has(p.conditions) ? p.conditions.filter(c, c.type in ['Accepted', 'ResolvedRefs'] &&
+        c.status == 'False').map(c, 'Gateway ' + p.parentRef.name + ' ' + c.type + ' ' + c.reason + ': ' + c.message)
+        .join('; ') : '').filter(s, s != '').join('; ')
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-certificate-not-renewed
+spec:
+  domain: networking
+  interval: 5m
+  # An ACME issuer can take a while, with DNS in particular.
+  for: 30m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: cert-manager.io/v1
+      kind: Certificate
+      optional: true
+  # cert-manager moves renewalTime when it has a new certificate, so one in
+  # the past means that the renewal fails or that cert-manager is down.
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && has(object.status) &&
+    ((has(object.status.conditions) && object.status.conditions.exists(c, c.type == 'Ready' && c.status == 'False')) ||
+    (has(object.status.renewalTime) && now - timestamp(object.status.renewalTime) > duration('1h')))
+  evidence:
+    - name: valid-until
+      expression: "has(object.status.notAfter) ? object.status.notAfter : 'never issued'"
+    - name: renewal-was-due
+      expression: "has(object.status.renewalTime) ? object.status.renewalTime : ''"
+    - name: issuer
+      expression: "(has(object.spec.issuerRef.kind) ? object.spec.issuerRef.kind : 'Issuer') + '/' + object.spec.issuerRef.name"
+    - name: message
+      expression: >-
+        has(object.status.conditions) ? object.status.conditions.filter(c, c.type in ['Ready', 'Issuing'] && has(c.message))
+        .map(c, c.type + ' ' + c.status + ': ' + c.message).join('; ') : ''

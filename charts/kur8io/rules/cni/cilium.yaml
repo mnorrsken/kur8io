@@ -24,6 +24,17 @@
 # its pods. Detect only: the cause can be anywhere between the nodes
 # (firewall, routing, MTU), so it is Undiagnosed and a human is told.
 #
+# cni-cilium-endpoint-regeneration: the agent cannot write a pod's network
+# rules into the kernel. The pod keeps the old ones, so a new NetworkPolicy
+# does not work for it, or it has no network at all. Detect only: the usual
+# cause is a policy with more entries than the policy map has room for, and a
+# restart does not help there.
+#
+# cni-cilium-map-pressure: one of Cilium's BPF maps is 90% full. Beyond that
+# connections, Services or policies are lost. Detect only: the size is part of
+# Cilium's configuration. Needs Cilium's Prometheus metrics; without them the
+# check passes.
+#
 # Fault tests: test/fault/cni_plugins_test.go (kind with Cilium, make
 # test-fault-cilium; k3s lab with Cilium).
 apiVersion: kur8io.nlforge.se/v1alpha1
@@ -244,3 +255,45 @@ spec:
       expression: "result.unreachableNodeNames.join(', ')"
     - name: unreachable-pods-on
       expression: "result.unreachableEndpointNames.join(', ')"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: cni-cilium-endpoint-regeneration
+spec:
+  domain: cni
+  interval: 1m
+  for: 5m
+  source:
+    type: Plugin
+    plugin:
+      plugin: cilium
+      probe: EndpointRegeneration
+  faultWhen: "result.reachable && result.failing > 0"
+  evidence:
+    - name: pods
+      expression: "result.failingNames.join(', ')"
+    - name: how-many
+      expression: "string(int(result.failing)) + ' of ' + string(int(result.endpoints))"
+    - name: message
+      expression: "result.messages.join('; ')"
+    - name: policy-map-full
+      expression: "result.mapFull ? 'yes' : 'no'"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: cni-cilium-map-pressure
+spec:
+  domain: cni
+  interval: 1m
+  for: 10m
+  source:
+    type: Plugin
+    plugin:
+      plugin: cilium
+      probe: MapPressure
+  faultWhen: "result.metrics && result.maxPercent >= 90.0"
+  evidence:
+    - name: maps
+      expression: "result.fullMaps.join(', ')"

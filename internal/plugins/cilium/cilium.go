@@ -44,6 +44,9 @@ const (
 	DefaultAPISocket = "/var/run/cilium/cilium.sock"
 	// DefaultHealthSocket is cilium-health's API.
 	DefaultHealthSocket = "/var/run/cilium/health.sock"
+	// DefaultMetricsAddress is the port of Cilium's chart, which serves it on
+	// the host's network with prometheus.enabled.
+	DefaultMetricsAddress = "127.0.0.1:9962"
 	// maxBody caps an answer; a status with many controllers is some 100 KiB.
 	maxBody = 4 << 20
 	// maxListed caps the names listed in a value.
@@ -51,11 +54,16 @@ const (
 	// maxWait is how long the agent has to answer.
 	maxWait = 5 * time.Second
 	stateOK = "Ok"
+	// keyReachable is the value that says whether the agent answered.
+	keyReachable = "reachable"
 )
 
 // Plugin asks one node's Cilium agent.
 type Plugin struct {
 	APISocket, HealthSocket string
+	// MetricsAddress is where the agent serves its Prometheus metrics,
+	// host:port.
+	MetricsAddress string
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 }
@@ -77,6 +85,19 @@ func (p *Plugin) SDK(version string) *sdk.Plugin {
 				"health endpoint (a pod address) answered. Values: reachable, nodes, unreachableNodes, " +
 				"unreachableNodeNames, unreachableEndpoints, unreachableEndpointNames, ageSeconds.",
 			Run: p.nodeConnectivity,
+		},
+		{
+			Name: "EndpointRegeneration",
+			Description: "Whether the agent can write the network rules of the node's pods into the kernel: ok when " +
+				"no endpoint's last try failed. Values: reachable, endpoints, failing, failingNames, messages, mapFull " +
+				"(a failure is about the policy map).",
+			Run: p.endpointRegeneration,
+		},
+		{
+			Name: "MapPressure",
+			Description: "How full Cilium's BPF maps are, from the agent's Prometheus metrics: ok below 90%. Values: " +
+				"metrics (false when they are turned off), fullest, maxPercent, fullMaps.",
+			Run: p.mapPressure,
 		},
 	}}
 }
@@ -161,7 +182,7 @@ func stateOf(s *state) string {
 var ipamRE = regexp.MustCompile(`IPv4: (\d+)/(\d+) allocated`)
 
 func (p *Plugin) agentHealth(ctx context.Context, _ sdk.ProbeRequest) (sdk.Result, error) {
-	v := map[string]any{"reachable": false, "state": "", "message": "", "kubernetesState": "", "kvstoreState": "",
+	v := map[string]any{keyReachable: false, "state": "", "message": "", "kubernetesState": "", "kvstoreState": "",
 		"healthState": "", "cniFileState": "", "failingControllers": 0, "failingControllerNames": []string{},
 		"ipamUsed": 0, "ipamCapacity": 0, "ipamUsedPercent": 0.0}
 	var st statusResponse
@@ -169,7 +190,7 @@ func (p *Plugin) agentHealth(ctx context.Context, _ sdk.ProbeRequest) (sdk.Resul
 		// The agent not answering is the fault this probe is for.
 		return sdk.Result{OK: false, Error: "the Cilium agent does not answer: " + err.Error(), Values: v}, nil
 	}
-	v["reachable"] = true
+	v[keyReachable] = true
 	if st.Cilium != nil {
 		v["state"], v["message"] = st.Cilium.State, st.Cilium.Msg
 	}
@@ -255,13 +276,13 @@ func failed(a *address, last *time.Time) string {
 }
 
 func (p *Plugin) nodeConnectivity(ctx context.Context, _ sdk.ProbeRequest) (sdk.Result, error) {
-	v := map[string]any{"reachable": false, "nodes": 0, "unreachableNodes": 0, "unreachableNodeNames": []string{},
+	v := map[string]any{keyReachable: false, "nodes": 0, "unreachableNodes": 0, "unreachableNodeNames": []string{},
 		"unreachableEndpoints": 0, "unreachableEndpointNames": []string{}, "ageSeconds": 0}
 	var st healthResponse
 	if err := get(ctx, p.HealthSocket, "/v1beta/status", &st); err != nil {
 		return sdk.Result{OK: false, Error: "cilium-health does not answer: " + err.Error(), Values: v}, nil
 	}
-	v["reachable"] = true
+	v[keyReachable] = true
 	var last time.Time
 	nodes, endpoints, problems := []string{}, []string{}, []string{}
 	count := 0

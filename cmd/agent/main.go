@@ -21,6 +21,8 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -39,8 +41,10 @@ import (
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/agent"
+	"github.com/mnorrsken/kur8io/internal/agent/conntrack"
 	"github.com/mnorrsken/kur8io/internal/agent/distro"
 	"github.com/mnorrsken/kur8io/internal/agent/journal"
+	"github.com/mnorrsken/kur8io/internal/agent/mesh"
 	"github.com/mnorrsken/kur8io/internal/agent/nodeops"
 	"github.com/mnorrsken/kur8io/internal/agent/probe"
 	"github.com/mnorrsken/kur8io/internal/agent/store"
@@ -63,6 +67,8 @@ func main() {
 		healthAddr   string
 		metricsAddr  string
 		apiEndpoints string
+		meshPort     uint
+		staleCT      bool
 		wd           watchdogFlags
 	)
 	flag.StringVar(&nodeName, "node-name", os.Getenv("NODE_NAME"), "The node this agent runs on.")
@@ -76,6 +82,10 @@ func main() {
 	flag.StringVar(&apiEndpoints, "api-endpoints", "",
 		"API server endpoints (host:port, comma-separated) tried in order instead of the kubernetes Service. "+
 			"\"local\" stands for the distribution's endpoints on this node. Empty uses the in-cluster config.")
+	flag.UintVar(&meshPort, "node-network-port", 0,
+		"UDP port on the node's address where the agents of the nodes test the network between them. 0 turns it off.")
+	flag.BoolVar(&staleCT, "stale-conntrack", false,
+		"Look for stale UDP connection tracking entries, and delete them for a runbook. Needs CAP_NET_ADMIN.")
 	flag.StringVar(&wd.device, "watchdog-device", "",
 		"Watchdog device the agent feeds while its probe loop runs, e.g. /dev/watchdog. Empty: no watchdog.")
 	flag.DurationVar(&wd.timeout, "watchdog-timeout", 5*time.Minute,
@@ -86,7 +96,8 @@ func main() {
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 	log := ctrl.Log.WithName("agent")
 
-	if err := run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, apiEndpoints, wd); err != nil {
+	err := run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, apiEndpoints, meshPort, staleCT, wd)
+	if err != nil {
 		log.Error(err, "Agent failed")
 		os.Exit(1)
 	}
@@ -98,10 +109,13 @@ type watchdogFlags struct {
 }
 
 func run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, apiEndpoints string,
-	wdf watchdogFlags) error {
+	meshPort uint, staleCT bool, wdf watchdogFlags) error {
 	log := ctrl.Log.WithName("agent")
 	if nodeName == "" {
 		return errors.New("--node-name or NODE_NAME is required")
+	}
+	if meshPort > math.MaxUint16 {
+		return fmt.Errorf("--node-network-port %d is not a port", meshPort)
 	}
 	log.Info("Starting kur8io agent", "version", version.String(), "node", nodeName)
 	ctx := ctrl.SetupSignalHandler()
@@ -185,6 +199,18 @@ func run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, ap
 		Runner:   runner,
 		Executor: &agent.Executor{NodeName: nodeName, Ops: ops, Plugins: plugs, Journal: j, Clock: clk},
 		Dialer:   dialer,
+	}
+
+	if meshPort != 0 {
+		a.Mesh = &mesh.Mesh{Port: uint16(meshPort), Log: log.WithName("mesh")}
+		runner.Env.Mesh = a.Mesh
+		go a.Mesh.Serve(ctx)
+	}
+
+	if staleCT {
+		a.Services = &agent.ServiceLookup{}
+		table := &conntrack.Table{Lookup: a.Services.Lookup}
+		runner.Env.StaleConntrack, ops.FlushConntrack = table.Stale, table.Flush
 	}
 
 	serve(ctx, "Health", &http.Server{Addr: healthAddr, Handler: a.HealthHandler(), ReadHeaderTimeout: 5 * time.Second})

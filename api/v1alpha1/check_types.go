@@ -22,7 +22,7 @@ import (
 )
 
 // SourceType says who runs a check.
-// +kubebuilder:validation:Enum=Kubernetes;Node;Endpoints;Admission;Plugin
+// +kubebuilder:validation:Enum=Kubernetes;Node;Endpoints;Admission;Plugin;NetworkPolicy
 type SourceType string
 
 const (
@@ -42,6 +42,25 @@ const (
 	// selected nodes, on its own node, or the controller for a plugin with
 	// scope Cluster.
 	SourcePlugin SourceType = "Plugin"
+	// SourceNetworkPolicy checks run in the controller: it reads the
+	// NetworkPolicies and works out whether they let through traffic that
+	// the cluster needs.
+	SourceNetworkPolicy SourceType = "NetworkPolicy"
+)
+
+// NetworkFlow is traffic that the cluster needs.
+// +kubebuilder:validation:Enum=DNS;API;DNSServer
+type NetworkFlow string
+
+const (
+	// FlowDNS is from the pods in the infrastructure namespaces to the
+	// cluster's DNS server.
+	FlowDNS NetworkFlow = "DNS"
+	// FlowAPI is from those pods, if they have a token of their own
+	// ServiceAccount, to the API servers.
+	FlowAPI NetworkFlow = "API"
+	// FlowDNSServer is from every pod in the cluster into the DNS server.
+	FlowDNSServer NetworkFlow = "DNSServer"
 )
 
 // AdmissionKind is a kind an Admission source creates with dry run.
@@ -64,7 +83,7 @@ const (
 )
 
 // NodeProbe is a typed probe the node agent runs on the host network.
-// +kubebuilder:validation:Enum=KubeletHealthz;ContainerRuntime;CNIConfig;SystemdUnit;HTTP;TCP;DNS;Memory;APIServerReadyz;Etcd;ServiceProxy;Certificates;APIServerFlowControl;HostLocalIPAM;VolumeMounts;VolumeStats;NodeFilesystems;ContainerLogs;KernelLimits;TimeSync;CPUThrottling
+// +kubebuilder:validation:Enum=KubeletHealthz;ContainerRuntime;CNIConfig;SystemdUnit;HTTP;TCP;DNS;Memory;APIServerReadyz;Etcd;ServiceProxy;Certificates;APIServerFlowControl;HostLocalIPAM;VolumeMounts;VolumeStats;NodeFilesystems;ContainerLogs;KernelLimits;TimeSync;CPUThrottling;NodeNetwork;StaleConntrack
 type NodeProbe string
 
 const (
@@ -121,16 +140,22 @@ const (
 	// infrastructure namespaces on the node had to wait because of their
 	// CPU limit, and names each of their pods as a target of its own.
 	ProbeCPUThrottling NodeProbe = "CPUThrottling"
+	// ProbeNodeNetwork sends packets, small and as large as the link
+	// allows, to the agents of the other nodes over the nodes' own network.
+	ProbeNodeNetwork NodeProbe = "NodeNetwork"
+	// ProbeStaleConntrack looks in the node's connection tracking table for
+	// UDP entries that still send a Service's packets to a pod that is gone.
+	ProbeStaleConntrack NodeProbe = "StaleConntrack"
 )
 
 // CheckSource says what a check observes.
-// +kubebuilder:validation:XValidation:rule="[has(self.kubernetes), has(self.node), has(self.endpoints), has(self.admission), has(self.plugin)].filter(x, x).size() == 1 && (self.type == 'Kubernetes' ? has(self.kubernetes) : self.type == 'Node' ? has(self.node) : self.type == 'Endpoints' ? has(self.endpoints) : self.type == 'Admission' ? has(self.admission) : has(self.plugin))",message="set kubernetes for type Kubernetes, node for type Node, endpoints for type Endpoints, admission for type Admission and plugin for type Plugin, and only that one"
+// +kubebuilder:validation:XValidation:rule="[has(self.kubernetes), has(self.node), has(self.endpoints), has(self.admission), has(self.plugin), has(self.networkPolicy)].filter(x, x).size() == 1 && (self.type == 'Kubernetes' ? has(self.kubernetes) : self.type == 'Node' ? has(self.node) : self.type == 'Endpoints' ? has(self.endpoints) : self.type == 'Admission' ? has(self.admission) : self.type == 'NetworkPolicy' ? has(self.networkPolicy) : has(self.plugin))",message="set kubernetes for type Kubernetes, node for type Node, endpoints for type Endpoints, admission for type Admission, networkPolicy for type NetworkPolicy and plugin for type Plugin, and only that one"
 type CheckSource struct {
 	// type is Kubernetes (the controller reads API objects), Node (the node
 	// agent runs a probe), Endpoints (the controller probes a Service's
 	// endpoints), Admission (the controller sends dry-run creates through
-	// the admission webhooks) or Plugin (the node agent calls a plugin's
-	// probe).
+	// the admission webhooks), NetworkPolicy (the controller evaluates the
+	// NetworkPolicies) or Plugin (the node agent calls a plugin's probe).
 	// +required
 	Type SourceType `json:"type"`
 
@@ -155,6 +180,12 @@ type CheckSource struct {
 	// or its configuration when it is called by URL.
 	// +optional
 	Admission *AdmissionSource `json:"admission,omitempty"`
+
+	// networkPolicy selects the traffic that the NetworkPolicies must let
+	// through. A policy that does not is the target of any incident.
+	// +optional
+	NetworkPolicy *NetworkPolicySource `json:"networkPolicy,omitempty"`
+
 	// plugin selects the plugin probe to call. With scope Node the node
 	// agent calls it and the node is the target of any incident; with scope
 	// Cluster the controller calls it and the probe names the targets.
@@ -233,6 +264,26 @@ type AdmissionSource struct {
 	Kinds []AdmissionKind `json:"kinds"`
 }
 
+// NetworkPolicySource is traffic that the cluster needs. The controller reads
+// the NetworkPolicies and works out whether they allow it; it sends no
+// packets. When several policies together block a pod, the target is the one
+// that selects all pods of its namespace, or else the first by name. Pods that
+// a policy selects by label and allows no outgoing traffic at all are left out:
+// that is on purpose. Nothing is reported where Cilium's or Calico's own
+// policies, or cluster-wide ones, could allow the traffic after all.
+//
+// Each policy to blame is `result` in CEL:
+//
+//	flow      string  DNS, API or DNSServer
+//	policies  list    the names of all policies that limit the pods
+//	pods      list    namespace/name of the blocked pods, 10 at most
+//	podCount  int     how many there are
+type NetworkPolicySource struct {
+	// flow to look at.
+	// +required
+	Flow NetworkFlow `json:"flow"`
+}
+
 // EndpointsSource is a Service whose ready endpoints the controller probes
 // one by one, from its own node. The probe result is `result` in CEL:
 //
@@ -289,11 +340,48 @@ type EndpointsSource struct {
 	Timeout metav1.Duration `json:"timeout,omitzero"`
 }
 
+// RelatedObjects selects objects a check compares its own with. The
+// controller needs read access to them, like to the check's own.
+// +kubebuilder:validation:XValidation:rule="!has(self.infraNamespaces) || !self.infraNamespaces || !has(self.namespace)",message="infraNamespaces and namespace exclude each other"
+type RelatedObjects struct {
+	// name the expressions use: related.<name>.
+	// +required
+	// +kubebuilder:validation:MaxLength=31
+	// +kubebuilder:validation:Pattern=`^[a-z][a-zA-Z0-9]*$`
+	Name string `json:"name"`
+
+	// apiVersion of the objects.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	APIVersion string `json:"apiVersion"`
+
+	// kind of the objects.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	Kind string `json:"kind"`
+
+	// namespace limits the objects to one namespace.
+	// +optional
+	// +kubebuilder:validation:MaxLength=63
+	Namespace string `json:"namespace,omitempty"`
+
+	// infraNamespaces limits the objects to the infrastructure namespaces.
+	// +optional
+	InfraNamespaces bool `json:"infraNamespaces,omitempty"`
+
+	// labelSelector limits the objects by label.
+	// +optional
+	LabelSelector *metav1.LabelSelector `json:"labelSelector,omitempty"`
+}
+
 // KubernetesSource selects API objects. The controller needs read access to
 // them; the chart grants it per domain.
 // +kubebuilder:validation:XValidation:rule="!has(self.involvedObject) || !self.involvedObject || (self.apiVersion == 'v1' && self.kind == 'Event' && !has(self.aggregate))",message="involvedObject needs apiVersion v1, kind Event and no aggregate"
 // +kubebuilder:validation:XValidation:rule="!has(self.getInvolvedObject) || !self.getInvolvedObject || (has(self.involvedObject) && self.involvedObject)",message="getInvolvedObject needs involvedObject"
 // +kubebuilder:validation:XValidation:rule="!has(self.infraNamespaces) || !self.infraNamespaces || !has(self.namespace)",message="infraNamespaces and namespace exclude each other"
+// +kubebuilder:validation:XValidation:rule="!has(self.related) || !has(self.aggregate)",message="related and aggregate exclude each other"
 type KubernetesSource struct {
 	// apiVersion of the objects, such as v1 or apiregistration.k8s.io/v1.
 	// +required
@@ -317,6 +405,23 @@ type KubernetesSource struct {
 	// kube-system, Kuratio's own and the Policy's spec.infraNamespaces.
 	// +optional
 	InfraNamespaces bool `json:"infraNamespaces,omitempty"`
+
+	// optional says that the kind belongs to an add-on, such as MetalLB, that
+	// need not be installed. Without it the check passes, instead of being
+	// reported as invalid.
+	// +optional
+	Optional bool `json:"optional,omitempty"`
+
+	// related are objects of other kinds that faultWhen, nodeName and the
+	// evidence compare the object with. They see them as related.<name>, a
+	// list. A kind the API server does not serve has no entry: test it with
+	// 'name' in related. When a list has more objects than a check reads,
+	// the run is an error, since what is missing cannot be told.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=4
+	Related []RelatedObjects `json:"related,omitempty"`
 
 	// labelSelector limits the objects by label.
 	// +optional
@@ -469,11 +574,13 @@ type CheckSpec struct {
 	// faultWhen is true when the fault is present. For a Kubernetes source it
 	// sees `object`, the API object, `now`, `nodeNames`, the names of the
 	// Nodes that exist, `cordonedNodes`, those marked unschedulable, and
-	// `infraNamespaces`, the infrastructure namespaces; with aggregate, `objects`,
+	// `infraNamespaces`, the infrastructure namespaces, and `related`, the
+	// source's related objects; with aggregate, `objects`,
 	// all of them, and `now`. For a Node source it sees `result`, the probe
 	// result, `node`, the Node object, and `maintenanceNodes`, the names of
 	// the nodes in maintenance (Policy status.maintenance); a Plugin source
-	// the same. For an Endpoints or Admission source it sees `result`.
+	// the same. For an Endpoints, Admission or NetworkPolicy
+	// source it sees `result`.
 	// +required
 	FaultWhen CELExpression `json:"faultWhen"`
 

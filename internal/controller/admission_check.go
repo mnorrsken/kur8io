@@ -115,7 +115,7 @@ func (r *CheckReconciler) runAdmission(ctx context.Context, chk *kur8iov1alpha1.
 		res["ok"] = false
 		res["error"] = cut(createErr.Error(), 1024)
 		o := incident.Observation{Target: target}
-		judge(ctx, r.Engine, chk, engine.KindCheckAdmission, map[string]any{"result": res}, &o)
+		judge(ctx, r.Engine, chk, engine.KindCheckAdmission, map[string]any{varResult: res}, &o)
 		obs = append(obs, o)
 	}
 	if err := incident.Apply(ctx, r.Client, now, chk, obs, true); err != nil {

@@ -90,7 +90,7 @@ func faultyIncidentIn(ctx context.Context, domain kur8iov1alpha1.Domain, name, c
 		FaultSince:      &t,
 		LastSeenTime:    &t,
 		LastCheckedTime: &t,
-		Evidence:        []kur8iov1alpha1.EvidenceEntry{{Name: "error", Value: "connection refused"}},
+		Evidence:        []kur8iov1alpha1.EvidenceEntry{{Name: keyError, Value: "connection refused"}},
 		History:         []kur8iov1alpha1.HistoryEntry{{Time: t, Phase: kur8iov1alpha1.IncidentDetected}},
 	}
 	Expect(k8sClient.Status().Update(ctx, inc)).To(Succeed())

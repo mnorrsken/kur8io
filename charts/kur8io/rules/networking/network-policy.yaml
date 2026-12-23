@@ -1,0 +1,81 @@
+# Built-in rules: a NetworkPolicy blocks traffic that the cluster needs.
+#
+# The controller reads the policies and works out what they allow (source
+# NetworkPolicy); it sends no packets. The usual cause is a "deny all" policy
+# without one that lets DNS through.
+#
+# networking-policy-blocks-dns: a pod in an infrastructure namespace may not
+# ask the cluster's DNS server.
+#
+# networking-policy-blocks-api: such a pod, with a ServiceAccount of its own,
+# may not connect to the API servers.
+#
+# networking-policy-blocks-dns-server: the DNS server's own policies do not
+# let in the pods of the cluster.
+#
+# Detect only, always: a policy is there for a reason, and only its owner
+# knows it. The incident is on the policy.
+#
+# Fault test: test/fault/network_policy_test.go (kind).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-policy-blocks-dns
+spec:
+  domain: networking
+  interval: 1m
+  for: 3m
+  source:
+    type: NetworkPolicy
+    networkPolicy:
+      flow: DNS
+  faultWhen: "result.podCount > 0"
+  evidence:
+    - name: policies
+      expression: "result.policies.join(', ')"
+    - name: blocked-pods
+      expression: "result.pods.join(', ')"
+    - name: how-many
+      expression: result.podCount
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-policy-blocks-api
+spec:
+  domain: networking
+  interval: 1m
+  for: 3m
+  source:
+    type: NetworkPolicy
+    networkPolicy:
+      flow: API
+  faultWhen: "result.podCount > 0"
+  evidence:
+    - name: policies
+      expression: "result.policies.join(', ')"
+    - name: blocked-pods
+      expression: "result.pods.join(', ')"
+    - name: how-many
+      expression: result.podCount
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-policy-blocks-dns-server
+spec:
+  domain: networking
+  interval: 1m
+  for: 3m
+  source:
+    type: NetworkPolicy
+    networkPolicy:
+      flow: DNSServer
+  faultWhen: "result.podCount > 0"
+  evidence:
+    - name: policies
+      expression: "result.policies.join(', ')"
+    - name: blocked-pods
+      expression: "result.pods.join(', ')"
+    - name: how-many
+      expression: result.podCount

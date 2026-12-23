@@ -37,12 +37,14 @@ func main() {
 	dir := flag.String("socket-dir", sdk.DefaultSocketDir, "directory of the plugin sockets")
 	api := flag.String("cilium-socket", cilium.DefaultAPISocket, "the Cilium agent's API socket")
 	health := flag.String("health-socket", cilium.DefaultHealthSocket, "cilium-health's API socket")
+	metrics := flag.String("cilium-metrics", cilium.DefaultMetricsAddress,
+		"host:port of the Cilium agent's Prometheus metrics")
 	flag.Parse()
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	p := &cilium.Plugin{APISocket: *api, HealthSocket: *health}
+	p := &cilium.Plugin{APISocket: *api, HealthSocket: *health, MetricsAddress: *metrics}
 	log.Info("Serving", "plugin", cilium.Name, "version", version.Version, "dir", *dir)
 	if err := sdk.Serve(ctx, p.SDK(version.Version), *dir); err != nil {
 		log.Error("Serving", "error", err)

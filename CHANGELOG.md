@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### Added
+- **New domain `networking`: load balancers and BGP** (milestone 4) — in `enforce`, a MetalLB pod that runs but is not ready is restarted, and so are kube-vip when nobody holds the virtual IP of the control plane, and the routing pod of a node that lost all its BGP sessions while other nodes still have theirs. Reported only: a Service of type `LoadBalancer` without an address (names the full pools) or that no node announces, an invalid MetalLB configuration, and a router that no node has a session to. Without MetalLB and kube-vip the checks pass. Fault tests: `make test-fault-networking`.
+- **Ingress, Gateway API and certificates** — in `enforce`, a Traefik or ingress-nginx pod that runs but is not ready is restarted. Reported only, with the reason the controller gives: Gateways and HTTPRoutes that do not work, and cert-manager certificates that are not ready or were not renewed in time.
+- **The network between nodes** — the agents on the nodes send each other packets, small and as large as the link allows, every minute. Reported: a node that cannot reach another one, also when only one direction is broken, and a wrong MTU, with a size that does get through. This uses **UDP port 8084 on every node** (`agent.nodeNetworkPort`, `0` turns it off): open it between the nodes in a firewall. The agent answers nodes of the cluster only. New probe `NodeNetwork`.
+- **Services** — in `enforce`, UDP connection tracking entries that still send a Service's packets to a pod that is gone are deleted on the node, so that a sender that never pauses reaches a new pod. TCP is left alone. Reported only: an infrastructure Service whose ready pods are not in an EndpointSlice, and a slice with a pod that is gone. New probe `StaleConntrack`, new action `FlushStaleConntrack`.
+- **NetworkPolicies** — reported: a policy that keeps pods in the infrastructure namespaces from the cluster's DNS server or the API servers, and one on the DNS server that keeps pods out. The incident names the policy. New check source `NetworkPolicy`; it reads policies and sends no packets.
+- **More Cilium checks** (Cilium plugin) — reported: pods whose network rules Cilium cannot write into the kernel, and BPF maps that are 90% full. The second needs Cilium's Prometheus metrics (`plugins.cilium.metrics`). New probes `EndpointRegeneration` and `MapPressure`.
+- **For your own Checks** — a Kubernetes source can compare its objects with others: `related` lists them and the expressions see `related.<name>`. With `optional: true` a check on a kind that is not installed passes, instead of being invalid. Apply the CRDs before the upgrade.
+
+### Changed
+- **The agent has the capability `NET_ADMIN`** — the kernel asks for it to read and change the connection tracking table. It had none before. `agent.staleConntrack: false` takes it away. The agent may also list Services.
+- **The controller may read more** — MetalLB's address pools and states (not its BGP peers, which can hold a password), Gateways, HTTPRoutes, cert-manager's Certificates and NetworkPolicies. Of Cilium's, Calico's and cluster-wide network policies it needs to know only that they are there.
+
 ## [0.7.0] - 2026-12-22
 
 > The full fault-injection suites were **not run** for this release. The tests of the new domain `capacity` pass on kind; the one with a wrong clock (k3s lab) was not run.

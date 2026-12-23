@@ -94,11 +94,13 @@ spec:
                   faultWhen is true when the fault is present. For a Kubernetes source it
                   sees `object`, the API object, `now`, `nodeNames`, the names of the
                   Nodes that exist, `cordonedNodes`, those marked unschedulable, and
-                  `infraNamespaces`, the infrastructure namespaces; with aggregate, `objects`,
+                  `infraNamespaces`, the infrastructure namespaces, and `related`, the
+                  source's related objects; with aggregate, `objects`,
                   all of them, and `now`. For a Node source it sees `result`, the probe
                   result, `node`, the Node object, and `maintenanceNodes`, the names of
                   the nodes in maintenance (Policy status.maintenance); a Plugin source
-                  the same. For an Endpoints or Admission source it sees `result`.
+                  the same. For an Endpoints, Admission or NetworkPolicy
+                  source it sees `result`.
                 maxLength: 2048
                 minLength: 1
                 type: string
@@ -342,6 +344,107 @@ spec:
                         maxLength: 2048
                         minLength: 1
                         type: string
+                      optional:
+                        description: |-
+                          optional says that the kind belongs to an add-on, such as MetalLB, that
+                          need not be installed. Without it the check passes, instead of being
+                          reported as invalid.
+                        type: boolean
+                      related:
+                        description: |-
+                          related are objects of other kinds that faultWhen, nodeName and the
+                          evidence compare the object with. They see them as related.<name>, a
+                          list. A kind the API server does not serve has no entry: test it with
+                          'name' in related. When a list has more objects than a check reads,
+                          the run is an error, since what is missing cannot be told.
+                        items:
+                          description: |-
+                            RelatedObjects selects objects a check compares its own with. The
+                            controller needs read access to them, like to the check's own.
+                          properties:
+                            apiVersion:
+                              description: apiVersion of the objects.
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                            infraNamespaces:
+                              description: infraNamespaces limits the objects to the
+                                infrastructure namespaces.
+                              type: boolean
+                            kind:
+                              description: kind of the objects.
+                              maxLength: 63
+                              minLength: 1
+                              type: string
+                            labelSelector:
+                              description: labelSelector limits the objects by label.
+                              properties:
+                                matchExpressions:
+                                  description: matchExpressions is a list of label
+                                    selector requirements. The requirements are ANDed.
+                                  items:
+                                    description: |-
+                                      A label selector requirement is a selector that contains values, a key, and an operator that
+                                      relates the key and values.
+                                    properties:
+                                      key:
+                                        description: key is the label key that the
+                                          selector applies to.
+                                        type: string
+                                      operator:
+                                        description: |-
+                                          operator represents a key's relationship to a set of values.
+                                          Valid operators are In, NotIn, Exists and DoesNotExist.
+                                        type: string
+                                      values:
+                                        description: |-
+                                          values is an array of string values. If the operator is In or NotIn,
+                                          the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                          the values array must be empty. This array is replaced during a strategic
+                                          merge patch.
+                                        items:
+                                          type: string
+                                        type: array
+                                        x-kubernetes-list-type: atomic
+                                    required:
+                                    - key
+                                    - operator
+                                    type: object
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                                matchLabels:
+                                  additionalProperties:
+                                    type: string
+                                  description: |-
+                                    matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                                    map is equivalent to an element of matchExpressions, whose key field is "key", the
+                                    operator is "In", and the values array contains only "value". The requirements are ANDed.
+                                  type: object
+                              type: object
+                              x-kubernetes-map-type: atomic
+                            name:
+                              description: 'name the expressions use: related.<name>.'
+                              maxLength: 31
+                              pattern: ^[a-z][a-zA-Z0-9]*$
+                              type: string
+                            namespace:
+                              description: namespace limits the objects to one namespace.
+                              maxLength: 63
+                              type: string
+                          required:
+                          - apiVersion
+                          - kind
+                          - name
+                          type: object
+                          x-kubernetes-validations:
+                          - message: infraNamespaces and namespace exclude each other
+                            rule: '!has(self.infraNamespaces) || !self.infraNamespaces
+                              || !has(self.namespace)'
+                        maxItems: 4
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - name
+                        x-kubernetes-list-type: map
                     required:
                     - apiVersion
                     - kind
@@ -357,6 +460,23 @@ spec:
                     - message: infraNamespaces and namespace exclude each other
                       rule: '!has(self.infraNamespaces) || !self.infraNamespaces ||
                         !has(self.namespace)'
+                    - message: related and aggregate exclude each other
+                      rule: '!has(self.related) || !has(self.aggregate)'
+                  networkPolicy:
+                    description: |-
+                      networkPolicy selects the traffic that the NetworkPolicies must let
+                      through. A policy that does not is the target of any incident.
+                    properties:
+                      flow:
+                        description: flow to look at.
+                        enum:
+                        - DNS
+                        - API
+                        - DNSServer
+                        type: string
+                    required:
+                    - flow
+                    type: object
                   node:
                     description: |-
                       node selects the probe the node agent runs. The node is the target of
@@ -450,6 +570,8 @@ spec:
                         - KernelLimits
                         - TimeSync
                         - CPUThrottling
+                        - NodeNetwork
+                        - StaleConntrack
                         type: string
                       timeout:
                         default: 5s
@@ -585,27 +707,30 @@ spec:
                       type is Kubernetes (the controller reads API objects), Node (the node
                       agent runs a probe), Endpoints (the controller probes a Service's
                       endpoints), Admission (the controller sends dry-run creates through
-                      the admission webhooks) or Plugin (the node agent calls a plugin's
-                      probe).
+                      the admission webhooks), NetworkPolicy (the controller evaluates the
+                      NetworkPolicies) or Plugin (the node agent calls a plugin's probe).
                     enum:
                     - Kubernetes
                     - Node
                     - Endpoints
                     - Admission
                     - Plugin
+                    - NetworkPolicy
                     type: string
                 required:
                 - type
                 type: object
                 x-kubernetes-validations:
                 - message: set kubernetes for type Kubernetes, node for type Node,
-                    endpoints for type Endpoints, admission for type Admission and
-                    plugin for type Plugin, and only that one
+                    endpoints for type Endpoints, admission for type Admission, networkPolicy
+                    for type NetworkPolicy and plugin for type Plugin, and only that
+                    one
                   rule: '[has(self.kubernetes), has(self.node), has(self.endpoints),
-                    has(self.admission), has(self.plugin)].filter(x, x).size() ==
-                    1 && (self.type == ''Kubernetes'' ? has(self.kubernetes) : self.type
-                    == ''Node'' ? has(self.node) : self.type == ''Endpoints'' ? has(self.endpoints)
-                    : self.type == ''Admission'' ? has(self.admission) : has(self.plugin))'
+                    has(self.admission), has(self.plugin), has(self.networkPolicy)].filter(x,
+                    x).size() == 1 && (self.type == ''Kubernetes'' ? has(self.kubernetes)
+                    : self.type == ''Node'' ? has(self.node) : self.type == ''Endpoints''
+                    ? has(self.endpoints) : self.type == ''Admission'' ? has(self.admission)
+                    : self.type == ''NetworkPolicy'' ? has(self.networkPolicy) : has(self.plugin))'
             required:
             - domain
             - faultWhen

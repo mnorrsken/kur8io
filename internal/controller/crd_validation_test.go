@@ -36,7 +36,7 @@ import (
 const pluginCilium = "cilium"
 
 // sourceMessage is the CRD's message for a source that does not match its type.
-const sourceMessage = "set kubernetes for type Kubernetes, node for type Node, endpoints for type Endpoints, admission for type Admission and plugin for type Plugin"
+const sourceMessage = "set kubernetes for type Kubernetes, node for type Node, endpoints for type Endpoints, admission for type Admission, networkPolicy for type NetworkPolicy and plugin for type Plugin"
 
 var _ = Describe("CRD validation", func() {
 	DescribeTable("rejects invalid objects on create",
@@ -63,6 +63,11 @@ var _ = Describe("CRD validation", func() {
 		Entry("check: Admission source without admission", func() client.Object {
 			c := validCheck("bad-admission")
 			c.Spec.Source = kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourceAdmission}
+			return c
+		}(), sourceMessage),
+		Entry("check: NetworkPolicy source without networkPolicy", func() client.Object {
+			c := validCheck("bad-network-policy")
+			c.Spec.Source = kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourceNetworkPolicy}
 			return c
 		}(), sourceMessage),
 		Entry("check: Admission source with a Node source too", func() client.Object {

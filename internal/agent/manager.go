@@ -32,6 +32,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/config"
@@ -43,6 +44,7 @@ import (
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/agent/journal"
+	"github.com/mnorrsken/kur8io/internal/agent/mesh"
 	"github.com/mnorrsken/kur8io/internal/agent/store"
 	"github.com/mnorrsken/kur8io/internal/apiserver"
 	"github.com/mnorrsken/kur8io/internal/incident"
@@ -66,6 +68,11 @@ type Agent struct {
 	// Dialer, if the agent dials the API servers itself, learns their
 	// endpoints from the kubernetes EndpointSlice.
 	Dialer *apiserver.Dialer
+	// Mesh tests the network to the other nodes; nil turns that off.
+	Mesh *mesh.Mesh
+	// Services finds Services for the connection tracking entries; nil
+	// turns that off.
+	Services *ServiceLookup
 }
 
 // RunAPI runs a controller-runtime manager for the API side: it keeps the
@@ -81,6 +88,9 @@ func (a *Agent) RunAPI(ctx context.Context) error {
 			err = mgr.Start(ctx)
 		}
 		a.Runner.SetClient(nil)
+		if a.Services != nil {
+			a.Services.SetReader(nil)
+		}
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -106,7 +116,7 @@ func (a *Agent) newManager() (manager.Manager, error) {
 		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
 			&kur8iov1alpha1.Remediation{}: {Field: fields.OneTermEqualSelector("spec.nodeName", a.NodeName)},
 			&kur8iov1alpha1.Incident{}:    {Label: mine},
-			&corev1.Node{}:                {Field: fields.OneTermEqualSelector("metadata.name", a.NodeName)},
+			&corev1.Node{}:                a.nodeCache(),
 			&discoveryv1.EndpointSlice{}: {
 				Namespaces: map[string]cache.Config{metav1.NamespaceDefault: {}},
 				Label:      labels.SelectorFromSet(labels.Set{discoveryv1.LabelServiceName: "kubernetes"}),
@@ -130,7 +140,7 @@ func (a *Agent) newManager() (manager.Manager, error) {
 	err = ctrl.NewControllerManagedBy(mgr).
 		Named("agent-sync").
 		For(&kur8iov1alpha1.Check{}).
-		Watches(&corev1.Node{}, all).
+		Watches(&corev1.Node{}, all, builder.WithPredicates(a.nodeChanges())).
 		Watches(&discoveryv1.EndpointSlice{}, all).
 		Watches(&kur8iov1alpha1.Runbook{}, all).
 		Watches(&kur8iov1alpha1.Policy{}, all).
@@ -150,6 +160,9 @@ func (a *Agent) newManager() (manager.Manager, error) {
 
 	// After the caches have synced, the runner may write to the API.
 	err = mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
+		if a.Services != nil {
+			a.Services.SetReader(mgr.GetAPIReader())
+		}
 		a.Runner.SetClient(mgr.GetClient())
 		<-ctx.Done()
 		return nil
@@ -185,6 +198,14 @@ func (a *Agent) sync(ctx context.Context, c client.Client) error {
 	if err := c.Get(ctx, client.ObjectKey{Name: a.NodeName}, &node); err == nil {
 		if err := a.Store.SetNode(&node); err != nil {
 			errs = append(errs, err)
+		}
+	}
+	if a.Mesh != nil {
+		var nodes corev1.NodeList
+		if err := c.List(ctx, &nodes); err != nil {
+			errs = append(errs, err)
+		} else {
+			a.Mesh.SetNodes(MeshNodes(a.NodeName, nodes.Items))
 		}
 	}
 	var eps discoveryv1.EndpointSliceList

@@ -1,0 +1,83 @@
+# Built-in rules: the network between the nodes.
+#
+# The agents send each other packets over the nodes' own network, not the pod
+# network, every minute: small ones, and ones as large as the link allows.
+# Each agent reports the ways from its own node. All of this is reported only:
+# the cause is a switch, a firewall, a route or an MTU setting.
+#
+# networking-node-unreachable: nothing comes back from another node that is
+# Ready, neither from its agent nor from its kubelet's port. When the other
+# node's own packets do arrive, it is this node's packets that get lost.
+#
+# networking-node-mtu: small packets arrive, large ones are lost, and no
+# router says why. Connections then open and hang when data flows.
+#
+# networking-node-test-blocked: the other nodes are there, but none of their
+# agents answers: most likely a firewall drops the agents' UDP port, so the two
+# checks above see nothing.
+#
+# Fault tests: test/fault/node_network_test.go (kind: a dropped direction, a
+# small MTU, a frozen agent).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-node-unreachable
+spec:
+  domain: networking
+  interval: 1m
+  for: 5m
+  source:
+    type: Node
+    node:
+      probe: NodeNetwork
+      timeout: 20s
+  faultWhen: "has(result.peers) && result.peers.exists(p, p.state == 'silent' && !(p.node in maintenanceNodes))"
+  evidence:
+    - name: nothing-comes-back-from
+      expression: >-
+        result.peers.filter(p, p.state == 'silent' && !p.heard).map(p, p.node + ' (' + p.address + ')').join(', ')
+    - name: own-packets-lost-to
+      expression: >-
+        result.peers.filter(p, p.state == 'silent' && p.heard).map(p, p.node + ' (' + p.address + ')').join(', ')
+    - name: nodes-reached
+      expression: "string(result.peers.filter(p, p.state != 'silent').size()) + ' of ' + string(size(result.peers))"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-node-mtu
+spec:
+  domain: networking
+  interval: 1m
+  for: 10m
+  source:
+    type: Node
+    node:
+      probe: NodeNetwork
+      timeout: 20s
+  faultWhen: "has(result.peers) && result.peers.exists(p, p.state == 'mtu' && !(p.node in maintenanceNodes))"
+  evidence:
+    - name: large-packets-lost-to
+      expression: >-
+        result.peers.filter(p, p.state == 'mtu').map(p, p.node + ' (' + p.address + '): ' + string(p.mtu) +
+        ' bytes are lost, ' + string(p.pathMtu) + ' arrive').join(', ')
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-node-test-blocked
+spec:
+  domain: networking
+  interval: 1m
+  for: 30m
+  source:
+    type: Node
+    node:
+      probe: NodeNetwork
+      timeout: 20s
+  faultWhen: "has(result.peers) && size(result.peers) > 0 && result.peers.all(p, p.state == 'noAgent')"
+  evidence:
+    - name: open-between-the-nodes
+      expression: "'UDP port ' + string(result.port)"
+    - name: nodes
+      expression: "result.peers.map(p, p.node).join(', ')"

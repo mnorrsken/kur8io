@@ -92,6 +92,7 @@ spec:
           args:
             - --cilium-socket={{ $p.socketDir }}/cilium.sock
             - --health-socket={{ $p.socketDir }}/health.sock
+            - --cilium-metrics={{ $p.metrics }}
           {{- else if eq $name "ovn" }}
           args:
             - --ovnkube-metrics={{ $p.ovnkubeMetrics }}

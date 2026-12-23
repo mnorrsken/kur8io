@@ -474,7 +474,7 @@ var _ = Describe("Built-in rules", func() {
 		eval := func(name string, r map[string]any) (bool, map[string]string) {
 			chk := byName[name]
 			Expect(chk).NotTo(BeNil(), name)
-			vars := map[string]any{keyResult: r, keyNode: node, "maintenanceNodes": maintenance}
+			vars := map[string]any{keyResult: r, keyNode: node, varMaintenance: maintenance}
 			got, err := e.EvalBool(ctx, engine.KindCheckNode, string(chk.Spec.FaultWhen), vars)
 			Expect(err).NotTo(HaveOccurred(), name)
 			ev := map[string]string{}
@@ -526,7 +526,7 @@ var _ = Describe("Built-in rules", func() {
 		Expect(fault).To(BeFalse(), "cilium-health down is the agent's fault, not connectivity")
 
 		// HostLocalIPAM is a built-in probe: Go ints.
-		ipam := map[string]any{"ok": true, keyError: "", "staleChecked": true, "stale": 0, "staleIPs": []any{},
+		ipam := map[string]any{"ok": true, keyError: "", "staleChecked": true, keyStale: 0, "staleIPs": []any{},
 			"maxUsedPercent": 40.0, "fullest": "cbr0", "allocated": 101, "capacity": 253}
 		fault, _ = eval(staleCheck, ipam)
 		Expect(fault).To(BeFalse())
@@ -852,7 +852,7 @@ var _ = Describe("Built-in rules", func() {
 				podStatus: map[string]any{
 					keyPhase: phaseRunning,
 					"containerStatuses": []any{map[string]any{
-						keyName: "coredns", "restartCount": int64(0), "state": map[string]any{"running": map[string]any{}},
+						keyName: dnsPodName, "restartCount": int64(0), "state": map[string]any{"running": map[string]any{}},
 					}},
 					keyConditions: []any{map[string]any{keyType: condReady, podStatus: condFalse, keyMessage: "containers not ready"}},
 				},
@@ -919,7 +919,7 @@ func coreDNSDeployment(wanted, available int64) map[string]any {
 		st["availableReplicas"] = available
 	}
 	return map[string]any{
-		keyMetadata: map[string]any{keyName: "coredns", keyNamespace: metav1.NamespaceSystem},
+		keyMetadata: map[string]any{keyName: dnsPodName, keyNamespace: metav1.NamespaceSystem},
 		keySpec:     map[string]any{"replicas": wanted},
 		podStatus:   st,
 	}

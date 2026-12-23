@@ -414,6 +414,7 @@ spec:
                           - VacuumJournal
                           - RemoveFailedPods
                           - RestartTimeSync
+                          - FlushStaleConntrack
                           type: string
                         vacuumJournal:
                           description: vacuumJournal tunes VacuumJournal.

@@ -90,7 +90,7 @@ var _ = Describe("Built-in storage rules", func() {
 				}
 			}
 			Expect(chk).NotTo(BeNil())
-			vars := map[string]any{keyNow: testT0, "nodeNames": []string{"w1", "w2"}, keyInvolved: map[string]any{}}
+			vars := map[string]any{keyNow: testT0, keyNodeNames: []string{"w1", "w2"}, keyInvolved: map[string]any{}}
 			switch in := input.(type) {
 			case aboutPod:
 				vars[keyObject], vars[keyInvolved] = in.event, in.pod
@@ -319,7 +319,7 @@ func deleted(since time.Duration) map[string]any {
 		md[keyDeletion] = ago(since)
 	}
 	return map[string]any{keyMetadata: md, keySpec: map[string]any{
-		"claimRef": map[string]any{keyNamespace: "app", keyName: "data"}}}
+		"claimRef": map[string]any{keyNamespace: appLabel, keyName: "data"}}}
 }
 
 var _ = Describe("The volume capacity rule", func() {

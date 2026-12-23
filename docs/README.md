@@ -11,6 +11,7 @@ repairs for a product, see [Build a plugin](plugins.md).
 | [`etcd`](etcd/README.md) | Members, database size, disk |
 | [`cni`](cni/README.md) | [Flannel](cni/flannel.md) · [Cilium](cni/cilium.md) · [OVN-Kubernetes](cni/ovn-kubernetes.md) |
 | [`kube-proxy`](kube-proxy/README.md) | Service rules on each node |
+| [`networking`](networking/README.md) | [Load balancers and BGP](networking/load-balancer.md) · [Ingress, Gateway API and certificates](networking/ingress.md) · [The network between nodes](networking/node-network.md) · [Services](networking/services.md) · [NetworkPolicies](networking/network-policy.md) |
 | [`dns`](dns/README.md) | CoreDNS and upstream DNS |
 | [`api-machinery`](api-machinery/README.md) | Webhooks, aggregated APIs, namespaces |
 | [`storage`](storage/README.md) | [CSI drivers and volumes](storage/csi.md) · [Claims that fill up](storage/capacity.md) · [Rook-Ceph](storage/ceph.md) |

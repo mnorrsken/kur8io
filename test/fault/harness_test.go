@@ -26,7 +26,9 @@ limitations under the License.
 // cluster: cooldowns and old incidents from an earlier run would change the
 // outcome. `make test-fault-ha` runs three control planes, `make
 // test-fault-cilium` kind with Cilium, `make test-fault-cnpg` kind with the
-// CloudNativePG operator, `make test-fault-k3s` the k3s lab
+// CloudNativePG operator, `make test-fault-networking` kind with MetalLB,
+// Traefik and cert-manager,
+// `make test-fault-k3s` the k3s lab
 // VMs (with Flannel or Cilium, as the lab was installed), and `make
 // test-fault-okd` the OKD lab VM (OVN-Kubernetes).
 package fault
@@ -81,8 +83,9 @@ var env struct {
 	Image   string
 	// Topology is "basic" (one control plane, test/fault/kind.yaml), "ha"
 	// (three, test/fault/kind-ha.yaml) or "cilium" (test/fault/kind-cilium.yaml
-	// with Cilium instead of kindnet) or "cnpg" (kind.yaml with the
-	// CloudNativePG operator) on kind, or "k3s" or "okd": the lab VMs
+	// with Cilium instead of kindnet), "cnpg" (kind.yaml with the
+	// CloudNativePG operator) or "networking" (kind.yaml with MetalLB, Traefik
+	// and cert-manager) on kind, or "k3s" or "okd": the lab VMs
 	// of the ansible workspace's cluster/playbooks/k3s-lab.yml and
 	// okd-lab.yml, reached over SSH. Each test needs one of them.
 	Topology string
@@ -197,6 +200,7 @@ func setup() error {
 			{Name: "storage", Mode: kur8iov1alpha1.ModeEnforce},
 			{Name: "database", Mode: kur8iov1alpha1.ModeEnforce},
 			{Name: "capacity", Mode: kur8iov1alpha1.ModeEnforce},
+			{Name: "networking", Mode: kur8iov1alpha1.ModeEnforce},
 		}
 		if env.Topology == topologyOKD {
 			// Kuratio has no OKD adapter yet and sees faults in the control

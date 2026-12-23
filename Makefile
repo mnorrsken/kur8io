@@ -141,17 +141,18 @@ test-fault-cilium: ## Run the Cilium fault tests on a fresh kind cluster with Ci
 	$(KIND) create cluster --name $(FAULT_CLUSTER)-cilium --config test/fault/kind-cilium.yaml
 	@# A /28 per node, so TestCiliumIPAMExhausted can fill one. The agent's
 	@# liveness probe waits 30 minutes, so Kuratio, not the kubelet, finds a
-	@# hung agent in TestCiliumAgentHung.
+	@# hung agent in TestCiliumAgentHung. Policy maps with 256 entries, the
+	@# least Cilium takes, so TestCiliumPolicyMapFull can fill one.
 	helm --kube-context kind-$(FAULT_CLUSTER)-cilium install cilium cilium --repo https://helm.cilium.io \
 		--version $(CILIUM_VERSION) -n kube-system --wait --timeout 10m \
 		--set operator.replicas=1 --set ipam.mode=cluster-pool \
 		--set ipam.operator.clusterPoolIPv4PodCIDRList={10.244.0.0/16} --set ipam.operator.clusterPoolIPv4MaskSize=28 \
-		--set livenessProbe.failureThreshold=60
+		--set livenessProbe.failureThreshold=60 --set bpf.policyMapMax=256 --set prometheus.enabled=true
 	$(if $(PREBUILT_IMG),$(CONTAINER_TOOL) tag $(PREBUILT_IMG) $(FAULT_IMG),$(CONTAINER_TOOL) build -t $(FAULT_IMG) .)
 	$(CONTAINER_TOOL) build -f test/fault/testserver/Dockerfile -t $(FAULT_SERVER_IMG) .
 	$(KIND) load docker-image $(FAULT_IMG) $(FAULT_SERVER_IMG) --name $(FAULT_CLUSTER)-cilium
 	KIND_CLUSTER=$(FAULT_CLUSTER)-cilium FAULT_TOPOLOGY=cilium IMG=$(FAULT_IMG) FAULT_SERVER_IMG=$(FAULT_SERVER_IMG) \
-		go test -tags=fault ./test/fault/ -v -count=1 -timeout 60m
+		go test -tags=fault ./test/fault/ -v -count=1 -timeout 60m $(FAULT_ARGS)
 
 CNPG_VERSION ?= 1.31.0
 
@@ -166,6 +167,34 @@ test-fault-cnpg: ## Run the CloudNativePG fault tests on a fresh kind cluster wi
 	$(KIND) load docker-image $(FAULT_IMG) --name $(FAULT_CLUSTER)-cnpg
 	KIND_CLUSTER=$(FAULT_CLUSTER)-cnpg FAULT_TOPOLOGY=cnpg IMG=$(FAULT_IMG) \
 		go test -tags=fault ./test/fault/ -v -count=1 -timeout 90m -run '^TestCNPG'
+
+METALLB_VERSION ?= 0.16.2
+CERT_MANAGER_VERSION ?= 1.21.4
+GATEWAY_API_VERSION ?= 1.7.0
+NETWORKING_CONTEXT = kind-$(FAULT_CLUSTER)-networking
+
+.PHONY: test-fault-networking
+test-fault-networking: ## Run the fault tests of the domain networking on a fresh kind cluster with MetalLB, Traefik and cert-manager.
+	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-networking >/dev/null 2>&1 || true
+	$(KIND) create cluster --name $(FAULT_CLUSTER)-networking --config test/fault/kind.yaml
+	kubectl --context $(NETWORKING_CONTEXT) apply --server-side \
+		-f https://raw.githubusercontent.com/metallb/metallb/v$(METALLB_VERSION)/config/manifests/metallb-frr-k8s.yaml \
+		-f https://github.com/cert-manager/cert-manager/releases/download/v$(CERT_MANAGER_VERSION)/cert-manager.yaml \
+		-f https://github.com/kubernetes-sigs/gateway-api/releases/download/v$(GATEWAY_API_VERSION)/standard-install.yaml
+	@# Without these liveness probes Kuratio, not the kubelet, finds a hung
+	@# speaker or Traefik.
+	kubectl --context $(NETWORKING_CONTEXT) -n metallb-system patch daemonset speaker --type json \
+		-p '[{"op":"remove","path":"/spec/template/spec/containers/0/livenessProbe"}]'
+	helm --kube-context $(NETWORKING_CONTEXT) install traefik traefik --repo https://traefik.github.io/charts \
+		-n traefik --create-namespace --set service.spec.type=ClusterIP --set providers.kubernetesGateway.enabled=true \
+		--set gateway.enabled=false --set livenessProbe.failureThreshold=60
+	$(if $(PREBUILT_IMG),$(CONTAINER_TOOL) tag $(PREBUILT_IMG) $(FAULT_IMG),$(CONTAINER_TOOL) build -t $(FAULT_IMG) .)
+	$(KIND) load docker-image $(FAULT_IMG) --name $(FAULT_CLUSTER)-networking
+	kubectl --context $(NETWORKING_CONTEXT) -n metallb-system rollout status daemonset/speaker --timeout 5m
+	kubectl --context $(NETWORKING_CONTEXT) -n traefik rollout status deployment/traefik --timeout 5m
+	kubectl --context $(NETWORKING_CONTEXT) -n cert-manager rollout status deployment/cert-manager-webhook --timeout 5m
+	KIND_CLUSTER=$(FAULT_CLUSTER)-networking FAULT_TOPOLOGY=networking IMG=$(FAULT_IMG) \
+		go test -tags=fault ./test/fault/ -v -count=1 -timeout 90m $(or $(FAULT_ARGS),-run '^Test(MetalLB|BGP|KubeVIP|IngressController|Gateway|Certificate)')
 
 K3S_LAB_SERVER ?= 10.14.20.20
 K3S_LAB_HOSTS ?= 10.14.20.20 10.14.20.21
@@ -197,6 +226,7 @@ cleanup-test-fault: ## Delete the fault-injection kind clusters.
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER)
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-ha
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-cilium
+	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-networking
 
 .PHONY: cleanup-test-e2e
 cleanup-test-e2e: ## Tear down the Kind cluster used for e2e tests

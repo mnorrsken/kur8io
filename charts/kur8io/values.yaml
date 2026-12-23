@@ -126,6 +126,14 @@ agent:
   # API syncs. 0 turns it off. With metrics.serviceMonitor.enabled a
   # PodMonitor scrapes it.
   metricsPort: 8083
+  # UDP port on each node's own address, where the agents test the network
+  # between the nodes. Open it between the nodes in a firewall. The agent
+  # answers nodes of the cluster only. 0 turns the test off.
+  nodeNetworkPort: 8084
+  # Find UDP connection tracking entries that send a Service's packets to a
+  # pod that is gone, and let a runbook delete them. The kernel asks for
+  # NET_ADMIN for both, the agent's only capability; false takes it away.
+  staleConntrack: true
   # Journal and snapshot on the host.
   stateDir: /var/lib/kur8io
   logLevel: info
@@ -220,6 +228,10 @@ plugins:
     enabled: false
     # Where Cilium keeps cilium.sock and health.sock on the node.
     socketDir: /var/run/cilium
+    # Where the Cilium agent serves its Prometheus metrics, plain HTTP. Only
+    # the check on full BPF maps needs them; Cilium's chart turns them on with
+    # prometheus.enabled.
+    metrics: 127.0.0.1:9962
   ovn:
     # OVN-Kubernetes on OKD and OpenShift. Reads ovnkube-node's metrics on
     # the node's loopback address; needs no API access.

@@ -97,7 +97,7 @@ func (r *CheckReconciler) runEndpoints(ctx context.Context, chk *kur8iov1alpha1.
 	errCount := 0
 	for i := range eps {
 		o := incident.Observation{Target: eps[i].target, NodeName: eps[i].node}
-		vars := map[string]any{"result": results[i]}
+		vars := map[string]any{varResult: results[i]}
 		o.Fault, o.Err = r.Engine.EvalBool(ctx, engine.KindCheckEndpoints, string(chk.Spec.FaultWhen), vars)
 		if o.Err == nil && o.Fault {
 			for _, ev := range chk.Spec.Evidence {

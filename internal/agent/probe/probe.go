@@ -43,7 +43,9 @@ import (
 	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+	"github.com/mnorrsken/kur8io/internal/agent/conntrack"
 	"github.com/mnorrsken/kur8io/internal/agent/distro"
+	"github.com/mnorrsken/kur8io/internal/agent/mesh"
 	"github.com/mnorrsken/kur8io/internal/agent/systemd"
 )
 
@@ -105,6 +107,12 @@ type Env struct {
 	// Containers lists the node's running containers; nil means asking the
 	// container runtime. For tests.
 	Containers func(context.Context) ([]*runtimeapi.Container, error)
+	// Mesh tests the way to the other nodes, for NodeNetwork; nil when it
+	// is turned off.
+	Mesh *mesh.Mesh
+	// StaleConntrack finds stale connection tracking entries, for the probe
+	// of that name; nil when it is turned off.
+	StaleConntrack func(context.Context) ([]conntrack.Stale, error)
 }
 
 // firstExisting returns the first of paths that exists under root.
@@ -135,7 +143,8 @@ func Known(p kur8iov1alpha1.NodeProbe) bool {
 		kur8iov1alpha1.ProbeEtcd, kur8iov1alpha1.ProbeServiceProxy, kur8iov1alpha1.ProbeCertificates,
 		kur8iov1alpha1.ProbeAPIServerFlowControl, kur8iov1alpha1.ProbeHostLocalIPAM, kur8iov1alpha1.ProbeVolumeMounts,
 		kur8iov1alpha1.ProbeVolumeStats, kur8iov1alpha1.ProbeNodeFilesystems, kur8iov1alpha1.ProbeContainerLogs,
-		kur8iov1alpha1.ProbeKernelLimits, kur8iov1alpha1.ProbeTimeSync, kur8iov1alpha1.ProbeCPUThrottling:
+		kur8iov1alpha1.ProbeKernelLimits, kur8iov1alpha1.ProbeTimeSync, kur8iov1alpha1.ProbeCPUThrottling,
+		kur8iov1alpha1.ProbeNodeNetwork, kur8iov1alpha1.ProbeStaleConntrack:
 		return true
 	}
 	return false
@@ -202,6 +211,10 @@ func Run(ctx context.Context, env *Env, src *kur8iov1alpha1.NodeSource) Result {
 		timeSync(ctx, env, r)
 	case kur8iov1alpha1.ProbeCPUThrottling:
 		cpuThrottling(ctx, env, time.Now(), r)
+	case kur8iov1alpha1.ProbeNodeNetwork:
+		nodeNetwork(ctx, env, r)
+	case kur8iov1alpha1.ProbeStaleConntrack:
+		staleConntrack(ctx, env, r)
 	default:
 		r.fail(fmt.Errorf("unknown probe %q", src.Probe))
 	}

@@ -70,7 +70,8 @@ spec:
       {{- end }}
       securityContext:
         # Root for systemd's D-Bus policy and the root-owned CRI socket; no
-        # capabilities, no privilege escalation.
+        # privilege escalation, and no capabilities but NET_ADMIN with
+        # agent.staleConntrack.
         runAsUser: 0
         runAsNonRoot: false
         seccompProfile:
@@ -92,6 +93,8 @@ spec:
             {{- if .Values.agent.metricsPort }}
             - --metrics-bind-address=:{{ .Values.agent.metricsPort }}
             {{- end }}
+            - --node-network-port={{ .Values.agent.nodeNetworkPort }}
+            - --stale-conntrack={{ .Values.agent.staleConntrack }}
             {{- if .Values.agent.watchdog.enabled }}
             - --watchdog-device={{ .Values.agent.watchdog.device }}
             - --watchdog-timeout={{ .Values.agent.watchdog.timeout }}
@@ -135,6 +138,7 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: [ALL]
+              add: {{ if .Values.agent.staleConntrack }}[NET_ADMIN]{{ else }}[]{{ end }}
             {{- end }}
           livenessProbe:
             httpGet:

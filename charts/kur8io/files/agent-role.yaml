@@ -23,6 +23,12 @@ rules:
   verbs:
   - get
 - apiGroups:
+  - ""
+  resources:
+  - services
+  verbs:
+  - list
+- apiGroups:
   - discovery.k8s.io
   resources:
   - endpointslices

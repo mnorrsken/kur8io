@@ -100,6 +100,11 @@ type CheckReconciler struct {
 // +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=validatingwebhookconfigurations;mutatingwebhookconfigurations,verbs=get;list;watch
 // +kubebuilder:rbac:groups=certificates.k8s.io,resources=certificatesigningrequests,verbs=get;list;watch
 // +kubebuilder:rbac:groups=policy,resources=poddisruptionbudgets,verbs=get;list;watch
+// Not bgppeers: their spec can hold a password.
+// +kubebuilder:rbac:groups=metallb.io,resources=ipaddresspools;servicel2statuses;servicebgpstatuses;configurationstates,verbs=get;list;watch
+// +kubebuilder:rbac:groups=frrk8s.metallb.io,resources=bgpsessionstates,verbs=get;list;watch
+// +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=gateways;httproutes,verbs=get;list;watch
+// +kubebuilder:rbac:groups=cert-manager.io,resources=certificates,verbs=get;list;watch
 
 // Reconcile validates a Check and, when it is due, runs it.
 func (r *CheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -112,7 +117,9 @@ func (r *CheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	var gvk schema.GroupVersionKind
 	if src := chk.Spec.Source.Kubernetes; src != nil && chk.Spec.Source.Type == kur8iov1alpha1.SourceKubernetes {
 		var err error
-		if gvk, err = r.resolve(src); err != nil {
+		if gvk, err = r.resolve(src); src.Optional && notServed(err) {
+			gvk = schema.GroupVersionKind{}
+		} else if err != nil {
 			problems = append(problems, err.Error())
 		}
 	}
@@ -144,14 +151,16 @@ func (r *CheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		var res kur8iov1alpha1.CheckResult
 		var err error
 		switch chk.Spec.Source.Type {
+		case kur8iov1alpha1.SourceKubernetes:
+			res, err = r.run(ctx, &chk, gvk, now)
 		case kur8iov1alpha1.SourceEndpoints:
 			res, err = r.runEndpoints(ctx, &chk, now)
 		case kur8iov1alpha1.SourceAdmission:
 			res, err = r.runAdmission(ctx, &chk, now)
+		case kur8iov1alpha1.SourceNetworkPolicy:
+			res, err = r.runNetworkPolicy(ctx, &chk, now)
 		case kur8iov1alpha1.SourcePlugin:
 			res, err = r.runPlugin(ctx, &chk, now)
-		default:
-			res, err = r.run(ctx, &chk, gvk, now)
 		}
 		switch {
 		case errors.Is(err, pluginclient.ErrStarting):
@@ -194,6 +203,10 @@ func (r *CheckReconciler) resolve(src *kur8iov1alpha1.KubernetesSource) (schema.
 	return gvk, nil
 }
 
+// notServed says that the API server does not serve a kind. The RESTMapper
+// still knows a kind whose CRD was deleted; listing it is then not found.
+func notServed(err error) bool { return meta.IsNoMatchError(err) || apierrors.IsNotFound(err) }
+
 // validateCheck returns what is wrong with a check that the CRD schema cannot
 // check: CEL expressions that do not compile for the check's source.
 func validateCheck(e *engine.Engine, spec *kur8iov1alpha1.CheckSpec) []string {
@@ -228,6 +241,8 @@ func exprKind(src *kur8iov1alpha1.CheckSource) engine.Kind {
 		return engine.KindCheckEndpoints
 	case kur8iov1alpha1.SourceAdmission:
 		return engine.KindCheckAdmission
+	case kur8iov1alpha1.SourceNetworkPolicy:
+		return engine.KindCheckNetworkPolicy
 	}
 	if src.Kubernetes != nil && src.Kubernetes.Aggregate != nil {
 		return engine.KindCheckAggregate
@@ -284,8 +299,57 @@ func (r *CheckReconciler) list(ctx context.Context, src *kur8iov1alpha1.Kubernet
 	return list, complete, nil
 }
 
+// clusterVars reads what faultWhen sees besides the object: the nodes, the
+// infrastructure namespaces and, when there is an object to compare them
+// with, the related objects.
+func (r *CheckReconciler) clusterVars(ctx context.Context, src *kur8iov1alpha1.KubernetesSource, infra []string,
+	compare bool) (map[string]any, error) {
+	var nodes corev1.NodeList
+	if err := r.List(ctx, &nodes); err != nil {
+		return nil, fmt.Errorf("listing nodes: %w", err)
+	}
+	nodeNames, cordoned := make([]string, len(nodes.Items)), []string{}
+	for i := range nodes.Items {
+		nodeNames[i] = nodes.Items[i].Name
+		if nodes.Items[i].Spec.Unschedulable {
+			cordoned = append(cordoned, nodes.Items[i].Name)
+		}
+	}
+	related := map[string]any{}
+	for i := range src.Related {
+		if !compare {
+			break
+		}
+		rel := &src.Related[i]
+		sel := &kur8iov1alpha1.KubernetesSource{APIVersion: rel.APIVersion, Kind: rel.Kind, Namespace: rel.Namespace,
+			InfraNamespaces: rel.InfraNamespaces, LabelSelector: rel.LabelSelector}
+		gvk, err := r.resolve(sel)
+		var list *unstructured.UnstructuredList
+		complete := false
+		if err == nil {
+			list, complete, err = r.list(ctx, sel, gvk, infra)
+		}
+		if notServed(err) {
+			continue
+		} else if err != nil {
+			return nil, fmt.Errorf("related %s: %w", rel.Name, err)
+		}
+		if !complete {
+			return nil, fmt.Errorf("related %s: more than %d objects", rel.Name, r.maxObjects())
+		}
+		objects := make([]any, len(list.Items))
+		for i := range list.Items {
+			objects[i] = list.Items[i].Object
+		}
+		related[rel.Name] = objects
+	}
+	return map[string]any{"nodeNames": nodeNames, "cordonedNodes": cordoned, "infraNamespaces": infra,
+		"related": related}, nil
+}
+
 // run evaluates a Kubernetes-source check on every matching object and
-// writes the observations to incidents.
+// writes the observations to incidents. gvk is empty when the check's kind is
+// optional and not served: then there are no objects.
 func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gvk schema.GroupVersionKind,
 	now time.Time) (kur8iov1alpha1.CheckResult, error) {
 	log := logf.FromContext(ctx)
@@ -295,8 +359,14 @@ func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gv
 		return kur8iov1alpha1.CheckError, err
 	}
 	infra := incident.InfraNamespaces(pol, r.Namespace)
-	list, complete, err := r.list(ctx, src, gvk, infra)
-	if err != nil {
+	list, complete := &unstructured.UnstructuredList{}, true
+	if !gvk.Empty() {
+		list, complete, err = r.list(ctx, src, gvk, infra)
+	}
+	if gvk.Empty() || src.Optional && notServed(err) {
+		// The add-on is not there, so nothing of it is broken.
+		return kur8iov1alpha1.CheckPass, incident.Apply(ctx, r.Client, now, chk, nil, true)
+	} else if err != nil {
 		return kur8iov1alpha1.CheckError, err
 	}
 	if !complete {
@@ -314,18 +384,10 @@ func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gv
 		judge(ctx, r.Engine, chk, engine.KindCheckAggregate, map[string]any{"objects": objects, "now": now}, &o)
 		obs = append(obs, o)
 	} else {
-		var nodes corev1.NodeList
-		if err := r.List(ctx, &nodes); err != nil {
-			return kur8iov1alpha1.CheckError, fmt.Errorf("listing nodes: %w", err)
+		cluster, err := r.clusterVars(ctx, src, infra, len(list.Items) > 0)
+		if err != nil {
+			return kur8iov1alpha1.CheckError, err
 		}
-		nodeNames, cordoned := make([]string, len(nodes.Items)), []string{}
-		for i := range nodes.Items {
-			nodeNames[i] = nodes.Items[i].Name
-			if nodes.Items[i].Spec.Unschedulable {
-				cordoned = append(cordoned, nodes.Items[i].Name)
-			}
-		}
-		cluster := map[string]any{"nodeNames": nodeNames, "cordonedNodes": cordoned, "infraNamespaces": infra}
 		var live map[string]involvedObject
 		if src.GetInvolvedObject {
 			var all bool

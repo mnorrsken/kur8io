@@ -78,6 +78,14 @@ rules:
   - list
   - watch
 - apiGroups:
+  - cert-manager.io
+  resources:
+  - certificates
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
   - certificates.k8s.io
   resources:
   - certificatesigningrequests
@@ -100,6 +108,13 @@ rules:
   verbs:
   - approve
 - apiGroups:
+  - cilium.io
+  resources:
+  - ciliumclusterwidenetworkpolicies
+  - ciliumnetworkpolicies
+  verbs:
+  - list
+- apiGroups:
   - coordination.k8s.io
   resources:
   - leases
@@ -107,6 +122,13 @@ rules:
   - get
   - list
   - watch
+- apiGroups:
+  - crd.projectcalico.org
+  resources:
+  - globalnetworkpolicies
+  - networkpolicies
+  verbs:
+  - list
 - apiGroups:
   - discovery.k8s.io
   resources:
@@ -122,6 +144,23 @@ rules:
   verbs:
   - create
   - patch
+- apiGroups:
+  - frrk8s.metallb.io
+  resources:
+  - bgpsessionstates
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - gateway.networking.k8s.io
+  resources:
+  - gateways
+  - httproutes
+  verbs:
+  - get
+  - list
+  - watch
 - apiGroups:
   - kur8io.nlforge.se
   resources:
@@ -170,6 +209,23 @@ rules:
   - list
   - watch
 - apiGroups:
+  - metallb.io
+  resources:
+  - configurationstates
+  - ipaddresspools
+  - servicebgpstatuses
+  - servicel2statuses
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - networking.k8s.io
+  resources:
+  - networkpolicies
+  verbs:
+  - list
+- apiGroups:
   - policy
   resources:
   - poddisruptionbudgets
@@ -177,6 +233,13 @@ rules:
   - get
   - list
   - watch
+- apiGroups:
+  - policy.networking.k8s.io
+  resources:
+  - adminnetworkpolicies
+  - clusternetworkpolicies
+  verbs:
+  - list
 - apiGroups:
   - storage.k8s.io
   resources:

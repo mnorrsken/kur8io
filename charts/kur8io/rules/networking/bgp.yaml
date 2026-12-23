@@ -1,0 +1,106 @@
+# Built-in rules: BGP sessions of MetalLB (in its FRR-K8s mode, which writes
+# a BGPSessionState per node and router). Without them these checks pass.
+#
+# networking-bgp-node-lost-sessions: a node has no session to a router that
+# other nodes still have one to, so the node is at fault. When it has no
+# session left at all, restart its routing pod, low risk: there is nothing to
+# lose. While it still has another session a restart would cut that one, so
+# a human looks.
+#
+# networking-bgp-router-down: no node has a session to a router. That router,
+# or the way to it, is at fault, so it is one incident and no restart.
+#
+# frr-k8s refreshes its states only about every two minutes, so for a while a
+# state can be old on one node and new on another. The checks wait 5 minutes.
+#
+# Fault tests: test/fault/metallb_test.go (kind with MetalLB and a router,
+# make test-fault-networking).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-bgp-node-lost-sessions
+spec:
+  domain: networking
+  interval: 30s
+  for: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Node
+      related:
+        - {name: sessions, apiVersion: frrk8s.metallb.io/v1beta1, kind: BGPSessionState}
+  # A node that is not ready has other rules, and nobody updates its state.
+  faultWhen: >-
+    'sessions' in related && has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type == 'Ready' && c.status == 'True') &&
+    related.sessions.exists(s, has(s.status) && has(s.status.node) && s.status.node == object.metadata.name &&
+    has(s.status.bgpStatus) && s.status.bgpStatus != 'Established' &&
+    related.sessions.exists(o, has(o.status) && has(o.status.node) && o.status.node != object.metadata.name &&
+    o.status.peer == s.status.peer && has(o.status.bgpStatus) && o.status.bgpStatus == 'Established'))
+  evidence:
+    - name: sessions
+      expression: >-
+        related.sessions.filter(s, has(s.status) && has(s.status.node) && s.status.node == object.metadata.name)
+        .map(s, s.status.peer + ' ' + (has(s.status.bgpStatus) ? s.status.bgpStatus : '?')).join(', ')
+    - name: has-a-session
+      expression: >-
+        related.sessions.exists(s, has(s.status) && has(s.status.node) && s.status.node == object.metadata.name &&
+        has(s.status.bgpStatus) && s.status.bgpStatus == 'Established') ? 'yes' : 'no'
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: networking-restart-routing-pod
+spec:
+  domain: networking
+  diagnosis:
+    name: bgp-lost-on-one-node
+    checks: [networking-bgp-node-lost-sessions]
+    when: "evidence['has-a-session'] == 'no'"
+  risk: low
+  steps:
+    - name: restart-pod
+      action:
+        type: RestartPod
+        restartPod:
+          namespace: metallb-system
+          labelSelector:
+            matchLabels:
+              app: frr-k8s
+      timeout: 3m
+  verification:
+    delay: 2m
+    retries: 3
+  cooldown: 1h
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-bgp-router-down
+spec:
+  domain: networking
+  interval: 1m
+  for: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: frrk8s.metallb.io/v1beta1
+      kind: BGPSessionState
+      optional: true
+      aggregate:
+        apiVersion: v1
+        kind: Namespace
+        name: metallb-system
+  # up is the list of routers that some node has a session to.
+  faultWhen: >-
+    [objects.filter(o, has(o.status) && has(o.status.bgpStatus) && o.status.bgpStatus == 'Established')
+    .map(o, o.status.peer)].exists(up, objects.exists(s, has(s.status) && has(s.status.bgpStatus) &&
+    s.status.bgpStatus != 'Established' && !(s.status.peer in up)))
+  evidence:
+    - name: sessions-down
+      expression: >-
+        [objects.filter(o, has(o.status) && has(o.status.bgpStatus) && o.status.bgpStatus == 'Established')
+        .map(o, o.status.peer)].map(up, objects.filter(s, has(s.status) && has(s.status.bgpStatus) &&
+        s.status.bgpStatus != 'Established' && !(s.status.peer in up))
+        .map(s, s.status.peer + ' from ' + s.status.node + ' ' + s.status.bgpStatus).join(', ')).join('')

@@ -1,0 +1,234 @@
+# Built-in rules: load balancers (MetalLB, kube-vip).
+#
+# Without MetalLB or kube-vip these checks pass. MetalLB is looked for in
+# the namespace metallb-system, where its manifests, chart and operator put
+# it; kube-vip in kube-system.
+#
+# networking-metallb-not-ready: a pod of MetalLB runs but is not ready.
+# Restart it, low risk: other nodes have taken over a speaker's addresses by
+# then, and the controller only hands out new ones.
+#
+# networking-kube-vip-no-leader: nobody renews the Lease of the virtual IP
+# of the control plane, so no node answers for it. Restart kube-vip on the
+# last holder's node, low risk: it holds nothing it could lose. That needs
+# kube-vip as a DaemonSet; as a static pod it is reported. A Lease that
+# is older than a day belongs to a kube-vip that no longer does this job.
+#
+# The others are only reported: pools and advertisements are configuration.
+#
+# Fault tests: test/fault/metallb_test.go (kind with MetalLB, make
+# test-fault-networking).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-metallb-not-ready
+spec:
+  domain: networking
+  interval: 30s
+  for: 4m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Pod
+      namespace: metallb-system
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && object.status.phase == 'Running' && has(object.metadata.labels) &&
+    ['app.kubernetes.io/component', 'component'].exists(k, k in object.metadata.labels &&
+    object.metadata.labels[k] in ['speaker', 'controller', 'frr-k8s']) &&
+    has(object.status.containerStatuses) && object.status.containerStatuses.all(c, has(c.state.running)) &&
+    has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type == 'Ready' && c.status == 'False')
+  evidence:
+    - name: node
+      expression: "has(object.spec.nodeName) ? object.spec.nodeName : ''"
+    - name: not-ready-containers
+      expression: "object.status.containerStatuses.filter(c, !c.ready).map(c, c.name).join(', ')"
+    - name: restarts
+      expression: object.status.containerStatuses.map(c, c.restartCount).sum()
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: networking-restart-metallb-pod
+spec:
+  domain: networking
+  diagnosis:
+    name: metallb-pod-not-ready
+    checks: [networking-metallb-not-ready]
+  risk: low
+  steps:
+    - name: restart-pod
+      action:
+        type: RestartPod
+      timeout: 3m
+  verification:
+    delay: 1m
+    retries: 3
+  cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-kube-vip-no-leader
+spec:
+  domain: networking
+  interval: 30s
+  for: 1m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: coordination.k8s.io/v1
+      kind: Lease
+      namespace: kube-system
+      fieldSelector: metadata.name=plndr-cp-lock
+      nodeName: "object.spec.holderIdentity in nodeNames ? object.spec.holderIdentity : ''"
+      related:
+        - name: pods
+          apiVersion: v1
+          kind: Pod
+          namespace: kube-system
+          labelSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [kube-vip-ds, kube-vip]}
+  faultWhen: >-
+    has(object.spec.holderIdentity) && has(object.spec.renewTime) &&
+    now - timestamp(object.spec.renewTime) > duration('2m') && now - timestamp(object.spec.renewTime) < duration('24h') &&
+    related.pods.exists(p, p.status.phase == 'Running')
+  evidence:
+    - name: last-holder
+      expression: object.spec.holderIdentity
+    - name: last-renewed
+      expression: object.spec.renewTime
+    - name: holder-has-pod
+      expression: >-
+        related.pods.exists(p, p.status.phase == 'Running' && p.spec.nodeName == object.spec.holderIdentity &&
+        p.metadata.ownerReferences.exists(o, o.kind == 'DaemonSet')) ? 'yes' : 'no'
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: networking-restart-kube-vip
+spec:
+  domain: networking
+  diagnosis:
+    name: kube-vip-holder-hangs
+    checks: [networking-kube-vip-no-leader]
+    when: "evidence['holder-has-pod'] == 'yes'"
+  risk: low
+  steps:
+    - name: restart-pod
+      action:
+        type: RestartPod
+        restartPod:
+          namespace: kube-system
+          labelSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [kube-vip-ds, kube-vip]}
+      timeout: 3m
+  verification:
+    delay: 30s
+    retries: 3
+  cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-service-no-address
+spec:
+  domain: networking
+  interval: 1m
+  for: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Service
+      fieldSelector: spec.type=LoadBalancer
+      related:
+        - {name: pools, apiVersion: metallb.io/v1beta1, kind: IPAddressPool}
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) &&
+    (!has(object.status.loadBalancer.ingress) || size(object.status.loadBalancer.ingress) == 0)
+  evidence:
+    - name: load-balancer-class
+      expression: "has(object.spec.loadBalancerClass) ? object.spec.loadBalancerClass : 'default'"
+    - name: asked-for
+      expression: >-
+        has(object.metadata.annotations) ? ['metallb.io/address-pool', 'metallb.io/loadBalancerIPs',
+        'metallb.universe.tf/address-pool', 'metallb.universe.tf/loadBalancerIPs'].filter(k,
+        k in object.metadata.annotations).map(k, k + '=' + object.metadata.annotations[k]).join(', ') : ''
+    - name: full-pools
+      expression: >-
+        'pools' in related ? related.pools.filter(p, has(p.status) &&
+        (has(p.status.availableIPv4) ? p.status.availableIPv4 : 0) + (has(p.status.availableIPv6) ? p.status.availableIPv6 : 0) == 0)
+        .map(p, p.metadata.name).join(', ') : 'no MetalLB'
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-service-not-announced
+spec:
+  domain: networking
+  interval: 1m
+  for: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Service
+      fieldSelector: spec.type=LoadBalancer
+      related:
+        - {name: l2, apiVersion: metallb.io/v1beta1, kind: ServiceL2Status}
+        - {name: bgp, apiVersion: metallb.io/v1beta1, kind: ServiceBGPStatus}
+        - {name: slices, apiVersion: discovery.k8s.io/v1, kind: EndpointSlice}
+  # Older versions of MetalLB do not say what they announce. A Service with
+  # no ready endpoint is not announced, and that is right.
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && 'l2' in related && 'bgp' in related &&
+    has(object.status.loadBalancer.ingress) && size(object.status.loadBalancer.ingress) > 0 &&
+    has(object.metadata.annotations) && 'metallb.io/ip-allocated-from-pool' in object.metadata.annotations &&
+    ![related.l2, related.bgp].exists(l, l.exists(s, has(s.status) && has(s.status.serviceName) &&
+    s.status.serviceName == object.metadata.name && s.status.serviceNamespace == object.metadata.namespace)) &&
+    related.slices.exists(s, s.metadata.namespace == object.metadata.namespace && has(s.metadata.labels) &&
+    'kubernetes.io/service-name' in s.metadata.labels &&
+    s.metadata.labels['kubernetes.io/service-name'] == object.metadata.name && has(s.endpoints) && s.endpoints != null &&
+    s.endpoints.exists(e, has(e.conditions) && has(e.conditions.ready) && e.conditions.ready))
+  evidence:
+    - name: address
+      expression: "object.status.loadBalancer.ingress.map(i, has(i.ip) ? i.ip : '').join(', ')"
+    - name: pool
+      expression: object.metadata.annotations['metallb.io/ip-allocated-from-pool']
+    - name: look-at
+      expression: >-
+        'an L2Advertisement or BGPAdvertisement for the pool, and its node selectors'
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-metallb-config-invalid
+spec:
+  domain: networking
+  interval: 1m
+  for: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: metallb.io/v1beta1
+      kind: ConfigurationState
+      optional: true
+      aggregate:
+        apiVersion: v1
+        kind: Namespace
+        name: metallb-system
+  faultWhen: "objects.exists(s, has(s.status) && has(s.status.result) && s.status.result == 'Invalid')"
+  evidence:
+    - name: seen-by
+      expression: >-
+        objects.filter(s, has(s.status) && has(s.status.result) && s.status.result == 'Invalid')
+        .map(s, s.metadata.name).join(', ')
+    - name: error
+      expression: >-
+        objects.filter(s, has(s.status) && has(s.status.result) && s.status.result == 'Invalid' &&
+        has(s.status.conditions)).map(s, s.status.conditions.filter(c, c.status != 'True')
+        .map(c, c.type + ': ' + c.message).join('; ')).join('; ')

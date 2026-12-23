@@ -99,7 +99,7 @@ var _ = Describe("The sizing and scheduling rules", func() {
 			i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.Check) bool { return c.Name == check })
 			Expect(i).To(BeNumerically(">=", 0))
 			chk := checks[i]
-			vars := map[string]any{keyObject: object(doc), keyNow: testT0, "nodeNames": []string{"w1"}, keyInvolved: map[string]any{},
+			vars := map[string]any{keyObject: object(doc), keyNow: testT0, keyNodeNames: []string{"w1"}, keyInvolved: map[string]any{},
 				"cordonedNodes": append([]string{}, cordoned...), "infraNamespaces": []string{"kube-system"}}
 			got, err := newEngine().EvalBool(ctx, engine.KindCheckKubernetes, string(chk.Spec.FaultWhen), vars)
 			Expect(err).NotTo(HaveOccurred())

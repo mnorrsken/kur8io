@@ -435,6 +435,7 @@ func changesDesiredState(a kur8iov1alpha1.ActionType) bool {
 		kur8iov1alpha1.ActionFreeMemory, kur8iov1alpha1.ActionRebootNode, kur8iov1alpha1.ActionRestartStaticPod,
 		kur8iov1alpha1.ActionEtcdDefragment, kur8iov1alpha1.ActionReleaseStaleIPs, kur8iov1alpha1.ActionRemoveUnusedImages,
 		kur8iov1alpha1.ActionVacuumJournal, kur8iov1alpha1.ActionRestartTimeSync, kur8iov1alpha1.ActionPlugin,
+		kur8iov1alpha1.ActionFlushStaleConntrack,
 		// Deletes the Service's pods, like RestartPod; approves a CSR, which
 		// no GitOps tool or operator manages.
 		kur8iov1alpha1.ActionRestartServicePods, kur8iov1alpha1.ActionApproveKubeletServingCSR,

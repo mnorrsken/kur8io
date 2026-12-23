@@ -7,7 +7,7 @@ except PostgreSQL replicas run by CloudNativePG (domain `database`).
 
 The design in the Gypsum wiki is the source of truth: page `Kuratio` (overview,
 architecture, safety model, open questions, decisions) and `Kuratio Milestone 1
-Core Systems` to `... 6 Platform Extensions` (current: 3 Resources and Capacity).
+Core Systems` to `... 6 Platform Extensions` (current: 4 Advanced Networking).
 Read the page for the area you touch first. Wiki skills hold cross-repo rules.
 
 ## Build and test
@@ -103,6 +103,9 @@ bounded, redacted evidence bundle and a notification; then a human acts.
 - PVC expansion: +50% (min 1Gi) to a Policy cap (none by default) or max-size annotation;
   opt-out annotation; past the cap with approval. CSI, low risk: restart not-ready driver pods
   (node pods too), delete a VolumeAttachment of a Node gone 10 min, restart a stuck provisioner.
+- Networking (2026-12-22): only what the user's cluster runs; no egress IPs, Multus or OVN database checks yet. Agents
+  test the node network to each other (one host port, no new pods). BGP: restart a node's routing pod only when it has no
+  session left and other nodes do. Stale conntrack entries: UDP to a gone pod only, low risk.
 - Capacity: unused images go automatically only after 24h without a container, largest first, until the
   disk is below 65%. Requests, limits, quotas and PDBs are never changed: the incident shows a proposed
   value. Infrastructure namespaces are a Policy list (default `kube-system` and Kuratio's own).

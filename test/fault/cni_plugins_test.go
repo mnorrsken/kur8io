@@ -405,6 +405,54 @@ func ciliumIPAM(t *testing.T, node string) (used, capacity int) {
 	return used, capacity
 }
 
+// TestCiliumPolicyMapFull puts a NetworkPolicy with 300 addresses on a pod.
+// The fault cluster's policy maps have room for 256, so Cilium cannot write
+// the pod's rules. Kuratio reports the pod and the map, and restarts nothing.
+func TestCiliumPolicyMapFull(t *testing.T) {
+	needTopology(t, "cilium")
+	ctx := context.Background()
+	defer dump(t)
+	const regeneration, pressure = "cni-cilium-endpoint-regeneration", "cni-cilium-map-pressure"
+	quickCheck(t, regeneration)
+	quickCheck(t, pressure)
+	node, _ := ciliumWorker(ctx, t)
+	apply(t, `
+apiVersion: v1
+kind: Pod
+metadata: {name: kur8io-fault-policymap, namespace: default, labels: {app: kur8io-fault-policymap}}
+spec: {nodeName: `+node+`, containers: [{name: pause, image: "registry.k8s.io/pause:3.10"}]}
+`)
+	eventually(t, "the pod runs", 2*time.Minute, func() (bool, string) {
+		var p corev1.Pod
+		err := env.Client.Get(ctx, client.ObjectKey{Namespace: metav1.NamespaceDefault, Name: "kur8io-fault-policymap"}, &p)
+		return err == nil && p.Status.Phase == corev1.PodRunning, string(p.Status.Phase)
+	})
+	var blocks strings.Builder
+	for i := range 300 {
+		fmt.Fprintf(&blocks, "    - ipBlock: {cidr: 198.%d.%d.0/24}\n", 18+i/250, i%250)
+	}
+	apply(t, `
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: kur8io-fault-policymap, namespace: default}
+spec:
+  podSelector: {matchLabels: {app: kur8io-fault-policymap}}
+  policyTypes: [Egress]
+  egress:
+  - to:
+`+blocks.String())
+	for check, want := range map[string]string{regeneration: "default/kur8io-fault-policymap", pressure: "cilium_policy"} {
+		eventually(t, check+" reported", 5*time.Minute, func() (bool, string) {
+			inc := incidentFor(ctx, check, node)
+			if inc == nil {
+				return false, "no incident yet"
+			}
+			return inc.Status.Phase == kur8iov1alpha1.IncidentUndiagnosed && inc.Status.RemediationRef == "" &&
+				strings.Contains(fmt.Sprint(inc.Status.Evidence), want), fmt.Sprintf("%s %v", inc.Status.Phase, inc.Status.Evidence)
+		})
+	}
+}
+
 // TestFlannelInterfaceDown takes flannel.1 down on a k3s agent: pods there
 // lose the other nodes. The Flannel plugin sees it, and Kuratio restarts
 // k3s-agent, which brings Flannel's interface back.

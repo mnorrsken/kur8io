@@ -23,7 +23,7 @@ import (
 
 // ActionType is one of the typed action primitives. There is no primitive
 // that runs a free-form command.
-// +kubebuilder:validation:Enum=RestartPod;RolloutRestart;RestartSystemdUnit;Cordon;Drain;FreeMemory;RebootNode;RestartStaticPod;EtcdDefragment;ApproveKubeletServingCSR;RestartServicePods;ReleaseStaleIPs;Plugin;DeleteVolumeAttachment;RestartProvisioner;ExpandPVC;RemoveUnusedImages;VacuumJournal;RemoveFailedPods;RestartTimeSync
+// +kubebuilder:validation:Enum=RestartPod;RolloutRestart;RestartSystemdUnit;Cordon;Drain;FreeMemory;RebootNode;RestartStaticPod;EtcdDefragment;ApproveKubeletServingCSR;RestartServicePods;ReleaseStaleIPs;Plugin;DeleteVolumeAttachment;RestartProvisioner;ExpandPVC;RemoveUnusedImages;VacuumJournal;RemoveFailedPods;RestartTimeSync;FlushStaleConntrack
 type ActionType string
 
 const (
@@ -95,6 +95,11 @@ const (
 	// synchronization service of the incident's node: the one of chrony,
 	// systemd-timesyncd, ntpd and the like that is enabled there.
 	ActionRestartTimeSync ActionType = "RestartTimeSync"
+	// ActionFlushStaleConntrack deletes, through the node agent, the UDP
+	// connection tracking entries that send a Service's packets to a pod
+	// that is no longer one of its endpoints. The agent looks for them again
+	// first.
+	ActionFlushStaleConntrack ActionType = "FlushStaleConntrack"
 )
 
 // Action is one typed action and its parameters. Only the parameters of the

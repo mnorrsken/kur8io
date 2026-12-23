@@ -17,7 +17,7 @@ limitations under the License.
 // Package nodeops runs the node-side actions on the agent's own node:
 // RestartSystemdUnit, RestartStaticPod, FreeMemory, RebootNode,
 // EtcdDefragment, ReleaseStaleIPs, RemoveUnusedImages, VacuumJournal
-// and RestartTimeSync. It needs no API server, so
+// RestartTimeSync and FlushStaleConntrack. It needs no API server, so
 // the agent runs the same code for a Remediation and offline.
 package nodeops
 
@@ -88,6 +88,9 @@ type Ops struct {
 	// ImageFilesystem is how full the images' filesystem is, in percent of
 	// its space and of its inodes.
 	ImageFilesystem func(ctx context.Context) (used, inodes float64, err error)
+	// FlushConntrack deletes the stale connection tracking entries; nil
+	// when that is turned off.
+	FlushConntrack func(ctx context.Context, dryRun bool) (string, error)
 	// Now and Settle are for tests; the zero values mean the real clock and
 	// imageSettle.
 	Now    func() time.Time
@@ -134,6 +137,11 @@ func (o *Ops) Run(ctx context.Context, a kur8iov1alpha1.Action, dryRun bool) (st
 		return o.RemoveUnusedImages(ctx, p, dryRun)
 	case kur8iov1alpha1.ActionRestartTimeSync:
 		return o.RestartTimeSync(ctx, dryRun)
+	case kur8iov1alpha1.ActionFlushStaleConntrack:
+		if o.FlushConntrack == nil {
+			return "", errors.New("the agent may not change connection tracking (agent.staleConntrack is false)")
+		}
+		return o.FlushConntrack(ctx, dryRun)
 	case kur8iov1alpha1.ActionVacuumJournal:
 		var p kur8iov1alpha1.VacuumJournalAction
 		if a.VacuumJournal != nil {

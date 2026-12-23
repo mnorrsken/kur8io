@@ -1,0 +1,130 @@
+# Built-in rules: Services and their endpoints.
+#
+# networking-conntrack-stale: the node's kernel still sends UDP packets for a
+# Service to an address that is no longer one of its endpoints. kube-proxy
+# cleans that up, unless it was down or hung when the pod went away. A client
+# that keeps its port, such as a syslog sender, never reaches a new pod.
+# Delete the entries, low risk: the agent looks again right before, deletes
+# only UDP entries of a Service that has a ready endpoint elsewhere, and the
+# next packet makes a new entry. TCP is left alone: its connections end by
+# themselves.
+#
+# networking-endpoints-missing: pods of an infrastructure Service are ready,
+# but no EndpointSlice has them, so nobody reaches them.
+#
+# networking-endpoints-stale: an EndpointSlice still has a pod that is gone.
+#
+# Both mean that the EndpointSlice controller in the kube-controller-manager
+# does not do its work. They are reported only: the domain control-plane
+# repairs that component.
+#
+# Fault tests: test/fault/services_test.go (kind: entries made by hand while
+# kube-proxy is frozen; the EndpointSlice controller turned off).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-conntrack-stale
+spec:
+  domain: networking
+  interval: 2m
+  for: 3m
+  source:
+    type: Node
+    node:
+      probe: StaleConntrack
+      timeout: 20s
+  faultWhen: "has(result.stale) && result.stale > 0"
+  evidence:
+    - name: entries
+      expression: "result.entries.join('; ')"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: networking-flush-stale-conntrack
+spec:
+  domain: networking
+  diagnosis:
+    name: conntrack-entries-of-gone-pods
+    checks: [networking-conntrack-stale]
+  risk: low
+  steps:
+    - name: flush
+      action:
+        type: FlushStaleConntrack
+      timeout: 1m
+  verification:
+    delay: 30s
+    retries: 2
+  cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-endpoints-missing
+spec:
+  domain: networking
+  interval: 1m
+  for: 3m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Service
+      infraNamespaces: true
+      related:
+        - {name: pods, apiVersion: v1, kind: Pod, infraNamespaces: true}
+        - {name: slices, apiVersion: discovery.k8s.io/v1, kind: EndpointSlice, infraNamespaces: true}
+  # Not one of the ready pods is an endpoint. A single one that is missing for
+  # a moment is normal.
+  faultWhen: >-
+    has(object.spec.selector) && size(object.spec.selector) > 0 && object.spec.type != 'ExternalName' &&
+    !has(object.metadata.deletionTimestamp) &&
+    related.pods.exists(p, p.metadata.namespace == object.metadata.namespace && has(p.metadata.labels) &&
+    object.spec.selector.all(k, k in p.metadata.labels && p.metadata.labels[k] == object.spec.selector[k]) &&
+    !has(p.metadata.deletionTimestamp) && has(p.status.conditions) &&
+    p.status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')) &&
+    !related.slices.exists(s, s.metadata.namespace == object.metadata.namespace && has(s.metadata.labels) &&
+    'kubernetes.io/service-name' in s.metadata.labels &&
+    s.metadata.labels['kubernetes.io/service-name'] == object.metadata.name && has(s.endpoints) && s.endpoints != null &&
+    s.endpoints.exists(e, !has(e.conditions) || !has(e.conditions.ready) || e.conditions.ready))
+  evidence:
+    - name: selector
+      expression: "object.spec.selector.map(k, k + '=' + object.spec.selector[k]).join(', ')"
+    - name: look-at
+      expression: "'the kube-controller-manager, which writes the EndpointSlices'"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-endpoints-stale
+spec:
+  domain: networking
+  interval: 1m
+  for: 3m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: discovery.k8s.io/v1
+      kind: EndpointSlice
+      infraNamespaces: true
+      labelSelector:
+        matchLabels:
+          endpointslice.kubernetes.io/managed-by: endpointslice-controller.k8s.io
+      related:
+        - {name: pods, apiVersion: v1, kind: Pod, infraNamespaces: true}
+  faultWhen: >-
+    has(object.endpoints) && object.endpoints != null && object.endpoints.exists(e, has(e.targetRef) &&
+    e.targetRef.kind == 'Pod' && has(e.targetRef.uid) && !related.pods.exists(p, p.metadata.uid == e.targetRef.uid))
+  evidence:
+    - name: service
+      expression: >-
+        has(object.metadata.labels) && 'kubernetes.io/service-name' in object.metadata.labels ?
+        object.metadata.labels['kubernetes.io/service-name'] : ''
+    - name: gone-pods
+      expression: >-
+        object.endpoints.filter(e, has(e.targetRef) && e.targetRef.kind == 'Pod' && has(e.targetRef.uid) &&
+        !related.pods.exists(p, p.metadata.uid == e.targetRef.uid)).map(e, e.targetRef.name + ' (' + e.addresses.join(', ') + ')')
+        .join(', ')
+    - name: look-at
+      expression: "'the kube-controller-manager, which writes the EndpointSlices'"
