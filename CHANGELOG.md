@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+- **Documentation for your own rules** — [Write your own checks and runbooks](docs/write-rules.md) is a guide with a tested example. A new reference lists every [check source](docs/reference/sources.md), [node probe](docs/reference/probes.md), [action](docs/reference/actions.md) and [plugin](docs/reference/plugins.md) with parameters, results, limits, an example and the built-in rules that use it.
+- **`pkg/catalog`** — the same lists as a Go package without dependencies on the operator, for programs such as Kuratio UI. Tests compare it with the API, the probes and the plugins.
+
 ## [0.11.0] - 2026-12-24
 
 > The fault-injection suites were **not run** for this release. The deletion of incidents is tested against an API server, not on a whole cluster.
