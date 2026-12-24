@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-24
+
+> The fault-injection suites were **not run** for this release. No probe, action or rule changed; the policy packs are tested against an API server, not on a whole cluster.
+
 ### Added
 - **Policy pack `suggest`** — `policyPack: suggest` installs a Policy in which every domain proposes repairs and each one waits for approval. Like `node-recovery`, it is refused with `manager.hostNetwork: false`.
 - **Documentation for your own rules** — [Write your own checks and runbooks](docs/write-rules.md) is a guide with a tested example. A new reference lists every [check source](docs/reference/sources.md), [node probe](docs/reference/probes.md), [action](docs/reference/actions.md) and [plugin](docs/reference/plugins.md) with parameters, results, limits, an example and the built-in rules that use it.
