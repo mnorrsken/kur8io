@@ -516,6 +516,7 @@ func (r *RemediationReconciler) continueStep(ctx context.Context, ru *run, s *ku
 		Now:      now,
 		Started:  s.StartTime.Time,
 		Policy:   ru.policy,
+		Approved: rem.Spec.Approval == kur8iov1alpha1.ApprovalApproved,
 	})
 	if err != nil {
 		s.Phase, s.Message, s.CompletionTime = kur8iov1alpha1.StepFailed, cut(err.Error(), 1024), &t
@@ -771,7 +772,8 @@ func (r *RemediationReconciler) stepObject(ctx context.Context, a kur8iov1alpha1
 			return nil
 		}
 		return &obj.ObjectMeta
-	case kur8iov1alpha1.ActionCordon, kur8iov1alpha1.ActionDrain:
+	case kur8iov1alpha1.ActionCordon, kur8iov1alpha1.ActionDrain,
+		kur8iov1alpha1.ActionMarkNodeOutOfService, kur8iov1alpha1.ActionRemoveOutOfServiceTaint:
 		if node == nil {
 			return nil
 		}

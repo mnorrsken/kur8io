@@ -89,12 +89,31 @@ uses the kubernetes Service.
 {{- end }}
 
 {{/*
+"true" with fencing. Values kept from an older chart (helm upgrade
+--reuse-values) do not have the key.
+*/}}
+{{- define "kur8io.fencing" -}}
+{{- if and .Values.agent.enabled (dig "fencing" "enabled" false .Values.agent) }}true{{ end }}
+{{- end }}
+
+{{/*
 Combinations that would look installed but not work, or not be safe.
 */}}
 {{- define "kur8io.validate" -}}
 {{- $pack := .Values.policyPack | default "none" }}
 {{- if and (not (include "kur8io.managerHostNetwork" .)) (has $pack (list "suggest" "node-recovery" "unsafe")) }}
 {{- fail (printf "policyPack %s needs manager.hostNetwork: on the pod network the controller depends on what it would repair" $pack) }}
+{{- end }}
+{{- if include "kur8io.fencing" . }}
+{{- if not .Values.agent.watchdog.enabled }}
+{{- fail "agent.fencing needs agent.watchdog.enabled: the watchdog is what resets the node" }}
+{{- end }}
+{{- if not .Values.agent.nodeNetworkPort }}
+{{- fail "agent.fencing needs agent.nodeNetworkPort: the agents ask each other whether they have lost the API" }}
+{{- end }}
+{{- if not .Values.agent.ownNodeOnly }}
+{{- fail "agent.fencing needs agent.ownNodeOnly: an agent that could write another node's Lease could free the volumes of a node that runs" }}
+{{- end }}
 {{- end }}
 {{- if not .Values.agent.enabled }}
 {{- if eq $pack "node-recovery" }}

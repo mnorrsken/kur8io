@@ -125,6 +125,12 @@ func TestCheck(t *testing.T) {
 		{"auto-approved high risk proceeds in enforce", func(in *Input) {
 			autoApprove(in, "reboot")
 		}, Proceed, "", time.Time{}},
+		{"a human must say that a node is off", func(in *Input) {
+			autoApprove(in, decision.AutoApproveAll)
+			in.Runbook.Spec.Steps = []kur8iov1alpha1.Step{{Name: "mark", Action: kur8iov1alpha1.Action{
+				Type:                 kur8iov1alpha1.ActionMarkNodeOutOfService,
+				MarkNodeOutOfService: &kur8iov1alpha1.MarkNodeOutOfServiceAction{Proof: kur8iov1alpha1.ProofApproval}}}}
+		}, Wait, ReasonAwaitingApproval, time.Time{}},
 		{"all high risk auto-approved", func(in *Input) {
 			autoApprove(in, decision.AutoApproveAll)
 		}, Proceed, "", time.Time{}},

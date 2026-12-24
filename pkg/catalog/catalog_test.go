@@ -183,6 +183,9 @@ func TestRiskAndOfflineMatchTheCRD(t *testing.T) {
 			found = append(found, m[1])
 		}
 		switch {
+		case strings.Contains(r.Rule, "markNodeOutOfService"):
+			// High only with one of its proofs.
+			highRisk = append(highRisk, string(kur8iov1alpha1.ActionMarkNodeOutOfService))
 		case strings.HasPrefix(r.Rule, "self.risk == 'high'"):
 			highRisk = append(highRisk, found...)
 		case strings.Contains(r.Rule, "self.offline") && len(found) > 0:

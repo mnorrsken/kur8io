@@ -187,6 +187,24 @@ spec:
                               minimum: 1
                               type: integer
                           type: object
+                        markNodeOutOfService:
+                          description: |-
+                            markNodeOutOfService says how MarkNodeOutOfService knows that the node
+                            is off.
+                          properties:
+                            proof:
+                              description: |-
+                                proof that the node is off: Approval (a human who approves the
+                                Remediation says so; risk high, and autoApprove does not count) or
+                                Watchdog (the step waits until the node's watchdog has reset it for
+                                certain, and fails when that cannot be known).
+                              enum:
+                              - Approval
+                              - Watchdog
+                              type: string
+                          required:
+                          - proof
+                          type: object
                         plugin:
                           description: |-
                             plugin names a plugin action. The node agent calls it on the incident's
@@ -415,6 +433,8 @@ spec:
                           - RemoveFailedPods
                           - RestartTimeSync
                           - FlushStaleConntrack
+                          - MarkNodeOutOfService
+                          - RemoveOutOfServiceTaint
                           type: string
                         vacuumJournal:
                           description: vacuumJournal tunes VacuumJournal.
@@ -458,6 +478,9 @@ spec:
                         rule: '!has(self.vacuumJournal) || self.type == ''VacuumJournal'''
                       - message: removeFailedPods is only allowed for type RemoveFailedPods
                         rule: '!has(self.removeFailedPods) || self.type == ''RemoveFailedPods'''
+                      - message: markNodeOutOfService is required for type MarkNodeOutOfService
+                          and not allowed otherwise
+                        rule: (self.type == 'MarkNodeOutOfService') == has(self.markNodeOutOfService)
                     name:
                       description: name of the step, unique in the runbook.
                       pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
@@ -533,6 +556,10 @@ spec:
             - message: a runbook with an ApproveKubeletServingCSR step must have risk
                 high
               rule: self.risk == 'high' || self.steps.all(s, s.action.type != 'ApproveKubeletServingCSR')
+            - message: a runbook with a MarkNodeOutOfService step whose proof is Approval
+                must have risk high
+              rule: self.risk == 'high' || self.steps.all(s, !has(s.action.markNodeOutOfService)
+                || s.action.markNodeOutOfService.proof != 'Approval')
             - message: 'an offline runbook may only have node-side steps: RestartSystemdUnit,
                 RestartStaticPod, FreeMemory and RebootNode (not EtcdDefragment: offline,
                 nothing keeps the members to one at a time)'

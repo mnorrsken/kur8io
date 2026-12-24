@@ -25,7 +25,7 @@ every repair, and what to do about the faults Kuratio only reports.
 
 | Domain | Repairs by itself (in `enforce`) | Asks first, or only reports |
 | --- | --- | --- |
-| [`node`](docs/node/README.md) | A hung kubelet, k3s-agent or container runtime; a node out of memory | Reboot, k3s server restart, certificates, kubelet CSRs, a node left cordoned |
+| [`node`](docs/node/README.md) | A hung kubelet, k3s-agent or container runtime; a node out of memory; a lost node, with [fencing](docs/node/fencing.md) | Reboot, k3s server restart, certificates, kubelet CSRs, a lost node without fencing, a node left cordoned |
 | [`control-plane`](docs/control-plane/README.md) | An API server that stays not ready; a scheduler or controller-manager without a leader (kubeadm) | Crash loops, throttling (429), pods nobody schedules |
 | [`etcd`](docs/etcd/README.md) | A hung member; a fragmented database | No leader, a full database, `NOSPACE`, a slow disk |
 | [`cni`](docs/cni/README.md) | A broken Flannel, Cilium or kindnet agent on a node; leaked pod addresses; stuck pods | OVN-Kubernetes, Multus networks a pod cannot have, Cilium operator, nodes that cannot reach each other, full pod ranges, MTU |
@@ -123,6 +123,7 @@ Values that most installs look at (all of them, with comments, are in
 | `apiServer.extraEndpoints` | `[]` | Control-plane addresses or a VIP, so kubeadm workers find the API on the very first start |
 | `plugins.<name>.enabled` | `false` | `flannel`, `cilium`, `ovn`, `ceph` or `cnpg`, see [Plugins](#plugins) |
 | `agent.watchdog.enabled` | `false` | To reboot nodes that hang completely, see [Memory and watchdog](docs/node/memory.md#the-watchdog) |
+| `agent.fencing.enabled` | `false` | To move the pods and volumes of a lost node by itself, see [Lost nodes](docs/node/fencing.md). Needs the watchdog and 3 nodes |
 | `metrics.enabled` | `false` | To scrape the controller, see [Metrics](#metrics) |
 | `agent.enabled`, `manager.hostNetwork` | `true` | `false` to run [without access to the nodes](#without-access-to-the-nodes) |
 
@@ -260,6 +261,7 @@ kubectl get policy.kur8io.nlforge.se cluster -o jsonpath='{.status.domains}'
   control-plane node is not rebooted while its API works.
 - A node that hangs so hard that the agent cannot run is only brought back by
   the [watchdog](docs/node/memory.md#the-watchdog), which no pack turns on.
+  [Fencing](docs/node/fencing.md) is not turned on by a pack either.
 - There can be only one Policy: delete one made by hand before choosing a pack.
   Going back to `none` deletes the pack's Policy.
 - On an install that is older than the packs, [apply the CRDs](#upgrade) first.
@@ -271,7 +273,7 @@ kubectl get policy.kur8io.nlforge.se cluster -o jsonpath='{.status.domains}'
 | `defaultMode` | `observe` | Mode of the domains not in `domains` |
 | `domains[]` | none | `name` and `mode` of one domain |
 | `soakPeriod` | `168h` | Time in `suggest` before `enforce` counts; `0s` turns it off |
-| `autoApprove` | none | High-risk runbooks that run without approval in a domain in `enforce`; `"*"` means all of them |
+| `autoApprove` | none | High-risk runbooks that run without approval in a domain in `enforce`; `"*"` means all of them, except that a human always confirms that a [lost node](docs/node/fencing.md) is off |
 | `settlePeriod` | `5m` | How long a node counts as in maintenance after it is Ready again |
 | `incidentRetention` | `720h` | How long a [resolved incident](#read-an-incident) is kept; `0s` keeps all, else at least `168h` |
 | `paused` | `false` | Stops all actions; incidents are still recorded |
@@ -340,7 +342,8 @@ These rules hold in every mode and in every policy pack:
 
 High-risk runbooks need approval, with two exceptions: the ones you name in
 `autoApprove`, and a last resort that the agent runs on its own node
-[when the API is down](#when-the-api-is-down).
+[when the API is down](#when-the-api-is-down). `autoApprove` does not count for
+marking a [lost node](docs/node/fencing.md) as off: only a human can know that.
 
 **Maintenance is not a fault.** A cordoned node (`kubectl drain`, `kubectl
 cordon`), and a node that became Ready less than 5 minutes ago, gets no new

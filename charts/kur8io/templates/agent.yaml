@@ -31,6 +31,40 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "kur8io.fullname" . }}-agent
     namespace: {{ .Release.Namespace }}
+{{- if .Values.agent.ownNodeOnly }}
+---
+# The Lease of the agent's node for fencing. It is there without fencing too:
+# an agent that is replaced because fencing was turned off must still take back
+# what its Lease says, or the node would be reset. The admission policy
+# agent-own-lease limits each agent to its own node's Lease.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "kur8io.fullname" . }}-agent-fence
+  labels:
+    {{- include "kur8io.agentLabels" . | nindent 4 }}
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    # delete: OpenShift asks for it when a new agent pod becomes the owner of
+    # the Lease. The agent deletes nothing.
+    verbs: ["get", "create", "update", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "kur8io.fullname" . }}-agent-fence
+  labels:
+    {{- include "kur8io.agentLabels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "kur8io.fullname" . }}-agent-fence
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kur8io.fullname" . }}-agent
+    namespace: {{ .Release.Namespace }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: DaemonSet
@@ -99,6 +133,9 @@ spec:
             - --watchdog-device={{ .Values.agent.watchdog.device }}
             - --watchdog-timeout={{ .Values.agent.watchdog.timeout }}
             {{- end }}
+            {{- if include "kur8io.fencing" . }}
+            - --fencing=true
+            {{- end }}
           {{- if .Values.agent.metricsPort }}
           ports:
             - name: metrics
@@ -115,6 +152,15 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            # The Lease for fencing names the pod it is from.
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
             - name: DBUS_SYSTEM_BUS_ADDRESS
               value: unix:path=/host/run/dbus/system_bus_socket
           securityContext:

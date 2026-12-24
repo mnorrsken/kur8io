@@ -43,6 +43,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+	"github.com/mnorrsken/kur8io/internal/agent/fence"
 	"github.com/mnorrsken/kur8io/internal/agent/journal"
 	"github.com/mnorrsken/kur8io/internal/agent/mesh"
 	"github.com/mnorrsken/kur8io/internal/agent/store"
@@ -70,6 +71,8 @@ type Agent struct {
 	Dialer *apiserver.Dialer
 	// Mesh tests the network to the other nodes; nil turns that off.
 	Mesh *mesh.Mesh
+	// Fence gets the nodes too; nil when fencing is off.
+	Fence *fence.Fence
 	// Services finds Services for the connection tracking entries; nil
 	// turns that off.
 	Services *ServiceLookup
@@ -205,7 +208,11 @@ func (a *Agent) sync(ctx context.Context, c client.Client) error {
 		if err := c.List(ctx, &nodes); err != nil {
 			errs = append(errs, err)
 		} else {
-			a.Mesh.SetNodes(MeshNodes(a.NodeName, nodes.Items))
+			self, peers, known := MeshNodes(a.NodeName, nodes.Items)
+			a.Mesh.SetNodes(self, peers, known)
+			if a.Fence != nil {
+				a.Fence.SetNodes(self, peers, known)
+			}
 		}
 	}
 	var eps discoveryv1.EndpointSliceList

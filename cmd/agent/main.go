@@ -18,6 +18,7 @@ limitations under the License.
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -26,14 +27,18 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
 	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
@@ -43,6 +48,7 @@ import (
 	"github.com/mnorrsken/kur8io/internal/agent"
 	"github.com/mnorrsken/kur8io/internal/agent/conntrack"
 	"github.com/mnorrsken/kur8io/internal/agent/distro"
+	agentfence "github.com/mnorrsken/kur8io/internal/agent/fence"
 	"github.com/mnorrsken/kur8io/internal/agent/journal"
 	"github.com/mnorrsken/kur8io/internal/agent/mesh"
 	"github.com/mnorrsken/kur8io/internal/agent/nodeops"
@@ -52,6 +58,7 @@ import (
 	"github.com/mnorrsken/kur8io/internal/agent/watchdog"
 	"github.com/mnorrsken/kur8io/internal/apiserver"
 	"github.com/mnorrsken/kur8io/internal/engine"
+	"github.com/mnorrsken/kur8io/internal/fence"
 	"github.com/mnorrsken/kur8io/internal/incident"
 	"github.com/mnorrsken/kur8io/internal/pluginclient"
 	"github.com/mnorrsken/kur8io/internal/version"
@@ -90,6 +97,9 @@ func main() {
 		"Watchdog device the agent feeds while its probe loop runs, e.g. /dev/watchdog. Empty: no watchdog.")
 	flag.DurationVar(&wd.timeout, "watchdog-timeout", 5*time.Minute,
 		"How long the node may go without the agent before the watchdog reboots it.")
+	flag.BoolVar(&wd.fencing, "fencing", false,
+		"Stop feeding the watchdog when the node is cut off from the cluster, so the controller can prove that it "+
+			"is off. Needs --watchdog-device and --node-network-port.")
 	opts := zap.Options{}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -106,6 +116,7 @@ func main() {
 type watchdogFlags struct {
 	device  string
 	timeout time.Duration
+	fencing bool
 }
 
 func run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, apiEndpoints string,
@@ -116,6 +127,9 @@ func run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, ap
 	}
 	if meshPort > math.MaxUint16 {
 		return fmt.Errorf("--node-network-port %d is not a port", meshPort)
+	}
+	if wdf.fencing && (wdf.device == "" || meshPort == 0) {
+		return errors.New("--fencing needs --watchdog-device and --node-network-port")
 	}
 	log.Info("Starting kur8io agent", "version", version.String(), "node", nodeName)
 	ctx := ctrl.SetupSignalHandler()
@@ -204,6 +218,21 @@ func run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, ap
 	if meshPort != 0 {
 		a.Mesh = &mesh.Mesh{Port: uint16(meshPort), Log: log.WithName("mesh")}
 		runner.Env.Mesh = a.Mesh
+	}
+	if wdf.fencing {
+		if a.Fence, err = newFence(nodeName, stateDir, hostRoot, cfg, a.Mesh); err != nil {
+			// The rest of the agent still works. Not the watchdog: the Lease
+			// may promise that nobody feeds it.
+			log.Error(err, "No fencing and no watchdog")
+			_ = j.Append(journal.Entry{Kind: journal.KindStart, Message: "no fencing and no watchdog: " + err.Error()})
+			wdf.device = ""
+		} else {
+			a.Mesh.Quiet = a.Fence.Quiet
+			a.Mesh.Seed(a.Fence.Nodes())
+			go a.Fence.Run(ctx)
+		}
+	}
+	if a.Mesh != nil {
 		go a.Mesh.Serve(ctx)
 	}
 
@@ -220,22 +249,89 @@ func run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, ap
 		serve(ctx, "Metrics", &http.Server{Addr: metricsAddr, Handler: mux, ReadHeaderTimeout: 5 * time.Second})
 	}
 
-	if wdf.device != "" {
-		wd, err := watchdog.Open(wdf.device, wdf.timeout, nodeops.InContainer(hostRoot), runner.Heartbeat,
-			log.WithName("watchdog"))
-		if err != nil {
-			// The agent still works without it.
-			log.Error(err, "No watchdog")
-			_ = j.Append(journal.Entry{Kind: journal.KindStart, Message: "no watchdog: " + err.Error()})
-		} else {
-			log.Info("Watchdog armed", "device", wdf.device, "timeout", wd.Timeout())
-			ops.BeforeReboot = wd.Stop
-			go wd.Run(ctx)
+	var wd atomic.Pointer[watchdog.Watchdog]
+	ops.BeforeReboot = func() {
+		if w := wd.Load(); w != nil {
+			w.Stop()
 		}
 	}
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		if wdf.device != "" {
+			runWatchdog(ctx, wdf, hostRoot, runner.Heartbeat, &wd, a.Fence, j)
+		}
+	}()
+	// An orderly stop disarms the watchdog; wait for that.
+	defer func() { <-watched }()
 	go func() { _ = runner.Run(ctx) }()
 	go ops.WatchImages(ctrl.LoggerInto(ctx, log))
 	return a.RunAPI(ctx)
+}
+
+// newFence prepares fencing. The Lease's client gives up on a request long
+// before the evidence of the last renewal is too old.
+func newFence(nodeName, stateDir, hostRoot string, cfg *rest.Config, m *mesh.Mesh) (*agentfence.Fence, error) {
+	leases, err := agentfence.NewLeases(cfg, os.Getenv("POD_NAMESPACE"))
+	if err != nil {
+		return nil, err
+	}
+	boot, err := os.ReadFile(filepath.Join(hostRoot, "proc/sys/kernel/random/boot_id"))
+	if err != nil {
+		return nil, fmt.Errorf("reading the boot ID: %w", err)
+	}
+	return agentfence.New(agentfence.Config{
+		Node: nodeName, Pod: os.Getenv("POD_NAME"), PodUID: types.UID(os.Getenv("POD_UID")),
+		Boot: strings.TrimSpace(string(boot)), StateDir: stateDir,
+		Leases: leases, Asker: m, Log: ctrl.Log.WithName("agent").WithName("fence"),
+	})
+}
+
+// runWatchdog opens the watchdog and feeds it until ctx ends. Without one the
+// agent still works. With fencing it first waits until opening it is allowed.
+func runWatchdog(ctx context.Context, wdf watchdogFlags, hostRoot string, alive func() time.Time,
+	opened *atomic.Pointer[watchdog.Watchdog], f *agentfence.Fence, j *journal.Journal) {
+	log := ctrl.Log.WithName("agent").WithName("watchdog")
+	timeout := wdf.timeout
+	for waiting := false; f != nil; waiting = true {
+		t, ok := f.MayOpen()
+		if ok {
+			// One that runs already keeps the timeout that the Lease has.
+			timeout = cmp.Or(t, timeout)
+			break
+		}
+		if !waiting {
+			log.Info("The watchdog runs from before; it is fed when this node reaches the cluster")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+	}
+	wd, err := watchdog.Open(wdf.device, timeout, nodeops.InContainer(hostRoot), alive, log)
+	if err != nil {
+		log.Error(err, "No watchdog")
+		_ = j.Append(journal.Entry{Kind: journal.KindStart, Message: "no watchdog: " + err.Error()})
+		return
+	}
+	log.Info("Watchdog armed", "device", wdf.device, "timeout", wd.Timeout())
+	if f != nil {
+		wd.Allow, wd.MayDisarm = f.MayFeed, f.MayDisarm
+		got := wd.Timeout()
+		switch {
+		case !wd.Survives:
+			log.Info("No fencing: this watchdog stops when the agent dies", "device", wdf.device)
+			got = 0
+		case got < fence.MinTimeout || got > fence.MaxTimeout:
+			log.Info("No fencing: the watchdog's timeout is out of range", "timeout", got,
+				"min", fence.MinTimeout, "max", fence.MaxTimeout)
+			got = 0
+		}
+		f.Opened(got)
+	}
+	opened.Store(wd)
+	wd.Run(ctx)
 }
 
 // serve runs srv until ctx ends.

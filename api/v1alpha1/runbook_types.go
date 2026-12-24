@@ -23,7 +23,7 @@ import (
 
 // ActionType is one of the typed action primitives. There is no primitive
 // that runs a free-form command.
-// +kubebuilder:validation:Enum=RestartPod;RolloutRestart;RestartSystemdUnit;Cordon;Drain;FreeMemory;RebootNode;RestartStaticPod;EtcdDefragment;ApproveKubeletServingCSR;RestartServicePods;ReleaseStaleIPs;Plugin;DeleteVolumeAttachment;RestartProvisioner;ExpandPVC;RemoveUnusedImages;VacuumJournal;RemoveFailedPods;RestartTimeSync;FlushStaleConntrack
+// +kubebuilder:validation:Enum=RestartPod;RolloutRestart;RestartSystemdUnit;Cordon;Drain;FreeMemory;RebootNode;RestartStaticPod;EtcdDefragment;ApproveKubeletServingCSR;RestartServicePods;ReleaseStaleIPs;Plugin;DeleteVolumeAttachment;RestartProvisioner;ExpandPVC;RemoveUnusedImages;VacuumJournal;RemoveFailedPods;RestartTimeSync;FlushStaleConntrack;MarkNodeOutOfService;RemoveOutOfServiceTaint
 type ActionType string
 
 const (
@@ -100,6 +100,22 @@ const (
 	// that is no longer one of its endpoints. The agent looks for them again
 	// first.
 	ActionFlushStaleConntrack ActionType = "FlushStaleConntrack"
+	// ActionMarkNodeOutOfService gives the incident's node the taint
+	// node.kubernetes.io/out-of-service. Kubernetes then deletes its pods and
+	// detaches its volumes without waiting for the node, so the pods start on
+	// other nodes. The node must be off: one that still runs would write to
+	// the volumes too. Its proof says how that is known.
+	ActionMarkNodeOutOfService ActionType = "MarkNodeOutOfService"
+	// ActionRemoveOutOfServiceTaint takes the taint of MarkNodeOutOfService
+	// from the incident's node once that is Ready again. It leaves one that
+	// somebody else set.
+	ActionRemoveOutOfServiceTaint ActionType = "RemoveOutOfServiceTaint"
+)
+
+const (
+	// OutOfServiceTaintValue is the value of the taint
+	// node.kubernetes.io/out-of-service when MarkNodeOutOfService set it.
+	OutOfServiceTaintValue = "kur8io"
 )
 
 // Action is one typed action and its parameters. Only the parameters of the
@@ -115,6 +131,7 @@ const (
 // +kubebuilder:validation:XValidation:rule="!has(self.removeUnusedImages) || self.type == 'RemoveUnusedImages'",message="removeUnusedImages is only allowed for type RemoveUnusedImages"
 // +kubebuilder:validation:XValidation:rule="!has(self.vacuumJournal) || self.type == 'VacuumJournal'",message="vacuumJournal is only allowed for type VacuumJournal"
 // +kubebuilder:validation:XValidation:rule="!has(self.removeFailedPods) || self.type == 'RemoveFailedPods'",message="removeFailedPods is only allowed for type RemoveFailedPods"
+// +kubebuilder:validation:XValidation:rule="(self.type == 'MarkNodeOutOfService') == has(self.markNodeOutOfService)",message="markNodeOutOfService is required for type MarkNodeOutOfService and not allowed otherwise"
 type Action struct {
 	// type of the action.
 	// +required
@@ -173,6 +190,34 @@ type Action struct {
 	// removeFailedPods tunes RemoveFailedPods.
 	// +optional
 	RemoveFailedPods *RemoveFailedPodsAction `json:"removeFailedPods,omitempty"`
+
+	// markNodeOutOfService says how MarkNodeOutOfService knows that the node
+	// is off.
+	// +optional
+	MarkNodeOutOfService *MarkNodeOutOfServiceAction `json:"markNodeOutOfService,omitempty"`
+}
+
+// OutOfServiceProof is how it is known that a node is off.
+// +kubebuilder:validation:Enum=Approval;Watchdog
+type OutOfServiceProof string
+
+const (
+	// ProofApproval: a human says so by approving the Remediation. The
+	// runbook needs risk high, and the Policy's autoApprove does not count.
+	ProofApproval OutOfServiceProof = "Approval"
+	// ProofWatchdog: the node's watchdog has reset it. The step waits until
+	// that is certain. It needs fencing (chart value agent.fencing).
+	ProofWatchdog OutOfServiceProof = "Watchdog"
+)
+
+// MarkNodeOutOfServiceAction tunes a MarkNodeOutOfService step.
+type MarkNodeOutOfServiceAction struct {
+	// proof that the node is off: Approval (a human who approves the
+	// Remediation says so; risk high, and autoApprove does not count) or
+	// Watchdog (the step waits until the node's watchdog has reset it for
+	// certain, and fails when that cannot be known).
+	// +required
+	Proof OutOfServiceProof `json:"proof"`
 }
 
 // RemoveFailedPodsAction tunes a RemoveFailedPods step.
@@ -411,6 +456,7 @@ type Verification struct {
 // +kubebuilder:validation:XValidation:rule="self.risk == 'high' || self.steps.all(s, !(s.action.type in ['Cordon', 'Drain']))",message="a runbook with a Cordon or Drain step must have risk high"
 // +kubebuilder:validation:XValidation:rule="self.risk == 'high' || self.steps.all(s, s.action.type != 'RebootNode')",message="a runbook with a RebootNode step must have risk high"
 // +kubebuilder:validation:XValidation:rule="self.risk == 'high' || self.steps.all(s, s.action.type != 'ApproveKubeletServingCSR')",message="a runbook with an ApproveKubeletServingCSR step must have risk high"
+// +kubebuilder:validation:XValidation:rule="self.risk == 'high' || self.steps.all(s, !has(s.action.markNodeOutOfService) || s.action.markNodeOutOfService.proof != 'Approval')",message="a runbook with a MarkNodeOutOfService step whose proof is Approval must have risk high"
 // +kubebuilder:validation:XValidation:rule="!has(self.offline) || !self.offline || self.steps.all(s, s.action.type in ['RestartSystemdUnit', 'RestartStaticPod', 'FreeMemory', 'RebootNode'])",message="an offline runbook may only have node-side steps: RestartSystemdUnit, RestartStaticPod, FreeMemory and RebootNode (not EtcdDefragment: offline, nothing keeps the members to one at a time)"
 // +kubebuilder:validation:XValidation:rule="!has(self.offline) || !self.offline || self.risk == 'low' || (has(self.lastResort) && self.lastResort)",message="an offline runbook must have risk low unless it is a last resort"
 type RunbookSpec struct {

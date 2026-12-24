@@ -57,6 +57,9 @@ spec:
             - --health-probe-bind-address={{ if $host }}127.0.0.1{{ end }}:{{ .Values.manager.healthPort }}
             - --api-endpoints={{ include "kur8io.managerApiEndpoints" . }}
             - --node-agent={{ .Values.agent.enabled }}
+            {{- if include "kur8io.fencing" . }}
+            - --fencing=true
+            {{- end }}
             {{- if .Values.metrics.enabled }}
             - --metrics-bind-address=:{{ .Values.metrics.port }}
             {{- else }}

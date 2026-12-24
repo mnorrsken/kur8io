@@ -163,7 +163,14 @@ agent:
     enabled: false
     device: /dev/watchdog
     timeout: 5m
-  # Let each agent write only the Incidents and Remediations of its own node,
+  # Fencing: the agent also stops feeding the watchdog when its node is cut off
+  # from the API while other nodes are not. The node is then reset, the
+  # controller knows when that has happened for certain, and it can give the
+  # node's pods and volumes to other nodes (docs/node/fencing.md). Needs the
+  # watchdog, nodeNetworkPort, ownNodeOnly and at least 3 nodes.
+  fencing:
+    enabled: false
+  # Let each agent write only the Incidents, Remediations and Lease of its own node,
   # through a ValidatingAdmissionPolicy (CEL in the API server, no webhook).
   ownNodeOnly: true
   # Run on every node, control plane and tainted nodes included.

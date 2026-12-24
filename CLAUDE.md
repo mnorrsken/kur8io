@@ -98,7 +98,7 @@ bounded, redacted evidence bundle and a notification; then a human acts.
   agent runs cached offline runbooks on its own node, domain in `enforce`,
   control plane too; reboot only as last resort; also free memory, watchdog.
 - `enforce` after 7 days in `suggest`, at once in chart `policyPack` `node-recovery` (its other
-  domains `suggest`) and `unsafe` (both use `autoApprove`; default `none`). Fencing later (likely Medik8s).
+  domains `suggest`) and `unsafe` (both use `autoApprove`; default `none`).
   Approvals: kubelet serving CSRs (own names) and k3s cert renewal, high risk.
 - etcd: one member at a time, while quorum holds; `NOSPACE` is detect-only.
   CoreDNS: the controller probes each pod IP (one incident per pod).
@@ -116,6 +116,9 @@ bounded, redacted evidence bundle and a notification; then a human acts.
 - Capacity: unused images go automatically only after 24h without a container, largest first, until the
   disk is below 65%. Requests, limits, quotas and PDBs are never changed: the incident shows a proposed
   value. Infrastructure namespaces are a Policy list (default `kube-system` and Kuratio's own).
+- Lost nodes (2026-12-24): own fencing, no Medik8s, no power fencing. `MarkNodeOutOfService` sets the out-of-service
+  taint: with a human's approval (`autoApprove` never counts for it), or alone once the watchdog has provably reset the
+  node (`agent.fencing`, off by default). The proof is in `internal/fence`: read its package comment before any change.
 - Domains `gitops` (Argo CD: its own pods and infrastructure applications) and `backup` (K8up, Velero: report only) (2026-12-24):
   plain rules, no plugins. Kuratio never syncs an Application, starts or restores a backup, or unlocks a repository. An
   Application's sources can hold passwords: never in evidence or bundle.

@@ -73,6 +73,9 @@ Before you turn it on:
 - The watchdog does not look at the Policy. It works in `observe` and while
   Kuratio is paused.
 
+The watchdog brings the node back. To let other nodes take over its pods and volumes in
+the meantime, add [fencing](fencing.md).
+
 ## After a reboot
 
 ```sh

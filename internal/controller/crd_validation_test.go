@@ -170,6 +170,17 @@ var _ = Describe("CRD validation", func() {
 			r.Spec.Offline, r.Spec.Risk = true, kur8iov1alpha1.RiskHigh
 			return r
 		}(), "an offline runbook must have risk low unless it is a last resort"),
+		Entry("runbook: MarkNodeOutOfService on approval with risk low", func() client.Object {
+			r := validRunbook("bad-out-of-service-risk")
+			r.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionMarkNodeOutOfService,
+				MarkNodeOutOfService: &kur8iov1alpha1.MarkNodeOutOfServiceAction{Proof: kur8iov1alpha1.ProofApproval}}
+			return r
+		}(), "whose proof is Approval must have risk high"),
+		Entry("runbook: MarkNodeOutOfService without a proof", func() client.Object {
+			r := validRunbook("bad-out-of-service-proof")
+			r.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionMarkNodeOutOfService}
+			return r
+		}(), "markNodeOutOfService is required"),
 		Entry("runbook: RebootNode with risk low", func() client.Object {
 			r := validRunbook("bad-reboot-risk")
 			r.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRebootNode}

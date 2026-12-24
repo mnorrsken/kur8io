@@ -16,6 +16,8 @@ in [Write your own checks and runbooks](../write-rules.md).
 | [`RemoveFailedPods`](#removefailedpods) | Controller | low | - | Deletes failed pods that a ReplicaSet has already replaced, in all namespaces |
 | [`Cordon`](#cordon) | Controller | high | - | Marks the node unschedulable, so that it gets no new pods |
 | [`Drain`](#drain) | Controller | high | - | Cordons the node and evicts its pods |
+| [`MarkNodeOutOfService`](#marknodeoutofservice) | Controller | high | - | Sets the taint node.kubernetes.io/out-of-service on a node that is off |
+| [`RemoveOutOfServiceTaint`](#removeoutofservicetaint) | Controller | low | - | Takes the taint of MarkNodeOutOfService away from a node that is back |
 | [`ApproveKubeletServingCSR`](#approvekubeletservingcsr) | Controller | high | - | Approves a kubelet's request for its serving certificate |
 | [`DeleteVolumeAttachment`](#deletevolumeattachment) | Controller | low | - | Deletes a VolumeAttachment so that the volume can attach to another node |
 | [`RestartProvisioner`](#restartprovisioner) | Controller | low | - | Restarts the pod of the storage driver that should make a volume and does not answer |
@@ -162,6 +164,48 @@ action:
   drain:
     timeout: 15m
 ```
+
+## MarkNodeOutOfService
+
+Sets the taint node.kubernetes.io/out-of-service on a node that is off. Kubernetes then deletes its pods and detaches its volumes at once, so that they can start on other nodes.
+
+Works on: the incident's node. Least risk: `high`.
+
+Parameters, under `action`:
+
+| Name | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `markNodeOutOfService.proof` | string | **required** | how it is known that the node is off. Approval: a human says so by approving, and autoApprove does not count. Watchdog: the step waits until the node's watchdog has reset it for certain (agent.fencing in the Helm values) |
+
+- A node that still runs could damage its volumes. Approve only when the machine is off.
+- Only while the API server knows nothing about the node (Ready is Unknown).
+- With Watchdog the risk may be low. The step fails when the proof is not possible.
+- A control-plane node only while the others keep quorum.
+
+```yaml
+action:
+  type: MarkNodeOutOfService
+  markNodeOutOfService:
+    proof: Approval
+```
+
+Built-in rules that use it: [`node-mark-fenced`](../../charts/kur8io/rules/node/unreachable.yaml), [`node-mark-out-of-service`](../../charts/kur8io/rules/node/unreachable.yaml), [`node-mark-out-of-service-unproven`](../../charts/kur8io/rules/node/unreachable.yaml).
+
+## RemoveOutOfServiceTaint
+
+Takes the taint of MarkNodeOutOfService away from a node that is back.
+
+Works on: the incident's node. Least risk: `low`.
+
+- Only while the node is Ready.
+- Only the taint that Kuratio set, not one of Medik8s or of a human.
+
+```yaml
+action:
+  type: RemoveOutOfServiceTaint
+```
+
+Built-in rules that use it: [`node-remove-out-of-service`](../../charts/kur8io/rules/node/unreachable.yaml).
 
 ## ApproveKubeletServingCSR
 

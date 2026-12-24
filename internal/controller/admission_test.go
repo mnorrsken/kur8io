@@ -27,14 +27,17 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	coordinationv1 "k8s.io/api/coordination/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+	"github.com/mnorrsken/kur8io/internal/fence"
 )
 
 // The chart's ValidatingAdmissionPolicy, rendered with helm, as the API
@@ -142,5 +145,23 @@ var _ = Describe("Agent admission policy", func() {
 		pol.Status.Plugins = append(pol.Status.Plugins,
 			kur8iov1alpha1.PluginStatus{Name: "store", Node: testNode, Scope: kur8iov1alpha1.PluginScopeCluster})
 		Expect(ac.Status().Update(ctx, pol)).To(MatchError(ContainSubstring("may only change its own node")))
+
+		By("it writes the Lease of its own node only")
+		lease := func(name string) *coordinationv1.Lease {
+			return &coordinationv1.Lease{Name: name, Namespace: metav1.NamespaceDefault}
+		}
+		Eventually(func() error {
+			return ac.Create(ctx, lease(fence.LeaseName("worker-9")), client.DryRunAll)
+		}).WithTimeout(30 * time.Second).Should(MatchError(ContainSubstring("may only write the Lease of its own node")))
+		mine := lease(fence.LeaseName(testNode))
+		Expect(ac.Create(ctx, mine)).To(Succeed())
+		fence.Record{Node: testNode, Pod: "p", PodUID: "u"}.Apply(mine, time.Now())
+		Expect(ac.Update(ctx, mine)).To(Succeed())
+		leader := lease("the-controller")
+		create(ctx, leader)
+		Expect(ac.Update(ctx, leader)).To(MatchError(ContainSubstring("may only write the Lease of its own node")))
+		Expect(ac.Delete(ctx, leader)).To(MatchError(ContainSubstring("may only write the Lease of its own node")))
+		Expect(agentClient("").Update(ctx, mine)).To(MatchError(ContainSubstring("names no node")))
+		Expect(ac.Delete(ctx, mine)).To(Succeed())
 	})
 })

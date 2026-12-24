@@ -128,7 +128,7 @@ func Decide(in Input) Decision {
 		return set(Run, ReasonLowRisk, "domain %s is in %s mode and the runbook risk is %s", domain, d.Mode, d.Risk)
 	case enforce && in.LastResort && in.Runbook.Spec.LastResort:
 		return set(Run, ReasonLastResort, "the last resort while the API cannot be reached")
-	case enforce && AutoApproved(in.Policy, in.Runbook.Name):
+	case enforce && AutoApproved(in.Policy, in.Runbook.Name) && !NeedsHuman(in.Runbook):
 		return set(Run, ReasonAutoApproved, "the Policy's autoApprove names runbook %s", in.Runbook.Name)
 	}
 	return set(Approval, ReasonAwaitingApproval,
@@ -219,13 +219,24 @@ func AutoApproved(policy *kur8iov1alpha1.Policy, runbook string) bool {
 		(runbook != "" && slices.Contains(policy.Spec.AutoApprove, runbook)))
 }
 
+// NeedsHuman reports whether the approval of the runbook is itself the proof
+// that a step is safe: a human says that the node is off. The Policy's
+// autoApprove cannot stand in for that.
+func NeedsHuman(rb *kur8iov1alpha1.Runbook) bool {
+	return slices.ContainsFunc(rb.Spec.Steps, func(s kur8iov1alpha1.Step) bool {
+		p := s.Action.MarkNodeOutOfService
+		return s.Action.Type == kur8iov1alpha1.ActionMarkNodeOutOfService &&
+			(p == nil || p.Proof != kur8iov1alpha1.ProofWatchdog)
+	})
+}
+
 // Risk is the risk a runbook runs at: its own, raised to high when a plugin
 // step's action is declared high by the plugin on any node, or is declared
 // nowhere. Only entries of the step's scope count: a cluster plugin's as a
 // controller replica found it, a node plugin's as the agents did. A plugin
 // can raise a runbook's risk, never lower it.
 func Risk(rb *kur8iov1alpha1.Runbook, pol *kur8iov1alpha1.Policy) kur8iov1alpha1.Risk {
-	if rb.Spec.Risk == kur8iov1alpha1.RiskHigh {
+	if rb.Spec.Risk == kur8iov1alpha1.RiskHigh || NeedsHuman(rb) {
 		return kur8iov1alpha1.RiskHigh
 	}
 	for _, s := range rb.Spec.Steps {

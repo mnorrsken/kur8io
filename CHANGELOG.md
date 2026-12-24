@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+> **Apply the CRDs before the upgrade**: the new rules use new actions.
+
+### Added
+- **Lost nodes** — a node that does not answer for 5 minutes opens an incident. Its pods and ReadWriteOnce volumes stay with it, because it may still run. After you have made sure that the machine is off, approve the remediation: Kuratio marks the node with Kubernetes' taint `node.kubernetes.io/out-of-service`, and the pods and volumes move to other nodes. The mark is removed when the node is back. This approval always comes from a human: `autoApprove` does not count for it. See [Lost nodes and fencing](docs/node/fencing.md).
+- **Fencing** (`agent.fencing.enabled`, off by default) — the same without a human. A node that is cut off, while other nodes are not, is reset by its own watchdog, and Kuratio marks it once that is certain: about 11 minutes after the node was lost. Needs the watchdog and at least 3 nodes.
+- **Actions `MarkNodeOutOfService` and `RemoveOutOfServiceTaint`** for your own runbooks.
+
+### Changed
+- **The policy packs `node-recovery` and `unsafe`** also remove the mark from a node that is back, and with fencing set it.
+
 ## [0.13.0] - 2026-12-24
 
 > The new fault tests pass on kind (`make test-fault-platform`), with some waiting times shortened. The other fault-injection suites were **not run** for this release.

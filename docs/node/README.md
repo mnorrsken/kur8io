@@ -1,9 +1,10 @@
 # Domain `node`
 
-The kubelet, the container runtime, memory, certificates and cordoned nodes.
+The kubelet, the container runtime, memory, lost nodes, certificates and cordoned nodes.
 
 - [Kubelet and container runtime](kubelet-and-runtime.md)
 - [Memory and watchdog](memory.md)
+- [Lost nodes and fencing](fencing.md)
 - [Certificates](certificates.md)
 
 ## Checks
@@ -14,6 +15,8 @@ The kubelet, the container runtime, memory, certificates and cordoned nodes.
 | `node-container-runtime` | The container runtime does not answer, or says it is not ready | 60s | `node-restart-containerd` or `node-restart-crio`, on k3s as above |
 | `node-kubelet-pleg-unhealthy` | The kubelet says "PLEG is not healthy" | 1m | The same as for the runtime |
 | `node-memory-exhausted` | Less than 3% memory left, or the node thrashes | 2m | `node-free-memory`, then `node-reboot-memory` |
+| `node-unreachable` | The API server has not heard from the node's kubelet | 5m | With [fencing](fencing.md) `node-mark-fenced`, then `node-mark-out-of-service-unproven`. Without: `node-mark-out-of-service` |
+| `node-out-of-service-left` | A node is back and still has the taint that Kuratio set | 1m | `node-remove-out-of-service` |
 | `node-certificates-expiring` | A certificate on the node expires within 30 days | - | k3s: `node-renew-k3s-agent-certificates` or `node-renew-k3s-server-certificates`. kubeadm: report |
 | `node-kubelet-csr-pending` | A kubelet's certificate request has waited 5 minutes | - | Serving certificate: `node-approve-kubelet-serving-csr`. Else: report |
 | `node-cordoned-too-long` | A node has been cordoned for more than 2 hours | - | report |
@@ -30,6 +33,10 @@ The kubelet, the container runtime, memory, certificates and cordoned nodes.
 | `node-restart-k3s-server` | Restarts `k3s.service` | high | 1h | no |
 | `node-free-memory` | Kills the pod that uses the most memory | low | 5m | yes |
 | `node-reboot-memory` | Reboots the node, only after `node-free-memory` failed | high | 1h | yes |
+| `node-mark-fenced` | Marks a lost node as off, once its watchdog has reset it | low | 30m | no |
+| `node-mark-out-of-service` | Marks a lost node as off. Approve only when it is off | high, always a human | 30m | no |
+| `node-mark-out-of-service-unproven` | The same, only after `node-mark-fenced` failed | high, always a human | 30m | no |
+| `node-remove-out-of-service` | Removes the mark | low | 1m | no |
 | `node-renew-k3s-agent-certificates` | Restarts `k3s-agent.service` | high | 24h | no |
 | `node-renew-k3s-server-certificates` | Restarts `k3s.service` | high | 24h | no |
 | `node-approve-kubelet-serving-csr` | Approves the request, after strict checks | high | 1m | no |
@@ -67,12 +74,13 @@ For headless Raspberry Pis and similar, the
 [policy pack `node-recovery`](../../README.md#policy-packs) puts this domain in
 `enforce` and lets `node-reboot-memory` run without approval. The other domains are in
 `suggest`. Turn on [the watchdog](memory.md#the-watchdog) too, for nodes that hang
-completely.
+completely. If something else must take over from a lost node, see
+[Lost nodes and fencing](fencing.md).
 
 ## Tests
 
 `kubelet_test.go`, `k3s_test.go`, `runtime_test.go`, `pleg_test.go`,
 `memory_test.go`, `certificates_test.go`, `kubelet_csr_test.go`, `offline_test.go`,
-`maintenance_test.go` and `drain_test.go` in [`test/fault`](../../test/fault). The runbooks that
+`maintenance_test.go`, `drain_test.go` and `unreachable_test.go` in [`test/fault`](../../test/fault). The runbooks that
 restart a k3s server: `k3s_server_test.go`, with three k3s servers in Docker
 (`make test-fault-k3s-ha`).

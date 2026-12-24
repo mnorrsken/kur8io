@@ -1,0 +1,187 @@
+# Built-in rules: nodes that no longer answer.
+#
+# node-unreachable: the API server has not heard from a node's kubelet for 5
+# minutes (Ready is Unknown, not False: a kubelet that reports a fault is
+# alive). Kubernetes then marks the node's pods for deletion, but waits for
+# the kubelet to confirm. Until then a StatefulSet makes no new pod, and a
+# ReadWriteOnce volume stays attached to the lost node, because that node may
+# still run and write to it.
+#
+# The taint node.kubernetes.io/out-of-service tells Kubernetes that the node
+# is off. It then deletes the pods and detaches the volumes at once. On a node
+# that still runs this can destroy data, so the node must be proven off:
+#
+#   node-mark-fenced: the node's watchdog has reset it (fencing, chart value
+#   agent.fencing). The step waits until that is certain. Low risk.
+#   node-mark-out-of-service: without fencing, a human confirms by approving
+#   that the machine is off. The Policy's autoApprove does not count for it.
+#   node-mark-out-of-service-unproven: the same, when fencing could not prove
+#   it.
+#
+# node-out-of-service-left: the node is back and still has the taint that
+# Kuratio set, which keeps pods away. It is removed, low risk. One that
+# somebody else set, such as Medik8s, is left alone.
+#
+# A node that is cordoned, or became Ready less than 5 minutes ago, is in
+# maintenance and gets no incident.
+#
+# Fault tests: test/fault/unreachable_test.go (kind: a worker that is stopped,
+# with a StatefulSet on it) and TestK3sFencing (k3s: a node that is cut off).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: node-unreachable
+spec:
+  domain: node
+  interval: 30s
+  for: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Node
+      related:
+        - name: leases
+          apiVersion: coordination.k8s.io/v1
+          kind: Lease
+          infraNamespaces: true
+          labelSelector:
+            matchLabels:
+              kur8io.nlforge.se/fence: "true"
+  faultWhen: >-
+    has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type == 'Ready' && c.status == 'Unknown') &&
+    !(has(object.spec.taints) && object.spec.taints.exists(t, t.key == 'node.kubernetes.io/out-of-service'))
+  evidence:
+    - name: unknown-since
+      expression: >-
+        object.status.conditions.filter(c, c.type == 'Ready').map(c, c.lastTransitionTime).join('')
+    - name: watchdog
+      expression: >-
+        related.leases.exists(l, l.metadata.name == 'kur8io-fence-' + object.metadata.name &&
+        has(l.metadata.annotations) && 'kur8io.nlforge.se/fence-armed' in l.metadata.annotations &&
+        l.metadata.annotations['kur8io.nlforge.se/fence-armed'] == 'true' &&
+        'kur8io.nlforge.se/fence-boot-id' in l.metadata.annotations &&
+        l.metadata.annotations['kur8io.nlforge.se/fence-boot-id'] == object.status.nodeInfo.bootID) ?
+        'armed' : 'not armed'
+    - name: volumes-attached
+      expression: "has(object.status.volumesAttached) ? string(size(object.status.volumesAttached)) : '0'"
+    - name: before-you-approve
+      expression: >-
+        'switch the machine off, or make sure that it is off; if it still runs, its volumes can be damaged'
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: node-mark-fenced
+spec:
+  domain: node
+  diagnosis:
+    name: node-reset-by-its-watchdog
+    checks: [node-unreachable]
+    when: "'watchdog' in evidence && evidence['watchdog'] == 'armed'"
+  risk: low
+  steps:
+    - name: mark-out-of-service
+      action:
+        type: MarkNodeOutOfService
+        markNodeOutOfService:
+          proof: Watchdog
+      # The longest wait for proof is under 21 minutes (a watchdog timeout of
+      # 15 minutes).
+      timeout: 30m
+  verification:
+    delay: 30s
+    retries: 3
+  cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: node-mark-out-of-service
+spec:
+  domain: node
+  diagnosis:
+    name: node-off
+    checks: [node-unreachable]
+    when: "!('watchdog' in evidence && evidence['watchdog'] == 'armed')"
+  risk: high
+  steps:
+    - name: mark-out-of-service
+      action:
+        type: MarkNodeOutOfService
+        markNodeOutOfService:
+          proof: Approval
+      timeout: 1m
+  verification:
+    delay: 30s
+    retries: 3
+  cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: node-mark-out-of-service-unproven
+spec:
+  domain: node
+  lastResort: true
+  diagnosis:
+    name: node-off-unproven
+    checks: [node-unreachable]
+    when: "'watchdog' in evidence && evidence['watchdog'] == 'armed'"
+  risk: high
+  steps:
+    - name: mark-out-of-service
+      action:
+        type: MarkNodeOutOfService
+        markNodeOutOfService:
+          proof: Approval
+      timeout: 1m
+  verification:
+    delay: 30s
+    retries: 3
+  cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: node-out-of-service-left
+spec:
+  domain: node
+  interval: 30s
+  for: 1m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Node
+  faultWhen: >-
+    has(object.spec.taints) && object.spec.taints.exists(t,
+    t.key == 'node.kubernetes.io/out-of-service' && has(t.value) && t.value == 'kur8io') &&
+    has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')
+  evidence:
+    - name: marked-at
+      expression: >-
+        object.spec.taints.filter(t, t.key == 'node.kubernetes.io/out-of-service')
+        .map(t, has(t.timeAdded) ? t.timeAdded : '').join('')
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: node-remove-out-of-service
+spec:
+  domain: node
+  diagnosis:
+    name: node-is-back
+    checks: [node-out-of-service-left]
+  risk: low
+  steps:
+    - name: remove-taint
+      action:
+        type: RemoveOutOfServiceTaint
+      timeout: 1m
+  verification:
+    delay: 30s
+    retries: 3
+  cooldown: 1m

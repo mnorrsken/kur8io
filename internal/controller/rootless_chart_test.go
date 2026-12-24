@@ -23,6 +23,7 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -135,6 +136,38 @@ var _ = Describe("Chart without node access", func() {
 
 	It("keeps the host network with values of a chart that did not have the setting", func() {
 		Expect(apply("helm", "manager.hostNetwork=null").Spec.Template.Spec.HostNetwork).To(BeTrue())
+	})
+
+	It("starts fencing in the controller and the agent, only with what it needs", func() {
+		const fencing, watchdog = "agent.fencing.enabled=true", "agent.watchdog.enabled=true"
+		containers := func(objs []*unstructured.Unstructured) string {
+			GinkgoHelper()
+			out := ""
+			for _, kind := range []string{"Deployment", "DaemonSet"} {
+				for _, u := range ofKind(objs, kind) {
+					cs, _, err := unstructured.NestedSlice(u.Object, "spec", "template", "spec", "containers")
+					Expect(err).NotTo(HaveOccurred())
+					if args, _, _ := unstructured.NestedStringSlice(cs[0].(map[string]any), "args"); slices.Contains(args, "--fencing=true") {
+						out += kind + " "
+					}
+				}
+			}
+			return out
+		}
+		objs, err := render(watchdog, fencing)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(containers(objs)).To(Equal("Deployment DaemonSet "))
+		// Values of a chart that did not have the setting.
+		for _, off := range []string{"agent.fencing.enabled=false", "agent.fencing=null"} {
+			objs, err = render(watchdog, off)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(containers(objs)).To(BeEmpty())
+		}
+		for _, refused := range [][]string{
+			{fencing}, {fencing, watchdog, "agent.nodeNetworkPort=0"}, {fencing, watchdog, "agent.ownNodeOnly=false"}} {
+			_, err = render(refused...)
+			Expect(err).To(HaveOccurred(), "%v", refused)
+		}
 	})
 
 	It("leaves out addresses that are the pod itself on the pod network", func() {

@@ -121,7 +121,8 @@ type Quorum struct {
 type StepTarget struct {
 	Action kur8iov1alpha1.ActionType
 	// Object is the metadata of the object the step writes to: the workload
-	// for RolloutRestart, the node for Cordon and Drain. nil when it could not
+	// for RolloutRestart, the node for Cordon, Drain and the out-of-service
+	// taint. nil when it could not
 	// be read; steps that change desired state are then refused.
 	Object *metav1.ObjectMeta
 	// ControlPlanePod is set when a pod the step acts on is a control-plane
@@ -447,7 +448,8 @@ func changesDesiredState(a kur8iov1alpha1.ActionType) bool {
 		kur8iov1alpha1.ActionRemoveFailedPods:
 		return false
 	default:
-		// RolloutRestart, Cordon, Drain and any action added later.
+		// RolloutRestart, Cordon, Drain, the out-of-service taint and any
+		// action added later.
 		return true
 	}
 }
@@ -507,8 +509,12 @@ func needsQuorum(s StepTarget) bool {
 		// Never kills static pods or kube-system, so no control-plane
 		// component.
 		return false
+	case kur8iov1alpha1.ActionRemoveOutOfServiceTaint:
+		// Gives the node back.
+		return false
 	default:
-		// RestartSystemdUnit, Cordon, Drain and any action added later.
+		// RestartSystemdUnit, Cordon, Drain, MarkNodeOutOfService and any
+		// action added later.
 		return true
 	}
 }

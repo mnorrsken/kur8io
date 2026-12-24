@@ -23,6 +23,6 @@ import (
 	"time"
 )
 
-func openDevice(string, time.Duration) (Device, time.Duration, error) {
-	return nil, 0, errors.New("the watchdog needs Linux")
+func openDevice(string, time.Duration) (Device, time.Duration, bool, error) {
+	return nil, 0, false, errors.New("the watchdog needs Linux")
 }

@@ -60,7 +60,9 @@ spec:
                   autoApprove names high-risk runbooks that run without approval in a
                   domain in enforce; "*" names them all. Unset, every high-risk runbook
                   waits for a human. All other limits still hold: blast radius, quorum,
-                  rate limits, cooldown, circuit breaker, pause and exclusions.
+                  rate limits, cooldown, circuit breaker, pause and exclusions. A runbook
+                  with a MarkNodeOutOfService step whose proof is Approval always waits:
+                  only a human can know that the node is off.
                 items:
                   maxLength: 253
                   pattern: ^(\*|[a-z0-9]([-a-z0-9.]*[a-z0-9])?)$

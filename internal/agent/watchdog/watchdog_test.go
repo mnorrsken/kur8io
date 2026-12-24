@@ -69,6 +69,33 @@ func TestWatchdog(t *testing.T) {
 	}
 }
 
+// TestFencing: the device is fed and disarmed only when fencing agrees.
+func TestFencing(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	dev := &fakeDev{}
+	allowed := false
+	w := New(dev, 5*time.Minute, clock, clock, logr.Discard())
+	w.Allow = func() bool { return allowed }
+	if w.Feed() || dev.String() != "" {
+		t.Fatalf("fed while the node is cut off: %q", dev.String())
+	}
+	allowed = true
+	if !w.Feed() || dev.String() != "\x00" {
+		t.Fatalf("not fed: %q", dev.String())
+	}
+
+	for _, may := range []bool{false, true} {
+		dev := &fakeDev{}
+		w := New(dev, 5*time.Minute, clock, clock, logr.Discard())
+		w.MayDisarm = func() bool { return may }
+		w.Close()
+		if disarmed := dev.String() == "V"; disarmed != may || !dev.closed {
+			t.Errorf("may disarm %t: wrote %q, closed %t", may, dev.String(), dev.closed)
+		}
+	}
+}
+
 func TestOpenRefuses(t *testing.T) {
 	if _, err := Open("/dev/null", 5*time.Minute, true, time.Now, logr.Discard()); err == nil {
 		t.Fatal("armed on a container node")

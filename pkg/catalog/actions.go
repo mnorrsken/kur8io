@@ -97,6 +97,25 @@ func actions() []Action {
 				"Refuses when a pod has no controller, or has emptyDir data and deleteEmptyDirData is not set.",
 			},
 		}),
+		action(kur8iov1alpha1.ActionMarkNodeOutOfService, Controller, high, "  markNodeOutOfService:\n    proof: Approval\n", Action{
+			Description: "Sets the taint node.kubernetes.io/out-of-service on a node that is off. Kubernetes then deletes its " +
+				"pods and detaches its volumes at once, so that they can start on other nodes.",
+			Target: theNode,
+			Params: []Param{{Name: "markNodeOutOfService.proof", Type: tString, Required: true,
+				Description: "how it is known that the node is off. Approval: a human says so by approving, and autoApprove does not count. " +
+					"Watchdog: the step waits until the node's watchdog has reset it for certain (agent.fencing in the Helm values)"}},
+			Limits: []string{
+				"A node that still runs could damage its volumes. Approve only when the machine is off.",
+				"Only while the API server knows nothing about the node (Ready is Unknown).",
+				"With Watchdog the risk may be low. The step fails when the proof is not possible.",
+				"A control-plane node only while the others keep quorum.",
+			},
+		}),
+		action(kur8iov1alpha1.ActionRemoveOutOfServiceTaint, Controller, low, "", Action{
+			Description: "Takes the taint of MarkNodeOutOfService away from a node that is back.",
+			Target:      theNode,
+			Limits:      []string{"Only while the node is Ready.", "Only the taint that Kuratio set, not one of Medik8s or of a human."},
+		}),
 		action(kur8iov1alpha1.ActionApproveKubeletServingCSR, Controller, high, "", Action{
 			Description: "Approves a kubelet's request for its serving certificate.",
 			Target:      "The CertificateSigningRequest.",

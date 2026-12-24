@@ -116,3 +116,53 @@ spec:
   policyName: {{ include "kur8io.fullname" . }}-agent-own-plugins
   validationActions: [Deny]
 {{- end }}
+{{- if and .Values.agent.enabled .Values.agent.ownNodeOnly }}
+---
+# The controller holds a node for dead, and lets its volumes go, by what the
+# Leases for fencing say. Each node agent may write only its own node's Lease,
+# and none of the others in this namespace, such as the controller's.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "kur8io.fullname" . }}-agent-own-lease
+  labels:
+    {{- include "kur8io.agentLabels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["coordination.k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["leases"]
+  matchConditions:
+    - name: node-agent
+      expression: >-
+        request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:{{ include "kur8io.fullname" . }}-agent'
+  variables:
+    - name: node
+      expression: >-
+        has(request.userInfo.extra) &&
+        'authentication.kubernetes.io/node-name' in request.userInfo.extra &&
+        size(request.userInfo.extra['authentication.kubernetes.io/node-name']) > 0 ?
+        request.userInfo.extra['authentication.kubernetes.io/node-name'][0] : ''
+    - name: lease
+      expression: "request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name"
+  validations:
+    - expression: "variables.node != '' && variables.lease == 'kur8io-fence-' + variables.node"
+      reason: Forbidden
+      messageExpression: >-
+        variables.node == '' ?
+        'the node agent token names no node; Kuratio needs a bound service account token' :
+        'the node agent on ' + variables.node + ' may only write the Lease of its own node, not ' + variables.lease
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "kur8io.fullname" . }}-agent-own-lease
+  labels:
+    {{- include "kur8io.agentLabels" . | nindent 4 }}
+spec:
+  policyName: {{ include "kur8io.fullname" . }}-agent-own-lease
+  validationActions: [Deny]
+{{- end }}

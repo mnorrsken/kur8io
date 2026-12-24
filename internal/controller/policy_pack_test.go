@@ -145,16 +145,16 @@ var _ = Describe("Policy packs", func() {
 	It("node-recovery runs only what brings back a node and proposes the rest", func() {
 		run, wait, refused := verdicts(pack("node-recovery"))
 		Expect(run).To(ConsistOf("node-restart-kubelet", "node-restart-k3s-agent", "node-restart-containerd",
-			"node-restart-crio", "node-free-memory", "node-reboot-memory"))
+			"node-restart-crio", "node-free-memory", "node-reboot-memory", "node-mark-fenced", "node-remove-out-of-service"))
 		Expect(wait).To(ContainElements("node-restart-k3s-server", "node-renew-k3s-agent-certificates",
 			"node-renew-k3s-server-certificates", "node-approve-kubelet-serving-csr", "cni-reboot-node"))
 		Expect(refused).To(BeEmpty())
 	})
 
-	It("unsafe runs every built-in runbook", func() {
+	It("unsafe runs every built-in runbook, but for those where a human is the proof", func() {
 		run, wait, refused := verdicts(pack("unsafe"))
 		Expect(run).NotTo(BeEmpty())
-		Expect(wait).To(BeEmpty())
+		Expect(wait).To(ConsistOf("node-mark-out-of-service", "node-mark-out-of-service-unproven"))
 		Expect(refused).To(BeEmpty())
 	})
 })

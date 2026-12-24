@@ -28,6 +28,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"net"
@@ -56,6 +57,11 @@ const (
 
 	kindAsk    = 1
 	kindAnswer = 2
+	// The same for the question whether the agent has lost the API, for
+	// fencing. After the header the question has the name that the asker knows
+	// the node by, as a hash, and the answer one byte.
+	kindAskQuiet    = 3
+	kindAnswerQuiet = 4
 
 	// tries is how often a packet is sent before it counts as lost.
 	tries = 3
@@ -113,12 +119,17 @@ type Result struct {
 type Mesh struct {
 	Port uint16
 	Log  logr.Logger
+	// Quiet says whether this agent has lost the API, for the agents that ask
+	// (package fence). Nil gives no answer. Set it before Serve.
+	Quiet func() bool
 
-	mu    sync.Mutex
-	self  Peer
-	peers []Peer
-	known map[netip.Addr]bool
-	heard map[netip.Addr]time.Time
+	mu   sync.Mutex
+	self Peer
+	// server is the node to answer as: self, or the one of Seed.
+	server Peer
+	peers  []Peer
+	known  map[netip.Addr]bool
+	heard  map[netip.Addr]time.Time
 
 	// testing is held during a test; last and at are its result.
 	testing sync.Mutex
@@ -144,7 +155,23 @@ func (m *Mesh) SetNodes(self Peer, peers []Peer, known []netip.Addr) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.self, m.peers = self, peers
+	m.self, m.server, m.peers = self, self, peers
+	m.setKnown(known)
+}
+
+// Seed says which node this is and whom to answer until SetNodes does. An
+// agent that starts while the API is down knows it from its last run.
+func (m *Mesh) Seed(self Peer, known []netip.Addr) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.server.Addr.IsValid() {
+		return
+	}
+	m.server = self
+	m.setKnown(known)
+}
+
+func (m *Mesh) setKnown(known []netip.Addr) {
 	m.known = make(map[netip.Addr]bool, len(known))
 	for _, a := range known {
 		m.known[a] = true
@@ -154,6 +181,12 @@ func (m *Mesh) SetNodes(self Peer, peers []Peer, known []netip.Addr) {
 			delete(m.heard, a)
 		}
 	}
+}
+
+func (m *Mesh) serveAs() Peer {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.server
 }
 
 func (m *Mesh) nodes() (self Peer, peers []Peer) {
@@ -188,7 +221,7 @@ func (m *Mesh) heardLately(addr netip.Addr, now time.Time) bool {
 func (m *Mesh) Serve(ctx context.Context) {
 	logged := ""
 	for ctx.Err() == nil {
-		if self, _ := m.nodes(); self.Addr.IsValid() {
+		if self := m.serveAs(); self.Addr.IsValid() {
 			err := m.serveOn(ctx, self.Addr)
 			if err != nil && err.Error() != logged {
 				logged = err.Error()
@@ -220,9 +253,13 @@ func (m *Mesh) serveOn(ctx context.Context, addr netip.Addr) error {
 			return err
 		case err != nil:
 			// The deadline, or an ICMP error about an earlier answer.
-			if self, _ := m.nodes(); self.Addr != addr {
+			if m.serveAs().Addr != addr {
 				return nil
 			}
+			continue
+		}
+		if id, ok := parse(buf[:n], kindAskQuiet); ok {
+			m.answerQuiet(conn, from, id, buf[:n])
 			continue
 		}
 		id, ok := parse(buf[:n], kindAsk)
@@ -231,6 +268,91 @@ func (m *Mesh) serveOn(ctx context.Context, addr netip.Addr) error {
 		}
 		_, _ = conn.WriteToUDPAddrPort(packet(kindAnswer, id, answerSize, n), from)
 	}
+}
+
+// answerQuiet tells another agent whether this one has lost the API. It says
+// nothing to one that takes this node for another: an address can move.
+func (m *Mesh) answerQuiet(conn *net.UDPConn, from netip.AddrPort, id uint64, b []byte) {
+	if m.Quiet == nil || len(b) < minPacket || !m.hears(from.Addr().Unmap(), time.Now()) ||
+		binary.BigEndian.Uint64(b[headerSize:]) != nameHash(m.serveAs().Node) {
+		return
+	}
+	a := packet(kindAnswerQuiet, id, answerSize, 0)
+	if m.Quiet() {
+		a[headerSize] = 1
+	}
+	_, _ = conn.WriteToUDPAddrPort(a, from)
+}
+
+func nameHash(node string) uint64 {
+	sum := sha256.Sum256([]byte(node))
+	return binary.BigEndian.Uint64(sum[:])
+}
+
+// AskQuiet asks the agents of peers whether they have lost the API. Those that
+// do not answer are missing in the result.
+func (m *Mesh) AskQuiet(ctx context.Context, peers []Peer) map[string]bool {
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	out := map[string]bool{}
+	for _, p := range peers {
+		wg.Go(func() {
+			quiet, ok := m.askQuiet(ctx, p)
+			if !ok {
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			out[p.Node] = quiet
+		})
+	}
+	wg.Wait()
+	return out
+}
+
+func (m *Mesh) askQuiet(ctx context.Context, p Peer) (quiet, ok bool) {
+	port := m.Port
+	if m.peerPort != nil {
+		port = m.peerPort(p)
+	}
+	d := net.Dialer{}
+	if self := m.serveAs(); self.Addr.IsValid() {
+		d.LocalAddr = &net.UDPAddr{IP: self.Addr.AsSlice()}
+	}
+	conn, err := d.DialContext(ctx, "udp", netip.AddrPortFrom(p.Addr, port).String())
+	if err != nil {
+		return false, false
+	}
+	defer func() { _ = conn.Close() }()
+	defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
+	buf := make([]byte, minPacket)
+	for range tries {
+		id := newID()
+		b := packet(kindAskQuiet, id, minPacket, 0)
+		binary.BigEndian.PutUint64(b[headerSize:], nameHash(p.Node))
+		if _, err := conn.Write(b); err != nil {
+			continue
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(cmp.Or(m.wait, 700*time.Millisecond)))
+		for {
+			n, err := conn.Read(buf)
+			if err != nil {
+				break
+			}
+			if got, ok := parse(buf[:n], kindAnswerQuiet); ok && got == id && n >= answerSize {
+				return buf[headerSize] == 1, true
+			}
+		}
+	}
+	return false, false
+}
+
+// newID makes the number that ties an answer to its question. Nobody else can
+// guess it.
+func newID() uint64 {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return binary.BigEndian.Uint64(b[:])
 }
 
 // packet makes a packet of size bytes. An answer says in got how large the
@@ -383,9 +505,7 @@ func (a *asker) ask(sizes ...int) int {
 	}
 	sent := map[uint64]int{}
 	for _, size := range sizes {
-		var b [8]byte
-		_, _ = rand.Read(b[:])
-		id := binary.BigEndian.Uint64(b[:])
+		id := newID()
 		if _, err := a.conn.Write(packet(kindAsk, id, size, 0)); err != nil {
 			a.refused = a.refused || errors.Is(err, syscall.ECONNREFUSED)
 			continue

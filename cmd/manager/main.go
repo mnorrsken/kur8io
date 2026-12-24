@@ -43,6 +43,7 @@ import (
 	"github.com/mnorrsken/kur8io/internal/bundle"
 	"github.com/mnorrsken/kur8io/internal/controller"
 	"github.com/mnorrsken/kur8io/internal/engine"
+	"github.com/mnorrsken/kur8io/internal/fence"
 	"github.com/mnorrsken/kur8io/internal/metrics"
 	"github.com/mnorrsken/kur8io/internal/notify"
 	"github.com/mnorrsken/kur8io/internal/pluginclient"
@@ -73,6 +74,7 @@ func main() {
 	var enableHTTP2 bool
 	var apiEndpoints string
 	var nodeAgent bool
+	var fencing bool
 	var namespace string
 	var nodeName, clusterPluginDir string
 	var tlsOpts []func(*tls.Config)
@@ -96,6 +98,8 @@ func main() {
 		"The node this replica runs on, where it calls the cluster plugins. Empty calls none.")
 	flag.StringVar(&clusterPluginDir, "cluster-plugin-dir", sdk.ClusterSocketDir,
 		"The directory of the cluster plugins' sockets on the node.")
+	flag.BoolVar(&fencing, "fencing", false,
+		"Watch the node agents' Leases, to prove that a node's watchdog has reset it. The agents need --fencing too.")
 	flag.BoolVar(&nodeAgent, "node-agent", true,
 		"Whether the node agent is installed. Without it no repair that needs the agent is proposed or run.")
 	flag.StringVar(&apiEndpoints, "api-endpoints", "",
@@ -269,12 +273,21 @@ func main() {
 		setupLog.Error(err, "Failed to create controller", "controller", "incident")
 		os.Exit(1)
 	}
+	executor := &actions.Executor{Client: mgr.GetClient(), Reader: mgr.GetAPIReader()}
+	if fencing {
+		tracker := &fence.Tracker{Reader: mgr.GetAPIReader(), Namespace: namespace, Clock: clk}
+		if err := mgr.Add(tracker); err != nil {
+			setupLog.Error(err, "Failed to add the fence tracker")
+			os.Exit(1)
+		}
+		executor.Fence = tracker
+	}
 	if err := (&controller.RemediationReconciler{
 		Client:    mgr.GetClient(),
 		Scheme:    mgr.GetScheme(),
 		APIReader: mgr.GetAPIReader(),
 		Engine:    eng,
-		Actions:   &actions.Executor{Client: mgr.GetClient(), Reader: mgr.GetAPIReader()},
+		Actions:   executor,
 		Clock:     clk,
 		Recorder:  recorder,
 		Plugins:   clusterPlugins,

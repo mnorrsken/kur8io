@@ -11,7 +11,7 @@ lists what they can use: [check sources and variables](reference/sources.md),
 
 | Domain | Pages |
 | --- | --- |
-| [`node`](node/README.md) | [Kubelet and container runtime](node/kubelet-and-runtime.md) · [Memory and watchdog](node/memory.md) · [Certificates](node/certificates.md) |
+| [`node`](node/README.md) | [Kubelet and container runtime](node/kubelet-and-runtime.md) · [Memory and watchdog](node/memory.md) · [Lost nodes and fencing](node/fencing.md) · [Certificates](node/certificates.md) |
 | [`control-plane`](control-plane/README.md) | API server, scheduler, controller-manager |
 | [`etcd`](etcd/README.md) | Members, database size, disk |
 | [`cni`](cni/README.md) | [Flannel](cni/flannel.md) · [Cilium](cni/cilium.md) · [OVN-Kubernetes](cni/ovn-kubernetes.md) · [Multus](cni/multus.md) |

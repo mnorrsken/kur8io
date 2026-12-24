@@ -19,6 +19,7 @@ package mesh
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"testing"
@@ -237,5 +238,58 @@ func TestNothingToTest(t *testing.T) {
 	m.SetNodes(Peer{Node: "me", Addr: local}, nil, nil)
 	if got, ok := m.Test(t.Context()); !ok || len(got) != 0 {
 		t.Errorf("one node alone: %v, %t", got, ok)
+	}
+}
+
+// serveQuiet runs an agent that knows the addresses and has lost the API.
+func serveQuiet(t *testing.T, m *Mesh, set func(m *Mesh)) uint16 {
+	t.Helper()
+	conn, port := listen(t)
+	_ = conn.Close()
+	m.Port, m.Log = port, logr.Discard()
+	set(m)
+	go m.Serve(t.Context())
+	return port
+}
+
+func TestQuiet(t *testing.T) {
+	server := Peer{Node: "server", Addr: local}
+	yes, no := func() bool { return true }, func() bool { return false }
+	nodes := func(known ...netip.Addr) func(*Mesh) { return func(m *Mesh) { m.SetNodes(server, nil, known) } }
+	for name, tc := range map[string]struct {
+		quiet func() bool
+		set   func(*Mesh)
+		ask   string
+		want  map[string]bool
+	}{
+		"has lost the API": {yes, nodes(local), server.Node, map[string]bool{server.Node: true}},
+		"has the API":      {no, nodes(local), server.Node, map[string]bool{server.Node: false}},
+		"a node that knows its peers only from its last run": {yes,
+			func(m *Mesh) { m.Seed(server, []netip.Addr{local}) }, server.Node, map[string]bool{server.Node: true}},
+		"another node has the address now": {yes, nodes(local), "old", map[string]bool{}},
+		"an address that is no node's":     {yes, nodes(), server.Node, map[string]bool{}},
+		"an agent without fencing":         {nil, nodes(local), server.Node, map[string]bool{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := &Mesh{Port: serveQuiet(t, &Mesh{Quiet: tc.quiet}, tc.set), wait: testWait}
+			var got map[string]bool
+			for range 5 { // Until the server listens.
+				if got = m.AskQuiet(t.Context(), []Peer{{Node: tc.ask, Addr: local}}); len(got) > 0 {
+					break
+				}
+			}
+			if !maps.Equal(got, tc.want) {
+				t.Errorf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSeedDoesNotReplaceNodes(t *testing.T) {
+	m := &Mesh{}
+	m.SetNodes(Peer{Node: "now", Addr: local}, nil, []netip.Addr{local})
+	m.Seed(Peer{Node: "before", Addr: local}, nil)
+	if got := m.serveAs().Node; got != "now" || !m.known[local] {
+		t.Errorf("serves as %s, knows %v", got, m.known)
 	}
 }

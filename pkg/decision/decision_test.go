@@ -55,6 +55,14 @@ func usePlugin(in *Input, scope kur8iov1alpha1.PluginScope, risk kur8iov1alpha1.
 		Actions: []kur8iov1alpha1.PluginActionStatus{{Name: pluginX, Risk: risk}}}}
 }
 
+// outOfService makes the runbook one MarkNodeOutOfService step.
+func outOfService(proof kur8iov1alpha1.OutOfServiceProof) func(*Input) {
+	return func(in *Input) {
+		in.Runbook.Spec.Steps = step(kur8iov1alpha1.ActionMarkNodeOutOfService)
+		in.Runbook.Spec.Steps[0].Action.MarkNodeOutOfService = &kur8iov1alpha1.MarkNodeOutOfServiceAction{Proof: proof}
+	}
+}
+
 // TestDecide starts from a low-risk restart of a unit on a node, in enforce.
 func TestDecide(t *testing.T) {
 	suggest := func(in *Input) { in.Policy.Spec.Domains[0].Mode = kur8iov1alpha1.ModeSuggest }
@@ -88,6 +96,13 @@ func TestDecide(t *testing.T) {
 		{"another one in autoApprove", []func(*Input){high, auto("other")}, Approval, ReasonAwaitingApproval},
 		{"autoApprove counts only in enforce", []func(*Input){suggest, high, auto("*")},
 			Approval, ReasonAwaitingApproval},
+
+		{"a human must say that the node is off", []func(*Input){auto("*"), outOfService(kur8iov1alpha1.ProofApproval)},
+			Approval, ReasonAwaitingApproval},
+		{"even when the runbook is named", []func(*Input){high, auto("restart"), outOfService(kur8iov1alpha1.ProofApproval)},
+			Approval, ReasonAwaitingApproval},
+		{"the watchdog proves that the node is off", []func(*Input){outOfService(kur8iov1alpha1.ProofWatchdog)},
+			Run, ReasonLowRisk},
 
 		{"last resort without the API", []func(*Input){high, func(in *Input) {
 			in.LastResort, in.Runbook.Spec.LastResort = true, true
