@@ -116,6 +116,9 @@ bounded, redacted evidence bundle and a notification; then a human acts.
 - Capacity: unused images go automatically only after 24h without a container, largest first, until the
   disk is below 65%. Requests, limits, quotas and PDBs are never changed: the incident shows a proposed
   value. Infrastructure namespaces are a Policy list (default `kube-system` and Kuratio's own).
+- Domains `gitops` (Argo CD: its own pods and infrastructure applications) and `backup` (K8up, Velero: report only) (2026-12-24):
+  plain rules, no plugins. Kuratio never syncs an Application, starts or restores a backup, or unlocks a repository. An
+  Application's sources can hold passwords: never in evidence or bundle.
 
 ## Open questions (do not decide these in code)
 

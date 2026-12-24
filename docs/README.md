@@ -21,6 +21,8 @@ lists what they can use: [check sources and variables](reference/sources.md),
 | [`api-machinery`](api-machinery/README.md) | Webhooks, aggregated APIs, namespaces |
 | [`storage`](storage/README.md) | [CSI drivers and volumes](storage/csi.md) · [Claims that fill up](storage/capacity.md) · [Rook-Ceph](storage/ceph.md) |
 | [`database`](database/README.md) | [PostgreSQL by CloudNativePG](database/cnpg.md) |
+| [`gitops`](gitops/README.md) | Argo CD and the applications of the infrastructure |
+| [`backup`](backup/README.md) | Backups by K8up and Velero |
 | [`capacity`](capacity/README.md) | [Disks, images and logs](capacity/disk.md) · [Pressure and evictions](capacity/pressure.md) · [Kernel limits and the clock](capacity/kernel.md) · [Limits, quotas and blocked drains](capacity/sizing.md) |
 
 ## How to read the pages

@@ -1,0 +1,288 @@
+# Built-in rules: Argo CD, and the applications it installs in the
+# infrastructure namespaces.
+#
+# gitops-argocd-not-ready: a pod of the application controller, the repo
+# server or the API server runs but is not ready. The controller has no
+# liveness probe, so nothing else restarts it. Restart it, low risk: Argo CD
+# keeps its state in the cluster, and what it installed runs on without it.
+#
+# gitops-argocd-controller-stuck: the controller looks healthy, but does not
+# do what it was asked. Polling can be turned off, so applications that were
+# not compared for long prove nothing alone: something must also wait for the
+# controller. That is a refresh or a sync that somebody asked for, or a new
+# application, unless it has the annotation skip-reconcile. Restart it, low
+# risk. With several controllers (shards) it is only seen when all of them
+# hang.
+#
+# The others are only reported: the cause is in Git, in the manifests or in
+# what they need. Applications count only when they install into this cluster
+# and into an infrastructure namespace. All of them pass without Argo CD.
+# The list of applications can be some megabytes, so they do not read it every
+# minute.
+#
+# The pods must have the names in app.kubernetes.io/name that Argo CD's
+# manifests and chart give them. OpenShift GitOps gives others.
+#
+# Fault tests: test/fault/platform_test.go (kind with Argo CD, make
+# test-fault-platform).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: gitops-argocd-not-ready
+spec:
+  domain: gitops
+  interval: 30s
+  for: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Pod
+      labelSelector:
+        matchExpressions:
+          - key: app.kubernetes.io/name
+            operator: In
+            values: [argocd-application-controller, argocd-repo-server, argocd-server]
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && object.status.phase == 'Running' &&
+    has(object.status.containerStatuses) && object.status.containerStatuses.all(c, has(c.state.running)) &&
+    has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type == 'Ready' && c.status == 'False')
+  evidence:
+    - name: node
+      expression: "has(object.spec.nodeName) ? object.spec.nodeName : ''"
+    - name: not-ready-containers
+      expression: "object.status.containerStatuses.filter(c, !c.ready).map(c, c.name).join(', ')"
+    - name: restarts
+      expression: object.status.containerStatuses.map(c, c.restartCount).sum()
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: gitops-restart-argocd-pod
+spec:
+  domain: gitops
+  diagnosis:
+    name: argocd-pod-not-ready
+    checks: [gitops-argocd-not-ready]
+  risk: low
+  steps:
+    - name: restart-pod
+      action:
+        type: RestartPod
+      timeout: 3m
+  verification:
+    delay: 1m
+    retries: 3
+  cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: gitops-argocd-controller-stuck
+spec:
+  domain: gitops
+  interval: 2m
+  for: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Pod
+      labelSelector:
+        matchExpressions:
+          - {key: app.kubernetes.io/name, operator: In, values: [argocd-application-controller]}
+      related:
+        - {name: apps, apiVersion: argoproj.io/v1alpha1, kind: Application}
+  # Only the applications in the controller's own namespace: whether it looks
+  # at others is part of its configuration.
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && 'apps' in related && has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type == 'Ready' && c.status == 'True') &&
+    has(object.status.containerStatuses) && object.status.containerStatuses.all(c, has(c.state.running) &&
+    now - timestamp(c.state.running.startedAt) > duration('15m')) &&
+    related.apps.all(a, a.metadata.namespace != object.metadata.namespace || !has(a.status) ||
+    !has(a.status.reconciledAt) || now - timestamp(a.status.reconciledAt) > duration('15m')) &&
+    related.apps.exists(a, a.metadata.namespace == object.metadata.namespace && !has(a.metadata.deletionTimestamp) &&
+    !(has(a.metadata.annotations) &&
+    'argocd.argoproj.io/skip-reconcile' in a.metadata.annotations) &&
+    ((has(a.metadata.annotations) && 'argocd.argoproj.io/refresh' in a.metadata.annotations) ||
+    (has(a.operation) && !(has(a.status) && has(a.status.operationState) &&
+    a.status.operationState.phase in ['Running', 'Terminating'])) ||
+    (!(has(a.status) && (has(a.status.reconciledAt) || has(a.status.conditions))) &&
+    now - timestamp(a.metadata.creationTimestamp) > duration('15m'))))
+  evidence:
+    - name: node
+      expression: "has(object.spec.nodeName) ? object.spec.nodeName : ''"
+    - name: last-compared
+      expression: >-
+        [related.apps.filter(a, a.metadata.namespace == object.metadata.namespace && has(a.status) &&
+        has(a.status.reconciledAt)).map(a, string(a.status.reconciledAt))].map(l, size(l) > 0 ? l.max() : 'never')[0]
+    - name: waiting
+      expression: >-
+        related.apps.filter(a, a.metadata.namespace == object.metadata.namespace && !has(a.metadata.deletionTimestamp) &&
+        ((has(a.metadata.annotations) && 'argocd.argoproj.io/refresh' in a.metadata.annotations) || has(a.operation) ||
+        !(has(a.status) && has(a.status.reconciledAt)))).map(a, a.metadata.name).join(', ')
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: gitops-restart-argocd-controller
+spec:
+  domain: gitops
+  diagnosis:
+    name: argocd-controller-stuck
+    checks: [gitops-argocd-controller-stuck]
+  risk: low
+  steps:
+    - name: restart-pod
+      action:
+        type: RestartPod
+      timeout: 3m
+  verification:
+    delay: 1m
+    retries: 3
+  cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: gitops-argocd-cannot-start
+spec:
+  domain: gitops
+  interval: 30s
+  for: 10m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Pod
+      labelSelector:
+        matchExpressions:
+          - key: app.kubernetes.io/name
+            operator: In
+            values: [argocd-application-controller, argocd-repo-server, argocd-server, argocd-redis,
+              argocd-applicationset-controller]
+  # Between two crashes a container runs for a moment; that may not clear
+  # the fault.
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) &&
+    (object.status.phase == 'Pending' ||
+    ((has(object.status.initContainerStatuses) ? object.status.initContainerStatuses : []) +
+    (has(object.status.containerStatuses) ? object.status.containerStatuses : [])).exists(c,
+    (has(c.state) && has(c.state.waiting)) ||
+    (c.restartCount >= 3 && has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) &&
+    now - timestamp(c.lastState.terminated.finishedAt) < duration('5m'))))
+  evidence:
+    - name: node
+      expression: "has(object.spec.nodeName) ? object.spec.nodeName : ''"
+    - name: waiting
+      expression: >-
+        ((has(object.status.initContainerStatuses) ? object.status.initContainerStatuses : []) +
+        (has(object.status.containerStatuses) ? object.status.containerStatuses : []))
+        .filter(c, has(c.state) && has(c.state.waiting)).map(c, c.name + ': ' +
+        (has(c.state.waiting.reason) ? c.state.waiting.reason : '') +
+        (has(c.state.waiting.message) ? ' ' + c.state.waiting.message : '')).join('; ')
+    - name: last-exit
+      expression: >-
+        (has(object.status.containerStatuses) ? object.status.containerStatuses : [])
+        .filter(c, has(c.lastState) && has(c.lastState.terminated)).map(c, c.name + ': ' +
+        (has(c.lastState.terminated.reason) ? c.lastState.terminated.reason : '') +
+        ' exit ' + string(c.lastState.terminated.exitCode) +
+        (has(c.lastState.terminated.message) ? ' ' + c.lastState.terminated.message : '')).join('; ')
+    - name: not-scheduled
+      expression: >-
+        has(object.status.conditions) ? object.status.conditions.filter(c, c.type == 'PodScheduled' &&
+        c.status == 'False' && has(c.message)).map(c, c.message).join('; ') : ''
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: gitops-argocd-cannot-load
+spec:
+  domain: gitops
+  interval: 5m
+  for: 10m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: apps/v1
+      kind: Deployment
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/name: argocd-repo-server
+      related:
+        - {name: apps, apiVersion: argoproj.io/v1alpha1, kind: Application}
+  # More than half of the applications, and at least two: then it is not
+  # about their own manifests, but about Git, the network or the repo server.
+  faultWhen: >-
+    'apps' in related && [related.apps.filter(a, a.metadata.namespace == object.metadata.namespace)].exists(apps,
+    [apps.filter(a, has(a.status) && has(a.status.conditions) && a.status.conditions.exists(c,
+    c.type == 'ComparisonError')).size()].exists(n, n >= 2 && n * 2 > apps.size()))
+  evidence:
+    - name: applications
+      expression: >-
+        related.apps.filter(a, a.metadata.namespace == object.metadata.namespace && has(a.status) &&
+        has(a.status.conditions) && a.status.conditions.exists(c, c.type == 'ComparisonError'))
+        .map(a, a.metadata.name).join(', ')
+    - name: error
+      expression: >-
+        related.apps.filter(a, a.metadata.namespace == object.metadata.namespace && has(a.status) &&
+        has(a.status.conditions) && a.status.conditions.exists(c, c.type == 'ComparisonError')).map(a,
+        a.status.conditions.filter(c, c.type == 'ComparisonError')[0].message)[0]
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: gitops-app-cannot-sync
+spec:
+  domain: gitops
+  interval: 5m
+  for: 15m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: argoproj.io/v1alpha1
+      kind: Application
+      optional: true
+      related:
+        - {name: apps, apiVersion: argoproj.io/v1alpha1, kind: Application}
+        - name: repo
+          apiVersion: apps/v1
+          kind: Deployment
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: argocd-repo-server
+  # An application that is only OutOfSync may wait for a human on purpose.
+  # When most applications cannot be compared, gitops-argocd-cannot-load says
+  # so once.
+  faultWhen: >-
+    has(object.status) && has(object.spec.destination.namespace) &&
+    object.spec.destination.namespace in infraNamespaces &&
+    ((has(object.spec.destination.server) && object.spec.destination.server == 'https://kubernetes.default.svc') ||
+    (has(object.spec.destination.name) && object.spec.destination.name == 'in-cluster')) &&
+    ((has(object.status.conditions) && object.status.conditions.exists(c,
+    c.type in ['InvalidSpecError', 'SyncError', 'DeletionError', 'UnknownError'])) ||
+    (has(object.status.operationState) && object.status.operationState.phase in ['Failed', 'Error'] &&
+    !(has(object.status.sync) && object.status.sync.status == 'Synced')) ||
+    (has(object.status.operationState) && object.status.operationState.phase == 'Running' &&
+    now - timestamp(object.status.operationState.startedAt) > duration('1h')) ||
+    (has(object.status.conditions) && object.status.conditions.exists(c, c.type == 'ComparisonError') &&
+    (!related.repo.exists(d, d.metadata.namespace == object.metadata.namespace) ||
+    [related.apps.filter(a, a.metadata.namespace == object.metadata.namespace)].exists(apps,
+    [apps.filter(a, has(a.status) && has(a.status.conditions) && a.status.conditions.exists(c,
+    c.type == 'ComparisonError')).size()].exists(n, n < 2 || n * 2 <= apps.size())))))
+  evidence:
+    - name: namespace
+      expression: object.spec.destination.namespace
+    - name: sync
+      expression: "has(object.status.sync) ? object.status.sync.status : ''"
+    - name: errors
+      expression: >-
+        has(object.status.conditions) ? object.status.conditions.filter(c, c.type.endsWith('Error'))
+        .map(c, c.type + ': ' + c.message).join('; ') : ''
+    - name: last-sync
+      expression: >-
+        has(object.status.operationState) ? object.status.operationState.phase + ' since ' +
+        string(object.status.operationState.startedAt) +
+        (has(object.status.operationState.message) ? ': ' + object.status.operationState.message : '') : ''

@@ -1,0 +1,20 @@
+# Velero on the S3 store of platform.yaml. It backs up objects only.
+initContainers:
+  - name: aws
+    volumeMounts: [{mountPath: /target, name: plugins}]
+snapshotsEnabled: false
+credentials:
+  extraEnvVars: {}
+  secretContents:
+    # Not a real key, as in the Makefile.
+    cloud: |
+      [default]
+      aws_access_key_id=fault
+      aws_secret_access_key=fault-tests-only
+configuration:
+  backupStorageLocation:
+    - name: default
+      provider: aws
+      bucket: velero
+      validationFrequency: 15s
+      config: {region: us-east-1, s3ForcePathStyle: "true", s3Url: "http://s3.fault-platform:7070"}

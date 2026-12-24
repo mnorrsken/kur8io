@@ -19,7 +19,22 @@ A Route that a router refuses is reported with the router's reason, such as
 An admission webhook of a controller that does not answer has its own rule, in
 [`api-machinery`](../api-machinery/README.md).
 
+## cert-manager
+
+The controller and the cainjector of cert-manager renew a Lease every few seconds. If the
+leader's pod runs but its Lease is 5 minutes old, the program hangs, and Kuratio restarts the
+pod. The cainjector has no probe, so Kubernetes does not see this. Webhooks then keep an old
+CA, and stop working when their certificate changes.
+
+Kuratio looks for the Lease in `kube-system`, cert-manager's default, and in `cert-manager`.
+Old Leases of pods that no longer exist do not matter.
+
+An issuer that is not ready is reported with cert-manager's reason and the number of
+certificates that use it.
+
 ## What it does not see
+
+- **cert-manager with its Leases in another namespace** (`--leader-election-namespace`).
 
 - **Certificates without cert-manager.** They are in Secrets, which Kuratio may not read.
 - **Traefik's IngressRoutes and plain Ingresses.** They have no status that says whether
@@ -35,8 +50,9 @@ another namespace.
 **A route does not work.** With `Accepted` the Gateway does not allow it: look at the
 listener's `allowedRoutes` and hostnames. With `ResolvedRefs` a Service in it is missing.
 
-**A certificate is not renewed.** The evidence says how long the old one is valid. Look at
-what cert-manager waits for:
+**A certificate is not renewed.** The evidence says how long the old one is valid. With an
+ACME issuer such as Let's Encrypt, `acme` has the state of each challenge and the reason, such
+as a DNS record that is not visible yet or a rate limit. To see all steps:
 
 ```sh
 kubectl describe certificate -n <namespace> <name>
@@ -44,3 +60,6 @@ kubectl get certificaterequests,orders,challenges -n <namespace>
 ```
 
 If many certificates are reported together, cert-manager itself is likely down.
+
+**An issuer is not ready.** With ACME, the server cannot be reached or refuses the account.
+With a CA issuer, its Secret is missing or has no valid certificate.

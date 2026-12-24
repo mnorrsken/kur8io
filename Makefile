@@ -196,6 +196,38 @@ test-fault-networking: ## Run the fault tests of the domain networking on a fres
 	KIND_CLUSTER=$(FAULT_CLUSTER)-networking FAULT_TOPOLOGY=networking IMG=$(FAULT_IMG) \
 		go test -tags=fault ./test/fault/ -v -count=1 -timeout 90m $(or $(FAULT_ARGS),-run '^Test(MetalLB|BGP|FRR|KubeVIP|IngressController|Gateway|Certificate)')
 
+ARGOCD_VERSION ?= 3.6.7
+K8UP_VERSION ?= 2.16.1
+K8UP_CHART_VERSION ?= 4.10.1
+VELERO_CHART_VERSION ?= 12.2.6
+VELERO_AWS_VERSION ?= 1.14.5
+PLATFORM_CONTEXT = kind-$(FAULT_CLUSTER)-platform
+
+.PHONY: test-fault-platform
+test-fault-platform: ## Run the fault tests of cert-manager, Argo CD, K8up and Velero on a fresh kind cluster.
+	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-platform >/dev/null 2>&1 || true
+	$(KIND) create cluster --name $(FAULT_CLUSTER)-platform --config test/fault/kind.yaml
+	kubectl --context $(PLATFORM_CONTEXT) apply --server-side -f test/fault/platform.yaml \
+		-f https://github.com/cert-manager/cert-manager/releases/download/v$(CERT_MANAGER_VERSION)/cert-manager.yaml \
+		-f https://github.com/k8up-io/k8up/releases/download/v$(K8UP_VERSION)/k8up-crd.yaml
+	@# Not a real key: the store lives only as long as this cluster.
+	kubectl --context $(PLATFORM_CONTEXT) -n fault-platform create secret generic s3 --from-literal=user=fault --from-literal=key=fault-tests-only
+	kubectl --context $(PLATFORM_CONTEXT) create namespace argocd
+	kubectl --context $(PLATFORM_CONTEXT) -n argocd apply --server-side \
+		-f https://raw.githubusercontent.com/argoproj/argo-cd/v$(ARGOCD_VERSION)/manifests/install.yaml
+	helm --kube-context $(PLATFORM_CONTEXT) install k8up k8up --repo https://k8up-io.github.io/k8up \
+		--version $(K8UP_CHART_VERSION) -n k8up --create-namespace
+	helm --kube-context $(PLATFORM_CONTEXT) install velero velero --repo https://vmware-tanzu.github.io/helm-charts \
+		--version $(VELERO_CHART_VERSION) -n velero --create-namespace -f test/fault/velero-values.yaml \
+		--set 'initContainers[0].image=velero/velero-plugin-for-aws:v$(VELERO_AWS_VERSION)'
+	$(if $(PREBUILT_IMG),$(CONTAINER_TOOL) tag $(PREBUILT_IMG) $(FAULT_IMG),$(CONTAINER_TOOL) build -t $(FAULT_IMG) .)
+	$(KIND) load docker-image $(FAULT_IMG) --name $(FAULT_CLUSTER)-platform
+	for ns in fault-platform cert-manager argocd k8up velero; do \
+		kubectl --context $(PLATFORM_CONTEXT) -n $$ns wait deployment --all --for condition=Available --timeout 10m || exit 1; \
+	done
+	KIND_CLUSTER=$(FAULT_CLUSTER)-platform FAULT_TOPOLOGY=platform IMG=$(FAULT_IMG) \
+		go test -tags=fault ./test/fault/ -v -count=1 -timeout 90m $(or $(FAULT_ARGS),-run '^Test(CertManager|Issuer|ACME|ArgoCD|K8up|Velero|Platform)')
+
 K3S_LAB_SERVER ?= 10.14.20.20
 K3S_LAB_HOSTS ?= 10.14.20.20 10.14.20.21
 K3S_LAB_USER ?= ubuntu
@@ -235,6 +267,7 @@ cleanup-test-fault: ## Delete the fault-injection clusters in Docker.
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-ha
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-cilium
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-networking
+	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-platform
 	@test/fault/k3s-ha.sh down $(FAULT_CLUSTER)-k3s-ha
 
 .PHONY: cleanup-test-e2e

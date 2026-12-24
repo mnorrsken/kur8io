@@ -1,0 +1,71 @@
+# What the backup and certificate tests need: an S3 store with a bucket for
+# K8up and one for Velero, and an ACME server. The Makefile makes the Secret.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: fault-platform
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: s3
+  namespace: fault-platform
+spec:
+  selector:
+    matchLabels: {app: s3}
+  template:
+    metadata:
+      labels: {app: s3}
+    spec:
+      initContainers:
+        - name: buckets
+          image: ghcr.io/versity/versitygw:v1.12.0
+          command: [mkdir, -p, /data/k8up, /data/velero]
+          volumeMounts: [{name: data, mountPath: /data}]
+      containers:
+        - name: s3
+          image: ghcr.io/versity/versitygw:v1.12.0
+          args: [posix, /data]
+          env:
+            - name: ROOT_ACCESS_KEY
+              valueFrom: {secretKeyRef: {name: s3, key: user}}
+            - name: ROOT_SECRET_KEY
+              valueFrom: {secretKeyRef: {name: s3, key: key}}
+          readinessProbe: {tcpSocket: {port: 7070}}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes: [{name: data, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: s3
+  namespace: fault-platform
+spec:
+  selector: {app: s3}
+  ports: [{port: 7070}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: acme
+  namespace: fault-platform
+spec:
+  selector:
+    matchLabels: {app: acme}
+  template:
+    metadata:
+      labels: {app: acme}
+    spec:
+      containers:
+        - name: pebble
+          image: ghcr.io/letsencrypt/pebble:2.10.3
+          readinessProbe: {tcpSocket: {port: 14000}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: acme
+  namespace: fault-platform
+spec:
+  selector: {app: acme}
+  ports: [{port: 14000}]

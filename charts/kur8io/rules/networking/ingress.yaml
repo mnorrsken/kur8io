@@ -199,6 +199,9 @@ spec:
       apiVersion: cert-manager.io/v1
       kind: Certificate
       optional: true
+      related:
+        - {name: orders, apiVersion: acme.cert-manager.io/v1, kind: Order}
+        - {name: challenges, apiVersion: acme.cert-manager.io/v1, kind: Challenge}
   # cert-manager moves renewalTime when it has a new certificate, so one in
   # the past means that the renewal fails or that cert-manager is down.
   faultWhen: >-
@@ -216,3 +219,18 @@ spec:
       expression: >-
         has(object.status.conditions) ? object.status.conditions.filter(c, c.type in ['Ready', 'Issuing'] && has(c.message))
         .map(c, c.type + ' ' + c.status + ': ' + c.message).join('; ') : ''
+    # What the ACME server or the DNS check says. Orders of older tries stay
+    # for a while, valid ones included.
+    - name: acme
+      expression: >-
+        'orders' in related && 'challenges' in related ? [related.orders.filter(o,
+        o.metadata.namespace == object.metadata.namespace && has(o.metadata.annotations) &&
+        'cert-manager.io/certificate-name' in o.metadata.annotations &&
+        o.metadata.annotations['cert-manager.io/certificate-name'] == object.metadata.name &&
+        !(has(o.status) && has(o.status.state) && o.status.state == 'valid'))].map(orders,
+        (orders.filter(o, has(o.status) && has(o.status.reason)).map(o, 'order ' + o.metadata.name + ': ' + o.status.reason) +
+        related.challenges.filter(c, c.metadata.namespace == object.metadata.namespace && has(c.metadata.ownerReferences) &&
+        c.metadata.ownerReferences.exists(r, r.kind == 'Order' && orders.exists(o, o.metadata.name == r.name)))
+        .map(c, c.spec.type + ' for ' + c.spec.dnsName + ' ' +
+        (has(c.status) && has(c.status.state) ? c.status.state : 'not started') +
+        (has(c.status) && has(c.status.reason) ? ': ' + c.status.reason : ''))).join('; '))[0] : ''

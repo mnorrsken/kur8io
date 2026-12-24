@@ -1,0 +1,143 @@
+# Built-in rules: backups by Velero.
+#
+# backup-velero-failing: Velero refuses a Schedule, or its newest finished
+# backup failed, also in part.
+#
+# backup-velero-missing: no complete backup for longer than the schedule
+# allows, as in k8up.yaml.
+#
+# backup-velero-location-unavailable: Velero cannot use the storage. Every
+# backup to it fails.
+#
+# backup-velero-repository-not-ready: the repository with the files of a
+# namespace's volumes cannot be opened, such as with another password.
+#
+# Only reported: what is wrong is the storage or its credentials. All pass
+# without Velero, and for a paused Schedule.
+#
+# Fault tests: test/fault/platform_test.go (kind with Velero, make
+# test-fault-platform).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: backup-velero-failing
+spec:
+  domain: backup
+  interval: 1m
+  for: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: velero.io/v1
+      kind: Schedule
+      optional: true
+      related:
+        - {name: backups, apiVersion: velero.io/v1, kind: Backup}
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && !(has(object.spec.paused) && object.spec.paused) &&
+    ((has(object.status) && has(object.status.phase) && object.status.phase == 'FailedValidation') ||
+    ('backups' in related && [related.backups.filter(r, r.metadata.namespace == object.metadata.namespace &&
+    has(r.metadata.labels) && 'velero.io/schedule-name' in r.metadata.labels &&
+    r.metadata.labels['velero.io/schedule-name'] == object.metadata.name && has(r.status) && has(r.status.phase) &&
+    r.status.phase in ['Completed', 'PartiallyFailed', 'Failed', 'FailedValidation'])].exists(runs, size(runs) > 0 &&
+    [runs.map(r, string(r.metadata.creationTimestamp)).max()].exists(newest, runs.exists(r,
+    string(r.metadata.creationTimestamp) == newest && r.status.phase != 'Completed')))))
+  evidence:
+    - name: failed
+      expression: >-
+        'backups' in related ? [related.backups.filter(r, r.metadata.namespace == object.metadata.namespace &&
+        has(r.metadata.labels) && 'velero.io/schedule-name' in r.metadata.labels &&
+        r.metadata.labels['velero.io/schedule-name'] == object.metadata.name && has(r.status) && has(r.status.phase) &&
+        r.status.phase in ['Completed', 'PartiallyFailed', 'Failed', 'FailedValidation'])].map(runs, size(runs) == 0 ? '' :
+        [runs.map(r, string(r.metadata.creationTimestamp)).max()].map(newest, runs.filter(r,
+        string(r.metadata.creationTimestamp) == newest && r.status.phase != 'Completed')
+        .map(r, r.metadata.name + ' ' + r.status.phase +
+        (has(r.status.failureReason) ? ': ' + r.status.failureReason : '') +
+        (has(r.status.validationErrors) ? ': ' + r.status.validationErrors.join(', ') : '') +
+        (has(r.status.errors) ? ' (' + string(r.status.errors) + ' errors)' : '')).join('; '))[0])[0] : ''
+    - name: refused
+      expression: >-
+        has(object.status) && has(object.status.validationErrors) ? object.status.validationErrors.join(', ') : ''
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: backup-velero-missing
+spec:
+  domain: backup
+  interval: 5m
+  for: 10m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: velero.io/v1
+      kind: Schedule
+      optional: true
+      related:
+        - {name: backups, apiVersion: velero.io/v1, kind: Backup}
+  # A day of the month from 29 on is not in every month.
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && !(has(object.spec.paused) && object.spec.paused) && 'backups' in related &&
+    [object.spec.schedule].map(s, s.startsWith('@monthly') ? duration('792h') : s.startsWith('@weekly') ? duration('192h') :
+    ['@daily', '@midnight', '@hourly'].exists(p, s.startsWith(p)) ? duration('36h') :
+    [s.split(' ').filter(f, f != '' && !f.contains('='))].map(f, size(f) != 5 || !(f[3] in ['*', '?']) ||
+    f[2].matches('29|3[01]') ? duration('0s') : !(f[2] in ['*', '?']) ? duration('792h') :
+    !(f[4] in ['*', '?']) ? duration('192h') : duration('36h'))[0]).exists(limit, limit > duration('0s') &&
+    now - timestamp(object.metadata.creationTimestamp) > limit &&
+    !related.backups.exists(r, r.metadata.namespace == object.metadata.namespace &&
+    now - timestamp(r.metadata.creationTimestamp) < limit &&
+    has(r.metadata.labels) && 'velero.io/schedule-name' in r.metadata.labels &&
+    r.metadata.labels['velero.io/schedule-name'] == object.metadata.name &&
+    has(r.status) && has(r.status.phase) && r.status.phase == 'Completed'))
+  evidence:
+    - name: schedule
+      expression: object.spec.schedule
+    - name: last-good-backup
+      expression: >-
+        [related.backups.filter(r, r.metadata.namespace == object.metadata.namespace &&
+        has(r.metadata.labels) && 'velero.io/schedule-name' in r.metadata.labels &&
+        r.metadata.labels['velero.io/schedule-name'] == object.metadata.name &&
+        has(r.status) && has(r.status.phase) && r.status.phase == 'Completed')
+        .map(r, string(r.metadata.creationTimestamp))].map(l, size(l) > 0 ? l.max() : 'none in the history')[0]
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: backup-velero-location-unavailable
+spec:
+  domain: backup
+  interval: 1m
+  for: 10m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: velero.io/v1
+      kind: BackupStorageLocation
+      optional: true
+  faultWhen: "has(object.status) && has(object.status.phase) && object.status.phase == 'Unavailable'"
+  evidence:
+    - name: message
+      expression: "has(object.status.message) ? object.status.message : ''"
+    - name: last-synced
+      expression: "has(object.status.lastSyncedTime) ? object.status.lastSyncedTime : 'never'"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: backup-velero-repository-not-ready
+spec:
+  domain: backup
+  interval: 1m
+  for: 10m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: velero.io/v1
+      kind: BackupRepository
+      optional: true
+  faultWhen: "has(object.status) && has(object.status.phase) && object.status.phase == 'NotReady'"
+  evidence:
+    - name: message
+      expression: "has(object.status.message) ? object.status.message : ''"
+    - name: volumes-of
+      expression: "has(object.spec.volumeNamespace) ? object.spec.volumeNamespace : ''"

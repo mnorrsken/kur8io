@@ -31,6 +31,9 @@ rules on each node, [`kube-proxy`](../kube-proxy/README.md).
 | `networking-gateway-not-programmed` | No controller took the Gateway, or it or a listener is not usable | 5m | report |
 | `networking-route-not-programmed` | A Gateway refuses an HTTPRoute, or its Service is missing | 5m | report |
 | `networking-certificate-not-renewed` | A cert-manager certificate is not ready, or should have been renewed an hour ago | 30m | report |
+| `networking-cert-manager-hung` | The leader of cert-manager's controller or cainjector runs, but has not renewed its Lease for 5 minutes | 1m | `networking-restart-cert-manager` |
+| `networking-cert-manager-cannot-start` | A pod of cert-manager crashes again and again, or never starts | 10m | report |
+| `networking-issuer-not-ready`, `networking-clusterissuer-not-ready` | An Issuer or ClusterIssuer is not ready | 10m | report |
 | `networking-node-unreachable` | A node cannot reach another one, or only one way | 5m | report |
 | `networking-node-mtu` | Large packets to another node are lost | 10m | report |
 | `networking-node-test-blocked` | The other nodes answer, but none of their agents: the test cannot run | 30m | report |
@@ -54,6 +57,7 @@ rules on each node, [`kube-proxy`](../kube-proxy/README.md).
 | `networking-restart-kube-vip` | Deletes the kube-vip pod on the last holder's node | low | 30m | no |
 | `networking-restart-routing-pod` | Deletes the node's frr-k8s pod | low | 1h | no |
 | `networking-restart-ingress-controller` | Deletes that one pod | low | 30m | no |
+| `networking-restart-cert-manager` | Deletes that one pod | low | 30m | no |
 | `networking-restart-ovnkube-node-egressip` | Deletes the node's `ovnkube-node` pod | high | 30m | no |
 | `networking-flush-stale-conntrack` | Deletes those UDP connection tracking entries on the node | low | 30m | no |
 
@@ -63,6 +67,7 @@ A product that is not in the cluster is not checked: its checks pass.
 
 `metallb_test.go` and `ingress_test.go` in [`test/fault`](../../test/fault):
 `make test-fault-networking`, on kind with MetalLB, a router (FRR) in a container next to
-the nodes, Traefik and cert-manager. `node_network_test.go`,
+the nodes, Traefik and cert-manager. `platform_test.go`: `make test-fault-platform`, on kind with
+cert-manager and an ACME server. `node_network_test.go`,
 `services_test.go` and `network_policy_test.go`: `make test-fault`. `openshift_test.go`:
 `make test-fault-okd`, on an OKD lab VM.

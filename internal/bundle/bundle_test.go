@@ -29,6 +29,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -86,6 +87,49 @@ func TestCollectKubernetesTarget(t *testing.T) {
 	b = (&Collector{Reader: c}).Collect(context.Background(), inc, time.Now())
 	if b.Target != "" || len(b.Errors) == 0 || !strings.Contains(b.Errors[0], "does not say which API group") {
 		t.Fatalf("bundle = %+v", b)
+	}
+}
+
+// An Argo CD Application repeats its sources in its status, with Helm values
+// that can hold a password in any form.
+func TestCollectApplication(t *testing.T) {
+	s := runtime.NewScheme()
+	_ = kur8iov1alpha1.AddToScheme(s)
+	_ = corev1.AddToScheme(s)
+	app := &unstructured.Unstructured{}
+	if err := yaml.Unmarshal([]byte(`
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {name: web, namespace: argocd}
+spec: {source: {helm: {values: "admin: hunter2"}}}
+operation: {sync: {source: {helm: {values: "admin: hunter2"}}}}
+status:
+  conditions: [{type: SyncError, message: denied by a webhook}]
+  history: [{id: 1, source: {helm: {values: "admin: hunter2"}}}]
+  sync: {status: OutOfSync, comparedTo: {sources: [{helm: {values: "admin: hunter2"}}]}}
+  sourceHydrator: {currentOperation: {sourceHydrator: {drySource: {helm: {values: "admin: hunter2"}}}}}
+  operationState:
+    phase: Failed
+    operation: {sync: {source: {helm: {parameters: [{name: admin, value: hunter2}]}}}}
+    syncResult: {revision: abc, source: {helm: {values: "admin: hunter2"}}, sources: [{helm: {values: "admin: hunter2"}}]}
+`), &app.Object); err != nil {
+		t.Fatal(err)
+	}
+	chk := &kur8iov1alpha1.Check{Name: "app", Spec: kur8iov1alpha1.CheckSpec{Domain: "gitops", Source: kur8iov1alpha1.CheckSource{
+		Type: kur8iov1alpha1.SourceKubernetes, Kubernetes: &kur8iov1alpha1.KubernetesSource{APIVersion: "argoproj.io/v1alpha1", Kind: "Application"}}}}
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(chk, app).
+		WithIndex(&corev1.Event{}, "involvedObject.kind", func(o client.Object) []string { return []string{o.(*corev1.Event).InvolvedObject.Kind} }).
+		WithIndex(&corev1.Event{}, "involvedObject.name", func(o client.Object) []string { return []string{o.(*corev1.Event).InvolvedObject.Name} }).
+		Build()
+	b := (&Collector{Reader: c}).Collect(context.Background(), &kur8iov1alpha1.Incident{Spec: kur8iov1alpha1.IncidentSpec{Domain: "gitops",
+		CheckRef: chk.Name, Target: kur8iov1alpha1.Target{Kind: "Application", Namespace: "argocd", Name: "web"}}}, time.Now())
+	if strings.Contains(b.Target, "hunter2") {
+		t.Errorf("target leaks a Helm value: %s", b.Target)
+	}
+	for _, want := range []string{"denied by a webhook", `"phase":"Failed"`, `"revision":"abc"`, "OutOfSync"} {
+		if !strings.Contains(b.Target, want) {
+			t.Errorf("target lacks %s: %s, errors %v", want, b.Target, b.Errors)
+		}
 	}
 }
 

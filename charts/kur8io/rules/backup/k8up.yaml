@@ -1,0 +1,169 @@
+# Built-in rules: backups by K8up.
+#
+# backup-k8up-failing: the newest finished backup, check, prune or archive of
+# a Schedule failed. K8up keeps some failed runs, so older ones do not count.
+#
+# backup-k8up-missing: no good backup for longer than the schedule allows: 36
+# hours when it runs every day or more often, 8 days for certain weekdays, 33
+# days for certain days of the month. Other schedules, such as "@every 48h",
+# are not judged, and neither is one that keeps no successful runs.
+#
+# backup-operator-cannot-start: the operator of K8up or Velero does not run,
+# so no backup starts.
+#
+# Only reported: K8up starts the next run by itself, and what is wrong is the
+# storage, a password or a repository that is still locked. Kuratio does not
+# unlock one: another run may be using it.
+#
+# Fault tests: test/fault/platform_test.go (kind with K8up, make
+# test-fault-platform).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: backup-k8up-failing
+spec:
+  domain: backup
+  interval: 1m
+  for: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: k8up.io/v1
+      kind: Schedule
+      optional: true
+      related:
+        - {name: backups, apiVersion: k8up.io/v1, kind: Backup}
+        - {name: checks, apiVersion: k8up.io/v1, kind: Check}
+        - {name: prunes, apiVersion: k8up.io/v1, kind: Prune}
+        - {name: archives, apiVersion: k8up.io/v1, kind: Archive}
+  # A run is over when it is Completed, whatever the reason, or when the pod
+  # that prepares a backup failed, as in K8up's own code.
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && ['backups', 'checks', 'prunes', 'archives'].exists(k, k in related &&
+    [related[k].filter(r, r.metadata.namespace == object.metadata.namespace && has(r.metadata.ownerReferences) &&
+    r.metadata.ownerReferences.exists(o, o.kind == 'Schedule' && o.name == object.metadata.name) &&
+    has(r.status) && has(r.status.conditions) &&
+    r.status.conditions.exists(c, (c.type == 'Completed' && c.status == 'True') ||
+    (c.type == 'PreBackupPodReady' && c.status == 'False' &&
+    !(c.reason in ['Ready', 'Succeeded', 'Waiting', 'NoPreBackupPodsFound']))))].exists(runs, size(runs) > 0 &&
+    [runs.map(r, string(r.metadata.creationTimestamp)).max()].exists(newest, runs.exists(r,
+    string(r.metadata.creationTimestamp) == newest &&
+    !r.status.conditions.exists(c, c.type == 'Completed' && c.status == 'True' && c.reason == 'Succeeded')))))
+  evidence:
+    - name: failed
+      expression: >-
+        ['backups', 'checks', 'prunes', 'archives'].filter(k, k in related).map(k,
+        [related[k].filter(r, r.metadata.namespace == object.metadata.namespace && has(r.metadata.ownerReferences) &&
+        r.metadata.ownerReferences.exists(o, o.kind == 'Schedule' && o.name == object.metadata.name) &&
+        has(r.status) && has(r.status.conditions) &&
+        r.status.conditions.exists(c, (c.type == 'Completed' && c.status == 'True') ||
+        (c.type == 'PreBackupPodReady' && c.status == 'False' &&
+        !(c.reason in ['Ready', 'Succeeded', 'Waiting', 'NoPreBackupPodsFound']))))].map(runs, size(runs) == 0 ? '' :
+        [runs.map(r, string(r.metadata.creationTimestamp)).max()].map(newest, runs.filter(r,
+        string(r.metadata.creationTimestamp) == newest &&
+        !r.status.conditions.exists(c, c.type == 'Completed' && c.status == 'True' && c.reason == 'Succeeded'))
+        .map(r, k + ' ' + r.metadata.name + ': ' + r.status.conditions.filter(c,
+        c.type in ['Completed', 'PreBackupPodReady'] && c.reason != 'NoPreBackupPodsFound').map(c, c.message).join(', '))
+        .join('; '))[0])[0]).filter(s, s != '').join('; ')
+    - name: look-at
+      expression: "'the log of the failed pod in ' + object.metadata.namespace + ' (label k8upjob=true)'"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: backup-k8up-missing
+spec:
+  domain: backup
+  interval: 5m
+  for: 10m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: k8up.io/v1
+      kind: Schedule
+      optional: true
+      related:
+        - {name: backups, apiVersion: k8up.io/v1, kind: Backup}
+  # The schedule is what K8up made of a random one, such as @daily-random.
+  # A day of the month from 29 on is not in every month.
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && 'backups' in related &&
+    has(object.spec.backup) && has(object.spec.backup.schedule) && ![object.spec, object.spec.backup].exists(s,
+    (has(s.successfulJobsHistoryLimit) ? s.successfulJobsHistoryLimit : has(s.keepJobs) ? s.keepJobs : 1) == 0) &&
+    [has(object.status) && has(object.status.effectiveSchedules) &&
+    object.status.effectiveSchedules.exists(e, e.jobType == 'backup') ?
+    object.status.effectiveSchedules.filter(e, e.jobType == 'backup')[0].generatedSchedule : object.spec.backup.schedule]
+    .map(s, s.startsWith('@monthly') ? duration('792h') : s.startsWith('@weekly') ? duration('192h') :
+    ['@daily', '@midnight', '@hourly'].exists(p, s.startsWith(p)) ? duration('36h') :
+    [s.split(' ').filter(f, f != '' && !f.contains('='))].map(f, size(f) != 5 || !(f[3] in ['*', '?']) ||
+    f[2].matches('29|3[01]') ? duration('0s') : !(f[2] in ['*', '?']) ? duration('792h') :
+    !(f[4] in ['*', '?']) ? duration('192h') : duration('36h'))[0]).exists(limit, limit > duration('0s') &&
+    now - timestamp(object.metadata.creationTimestamp) > limit &&
+    !related.backups.exists(r, r.metadata.namespace == object.metadata.namespace &&
+    now - timestamp(r.metadata.creationTimestamp) < limit && has(r.metadata.ownerReferences) &&
+    r.metadata.ownerReferences.exists(o, o.kind == 'Schedule' && o.name == object.metadata.name) &&
+    has(r.status) && has(r.status.conditions) &&
+    r.status.conditions.exists(c, c.type == 'Completed' && c.status == 'True' && c.reason == 'Succeeded')))
+  evidence:
+    - name: schedule
+      expression: object.spec.backup.schedule
+    - name: last-good-backup
+      expression: >-
+        [related.backups.filter(r, r.metadata.namespace == object.metadata.namespace && has(r.metadata.ownerReferences) &&
+        r.metadata.ownerReferences.exists(o, o.kind == 'Schedule' && o.name == object.metadata.name) &&
+        has(r.status) && has(r.status.conditions) &&
+        r.status.conditions.exists(c, c.type == 'Completed' && c.status == 'True' && c.reason == 'Succeeded'))
+        .map(r, string(r.metadata.creationTimestamp))].map(l, size(l) > 0 ? l.max() : 'none in the history')[0]
+    - name: newest-run
+      expression: >-
+        [related.backups.filter(r, r.metadata.namespace == object.metadata.namespace && has(r.metadata.ownerReferences) &&
+        r.metadata.ownerReferences.exists(o, o.kind == 'Schedule' && o.name == object.metadata.name))
+        .map(r, string(r.metadata.creationTimestamp))].map(l, size(l) > 0 ? l.max() : 'none')[0]
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: backup-operator-cannot-start
+spec:
+  domain: backup
+  interval: 30s
+  for: 10m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Pod
+      labelSelector:
+        matchExpressions:
+          - {key: app.kubernetes.io/name, operator: In, values: [k8up, velero]}
+  # Between two crashes a container runs for a moment; that may not clear
+  # the fault.
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) &&
+    (object.status.phase == 'Pending' ||
+    ((has(object.status.initContainerStatuses) ? object.status.initContainerStatuses : []) +
+    (has(object.status.containerStatuses) ? object.status.containerStatuses : [])).exists(c,
+    (has(c.state) && has(c.state.waiting)) ||
+    (c.restartCount >= 3 && has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) &&
+    now - timestamp(c.lastState.terminated.finishedAt) < duration('5m'))))
+  evidence:
+    - name: node
+      expression: "has(object.spec.nodeName) ? object.spec.nodeName : ''"
+    - name: waiting
+      expression: >-
+        ((has(object.status.initContainerStatuses) ? object.status.initContainerStatuses : []) +
+        (has(object.status.containerStatuses) ? object.status.containerStatuses : []))
+        .filter(c, has(c.state) && has(c.state.waiting)).map(c, c.name + ': ' +
+        (has(c.state.waiting.reason) ? c.state.waiting.reason : '') +
+        (has(c.state.waiting.message) ? ' ' + c.state.waiting.message : '')).join('; ')
+    - name: last-exit
+      expression: >-
+        (has(object.status.containerStatuses) ? object.status.containerStatuses : [])
+        .filter(c, has(c.lastState) && has(c.lastState.terminated)).map(c, c.name + ': ' +
+        (has(c.lastState.terminated.reason) ? c.lastState.terminated.reason : '') +
+        ' exit ' + string(c.lastState.terminated.exitCode) +
+        (has(c.lastState.terminated.message) ? ' ' + c.lastState.terminated.message : '')).join('; ')
+    - name: not-scheduled
+      expression: >-
+        has(object.status.conditions) ? object.status.conditions.filter(c, c.type == 'PodScheduled' &&
+        c.status == 'False' && has(c.message)).map(c, c.message).join('; ') : ''

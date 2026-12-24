@@ -49,7 +49,7 @@ faultWhen: >-
   has(object.status.numberUnavailable) && object.status.numberUnavailable > 0
 ```
 
-Built-in rules that use it: [`api-machinery-apiservice-unavailable`](../../charts/kur8io/rules/api-machinery/apiservice.yaml), [`api-machinery-namespace-stuck-terminating`](../../charts/kur8io/rules/api-machinery/namespace.yaml), [`capacity-node-pressure`](../../charts/kur8io/rules/capacity/pressure.yaml), [`capacity-eviction-storm`](../../charts/kur8io/rules/capacity/pressure.yaml), [`capacity-failed-pods-left`](../../charts/kur8io/rules/capacity/pressure.yaml) and 64 more.
+Built-in rules that use it: [`api-machinery-apiservice-unavailable`](../../charts/kur8io/rules/api-machinery/apiservice.yaml), [`api-machinery-namespace-stuck-terminating`](../../charts/kur8io/rules/api-machinery/namespace.yaml), [`backup-k8up-failing`](../../charts/kur8io/rules/backup/k8up.yaml), [`backup-k8up-missing`](../../charts/kur8io/rules/backup/k8up.yaml), [`backup-operator-cannot-start`](../../charts/kur8io/rules/backup/k8up.yaml) and 80 more.
 
 ## Node
 

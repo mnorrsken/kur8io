@@ -201,6 +201,9 @@ func (c *Collector) target(ctx context.Context, gvk schema.GroupVersionKind, t k
 		if m, ok := st.(map[string]any); ok {
 			// Node images are long and say nothing about a fault.
 			delete(m, "images")
+			if gvk.Group == "argoproj.io" {
+				dropSources(m)
+			}
 		}
 		out["status"] = st
 	}
@@ -209,6 +212,26 @@ func (c *Collector) target(ctx context.Context, gvk schema.GroupVersionKind, t k
 		return "", err
 	}
 	return cut(engine.Redact(string(data)), MaxTargetBytes), nil
+}
+
+// dropSources removes what an Argo CD Application's status repeats from its
+// spec: the sources of each sync and comparison. Their Helm values and
+// parameters can hold passwords in a form that Redact does not know. The
+// lists of old syncs and of all resources are left out too: they are long.
+func dropSources(v any) {
+	switch x := v.(type) {
+	case map[string]any:
+		for _, k := range []string{"source", "sources", "comparedTo", "operation", "sourceHydrator", "history", "resources"} {
+			delete(x, k)
+		}
+		for _, e := range x {
+			dropSources(e)
+		}
+	case []any:
+		for _, e := range x {
+			dropSources(e)
+		}
+	}
 }
 
 // events returns the newest Events about the target. Events about

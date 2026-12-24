@@ -42,6 +42,15 @@ rules:
   verbs:
   - create
 - apiGroups:
+  - acme.cert-manager.io
+  resources:
+  - challenges
+  - orders
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
   - admissionregistration.k8s.io
   resources:
   - mutatingwebhookconfigurations
@@ -85,6 +94,14 @@ rules:
   - list
   - watch
 - apiGroups:
+  - argoproj.io
+  resources:
+  - applications
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
   - ceph.rook.io
   resources:
   - cephclusters
@@ -94,6 +111,8 @@ rules:
   - cert-manager.io
   resources:
   - certificates
+  - clusterissuers
+  - issuers
   verbs:
   - get
   - list
@@ -185,6 +204,18 @@ rules:
   - egressqoses
   - egressservices
   - userdefinednetworks
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - k8up.io
+  resources:
+  - archives
+  - backups
+  - checks
+  - prunes
+  - schedules
   verbs:
   - get
   - list
@@ -299,6 +330,17 @@ rules:
   - volumeattachments
   verbs:
   - delete
+  - get
+  - list
+  - watch
+- apiGroups:
+  - velero.io
+  resources:
+  - backuprepositories
+  - backups
+  - backupstoragelocations
+  - schedules
+  verbs:
   - get
   - list
   - watch

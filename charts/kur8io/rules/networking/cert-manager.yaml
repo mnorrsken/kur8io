@@ -1,0 +1,186 @@
+# Built-in rules: cert-manager itself, and its issuers. The certificates have
+# a rule in ingress.yaml.
+#
+# networking-cert-manager-hung: the leader of the controller or the cainjector
+# runs, but has not renewed its Lease for 5 minutes. The cainjector has no
+# liveness probe, so nothing else restarts it, and webhooks then keep an old
+# caBundle. Restart the pod, low risk: it only does work in the background.
+# The Lease is looked for in kube-system, the default, and in cert-manager. A
+# Lease whose holder no longer exists is left over, and not a fault.
+#
+# The webhook has a rule in the domain api-machinery.
+#
+# The others are only reported: what is wrong is in the configuration, or at
+# the certificate authority. They pass without cert-manager.
+#
+# Fault tests: test/fault/platform_test.go (kind with cert-manager, make
+# test-fault-platform).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-cert-manager-hung
+spec:
+  domain: networking
+  interval: 30s
+  for: 1m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Pod
+      labelSelector:
+        matchExpressions:
+          - {key: app.kubernetes.io/name, operator: In, values: [cert-manager, cainjector]}
+      related:
+        - {name: default, apiVersion: coordination.k8s.io/v1, kind: Lease, namespace: kube-system}
+        - {name: own, apiVersion: coordination.k8s.io/v1, kind: Lease, namespace: cert-manager}
+  # The holder is the pod's name, with an end that differs between the two.
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type == 'Ready' && c.status == 'True') &&
+    (related.default + related.own).exists(l,
+    l.metadata.name in ['cert-manager-controller', 'cert-manager-cainjector-leader-election'] &&
+    has(l.spec.holderIdentity) && has(l.spec.renewTime) &&
+    (l.spec.holderIdentity.startsWith(object.metadata.name + '_') ||
+    l.spec.holderIdentity.startsWith(object.metadata.name + '-external-')) &&
+    now - timestamp(l.spec.renewTime) > duration('5m'))
+  evidence:
+    - name: node
+      expression: "has(object.spec.nodeName) ? object.spec.nodeName : ''"
+    - name: last-renewed
+      expression: >-
+        (related.default + related.own).filter(l, has(l.spec.holderIdentity) && has(l.spec.renewTime) &&
+        l.spec.holderIdentity.startsWith(object.metadata.name)).map(l, l.metadata.name + ' ' + l.spec.renewTime).join('; ')
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: networking-restart-cert-manager
+spec:
+  domain: networking
+  diagnosis:
+    name: cert-manager-hangs
+    checks: [networking-cert-manager-hung]
+  risk: low
+  steps:
+    - name: restart-pod
+      action:
+        type: RestartPod
+      timeout: 3m
+  verification:
+    delay: 1m
+    retries: 3
+  cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-cert-manager-cannot-start
+spec:
+  domain: networking
+  interval: 30s
+  for: 10m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Pod
+      labelSelector:
+        matchExpressions:
+          - {key: app.kubernetes.io/name, operator: In, values: [cert-manager, cainjector, webhook]}
+  # Other products have a pod named webhook too.
+  # Between two crashes a container runs for a moment; that may not clear
+  # the fault.
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) &&
+    object.spec.containers.exists(c, c.name.startsWith('cert-manager')) &&
+    (object.status.phase == 'Pending' ||
+    ((has(object.status.initContainerStatuses) ? object.status.initContainerStatuses : []) +
+    (has(object.status.containerStatuses) ? object.status.containerStatuses : [])).exists(c,
+    (has(c.state) && has(c.state.waiting)) ||
+    (c.restartCount >= 3 && has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) &&
+    now - timestamp(c.lastState.terminated.finishedAt) < duration('5m'))))
+  evidence:
+    - name: node
+      expression: "has(object.spec.nodeName) ? object.spec.nodeName : ''"
+    - name: waiting
+      expression: >-
+        ((has(object.status.initContainerStatuses) ? object.status.initContainerStatuses : []) +
+        (has(object.status.containerStatuses) ? object.status.containerStatuses : []))
+        .filter(c, has(c.state) && has(c.state.waiting)).map(c, c.name + ': ' +
+        (has(c.state.waiting.reason) ? c.state.waiting.reason : '') +
+        (has(c.state.waiting.message) ? ' ' + c.state.waiting.message : '')).join('; ')
+    - name: last-exit
+      expression: >-
+        (has(object.status.containerStatuses) ? object.status.containerStatuses : [])
+        .filter(c, has(c.lastState) && has(c.lastState.terminated)).map(c, c.name + ': ' +
+        (has(c.lastState.terminated.reason) ? c.lastState.terminated.reason : '') +
+        ' exit ' + string(c.lastState.terminated.exitCode) +
+        (has(c.lastState.terminated.message) ? ' ' + c.lastState.terminated.message : '')).join('; ')
+    - name: not-scheduled
+      expression: >-
+        has(object.status.conditions) ? object.status.conditions.filter(c, c.type == 'PodScheduled' &&
+        c.status == 'False' && has(c.message)).map(c, c.message).join('; ') : ''
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-clusterissuer-not-ready
+spec:
+  domain: networking
+  interval: 1m
+  for: 10m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: cert-manager.io/v1
+      kind: ClusterIssuer
+      optional: true
+      related:
+        - {name: certificates, apiVersion: cert-manager.io/v1, kind: Certificate}
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && has(object.status) && has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type == 'Ready' && c.status == 'False')
+  evidence:
+    - name: type
+      expression: "['acme', 'ca', 'selfSigned', 'vault', 'venafi'].filter(k, k in object.spec).join(', ')"
+    - name: message
+      expression: >-
+        object.status.conditions.filter(c, c.type == 'Ready').map(c, (has(c.reason) ? c.reason : '') + ': ' +
+        (has(c.message) ? c.message : '')).join('; ')
+    - name: certificates
+      expression: >-
+        'certificates' in related ? string(related.certificates.filter(c, c.spec.issuerRef.name == object.metadata.name &&
+        has(c.spec.issuerRef.kind) && c.spec.issuerRef.kind == 'ClusterIssuer').size()) : '0'
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: networking-issuer-not-ready
+spec:
+  domain: networking
+  interval: 1m
+  for: 10m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: cert-manager.io/v1
+      kind: Issuer
+      optional: true
+      related:
+        - {name: certificates, apiVersion: cert-manager.io/v1, kind: Certificate}
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && has(object.status) && has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type == 'Ready' && c.status == 'False')
+  evidence:
+    - name: type
+      expression: "['acme', 'ca', 'selfSigned', 'vault', 'venafi'].filter(k, k in object.spec).join(', ')"
+    - name: message
+      expression: >-
+        object.status.conditions.filter(c, c.type == 'Ready').map(c, (has(c.reason) ? c.reason : '') + ': ' +
+        (has(c.message) ? c.message : '')).join('; ')
+    - name: certificates
+      expression: >-
+        'certificates' in related ? string(related.certificates.filter(c, c.spec.issuerRef.name == object.metadata.name &&
+        c.metadata.namespace == object.metadata.namespace &&
+        (!has(c.spec.issuerRef.kind) || c.spec.issuerRef.kind == 'Issuer')).size()) : '0'

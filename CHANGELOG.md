@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+- **Argo CD (new domain `gitops`)** — a pod that hangs is restarted (low risk), and so is an application controller that looks healthy but does nothing while a refresh, a sync or a new application waits for it. Reported: Argo CD that cannot start, applications of the infrastructure namespaces that cannot sync, and one incident when most applications cannot be loaded.
+- **Backups (new domain `backup`)** — reports K8up and Velero schedules whose newest backup failed or that made no backup for too long, failed K8up checks and prunes, Velero storage that is not available, and operators that cannot start. Nothing is repaired.
+- **cert-manager** — a controller or cainjector that hangs is restarted (low risk). Issuers that are not ready and pods that cannot start are reported. The incident of a certificate now has the state and reason of its ACME orders and challenges.
+- **`make test-fault-platform`** — fault tests of the above on kind.
+
+### Changed
+- **The controller may read** cert-manager's issuers, orders and challenges, Argo CD's Applications, and the schedules, runs and storage objects of K8up and Velero. An Application can hold passwords in its Helm values: Kuratio leaves the sources out of the evidence, also those that Argo CD copies into the status.
+
 ## [0.12.0] - 2026-12-24
 
 > The fault-injection suites were **not run** for this release. No probe, action or rule changed; the policy packs are tested against an API server, not on a whole cluster.
