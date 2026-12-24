@@ -54,16 +54,23 @@ func serve(t *testing.T, known ...netip.Addr) (*Mesh, uint16) {
 	m := &Mesh{Port: port, Log: logr.Discard()}
 	m.SetNodes(Peer{Node: "server", Addr: local}, nil, known)
 	go m.Serve(t.Context())
-	for range 100 {
+	waitListens(t, port)
+	return m, port
+}
+
+func waitListens(t *testing.T, port uint16) {
+	t.Helper()
+	// Long enough for a second try of the server, 5 seconds later: the probe
+	// can hold the port just when it starts.
+	for range 1500 {
+		time.Sleep(10 * time.Millisecond)
 		probe, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(netip.AddrPortFrom(local, port)))
 		if err != nil {
-			return m, port // Taken: it listens.
+			return // Taken: it listens.
 		}
 		_ = probe.Close()
-		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("the server does not listen")
-	return nil, 0
 }
 
 // relay answers as an agent does, but loses packets larger than limit.
@@ -249,6 +256,7 @@ func serveQuiet(t *testing.T, m *Mesh, set func(m *Mesh)) uint16 {
 	m.Port, m.Log = port, logr.Discard()
 	set(m)
 	go m.Serve(t.Context())
+	waitListens(t, port)
 	return port
 }
 
@@ -272,12 +280,7 @@ func TestQuiet(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := &Mesh{Port: serveQuiet(t, &Mesh{Quiet: tc.quiet}, tc.set), wait: testWait}
-			var got map[string]bool
-			for range 5 { // Until the server listens.
-				if got = m.AskQuiet(t.Context(), []Peer{{Node: tc.ask, Addr: local}}); len(got) > 0 {
-					break
-				}
-			}
+			got := m.AskQuiet(t.Context(), []Peer{{Node: tc.ask, Addr: local}})
 			if !maps.Equal(got, tc.want) {
 				t.Errorf("got %v, want %v", got, tc.want)
 			}
