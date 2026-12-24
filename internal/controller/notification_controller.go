@@ -103,6 +103,9 @@ type NotificationReconciler struct {
 // +kubebuilder:rbac:groups="",resources=events;services,verbs=get;list;watch
 // +kubebuilder:rbac:groups=discovery.k8s.io,resources=endpointslices,verbs=get;list;watch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
+// For the evidence bundle: the targets of the ceph and cnpg plugins.
+// +kubebuilder:rbac:groups=ceph.rook.io,resources=cephclusters,verbs=get
+// +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=clusters,verbs=get
 
 // Reconcile collects the bundle and sends the notices of one incident.
 func (r *NotificationReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {

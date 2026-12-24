@@ -28,7 +28,9 @@ import (
 	"unicode/utf8"
 
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/fields"
@@ -50,16 +52,35 @@ const (
 	eventsToRead = 500
 )
 
-// wellKnown are the target kinds whose group the bundle knows without the
-// check: those of Node checks, of Endpoints checks (Pods) and of Admission
-// checks (Services and webhook configurations).
+// wellKnown are the target kinds whose group the bundle knows when the check
+// does not name them: those of Node, Endpoints, Admission, NetworkPolicy and
+// Webhooks checks, of Events and of the plugins' Pods and Deployments. The
+// controller needs get on each.
 var wellKnown = map[string]schema.GroupVersion{
 	"Node":                           corev1.SchemeGroupVersion,
 	"Pod":                            corev1.SchemeGroupVersion,
 	"Service":                        corev1.SchemeGroupVersion,
+	"PersistentVolumeClaim":          corev1.SchemeGroupVersion,
+	"Deployment":                     appsv1.SchemeGroupVersion,
 	"ValidatingWebhookConfiguration": admissionregistrationv1.SchemeGroupVersion,
 	"MutatingWebhookConfiguration":   admissionregistrationv1.SchemeGroupVersion,
+	"CustomResourceDefinition":       {Group: "apiextensions.k8s.io", Version: "v1"},
+	"NetworkPolicy":                  networkingv1.SchemeGroupVersion,
+	"AdminNetworkPolicy":             {Group: "policy.networking.k8s.io", Version: "v1alpha1"},
+	"BaselineAdminNetworkPolicy":     {Group: "policy.networking.k8s.io", Version: "v1alpha1"},
 }
+
+// pluginKinds are the target kinds of the built-in plugins that are custom
+// resources, by plugin: a kind such as Cluster has another group elsewhere.
+var pluginKinds = map[kur8iov1alpha1.PluginName]map[string]schema.GroupVersion{
+	"ceph": {"CephCluster": {Group: "ceph.rook.io", Version: "v1"}},
+	"cnpg": {"Cluster": {Group: "postgresql.cnpg.io", Version: "v1"}},
+}
+
+// notObjects are the target kinds that name no API object, so there is
+// nothing to read: an address without a pod, a webhook that is not found, a
+// plugin and a pool in Ceph.
+var notObjects = map[string]bool{"Endpoint": true, "Webhook": true, "Plugin": true, "CephPool": true}
 
 // Collector reads what a bundle needs. Reader should be uncached (the API
 // reader): Events and arbitrary target kinds are not in the cache.
@@ -80,10 +101,10 @@ func (c *Collector) Collect(ctx context.Context, inc *kur8iov1alpha1.Incident, n
 	gvk, err := c.targetKind(ctx, inc)
 	if err != nil {
 		fail("target: %v", err)
-	} else if t, err := c.target(ctx, gvk, inc.Spec.Target); err != nil {
-		fail("target: %v", err)
-	} else {
-		b.Target = t
+	} else if !gvk.Empty() {
+		if b.Target, err = c.target(ctx, gvk, inc.Spec.Target); err != nil {
+			fail("target: %v", err)
+		}
 	}
 
 	if evs, err := c.events(ctx, inc.Spec.Target); err != nil {
@@ -108,33 +129,44 @@ func (c *Collector) Collect(ctx context.Context, inc *kur8iov1alpha1.Incident, n
 	return b
 }
 
-// targetKind finds the group and version of the target's kind: Node targets
-// come from node checks, other kinds from the check's Kubernetes source.
+// targetKind finds the group and version of the target's kind: from the check
+// if its source names the kind, or else from the kinds known here. It is empty
+// for a target that is not an API object.
 func (c *Collector) targetKind(ctx context.Context, inc *kur8iov1alpha1.Incident) (schema.GroupVersionKind, error) {
 	kind := inc.Spec.Target.Kind
+	var chk kur8iov1alpha1.Check
+	readErr := c.Reader.Get(ctx, client.ObjectKey{Name: inc.Spec.CheckRef}, &chk)
+	if src := chk.Spec.Source.Kubernetes; readErr == nil && src != nil {
+		apiVersion := ""
+		switch {
+		case src.Aggregate != nil && src.Aggregate.Kind == kind:
+			apiVersion = src.Aggregate.APIVersion
+		case src.Kind == kind:
+			apiVersion = src.APIVersion
+		}
+		if apiVersion != "" {
+			gv, err := schema.ParseGroupVersion(apiVersion)
+			if err != nil {
+				return schema.GroupVersionKind{}, err
+			}
+			return gv.WithKind(kind), nil
+		}
+	}
+	if src := chk.Spec.Source.Plugin; readErr == nil && src != nil {
+		if gv, ok := pluginKinds[src.Plugin][kind]; ok {
+			return gv.WithKind(kind), nil
+		}
+	}
 	if gv, ok := wellKnown[kind]; ok {
 		return gv.WithKind(kind), nil
 	}
-	var chk kur8iov1alpha1.Check
-	if err := c.Reader.Get(ctx, client.ObjectKey{Name: inc.Spec.CheckRef}, &chk); err != nil {
-		return schema.GroupVersionKind{}, fmt.Errorf("reading check %s: %w", inc.Spec.CheckRef, err)
+	if notObjects[kind] {
+		return schema.GroupVersionKind{}, nil
 	}
-	src := chk.Spec.Source.Kubernetes
-	if src != nil && src.Aggregate != nil && src.Aggregate.Kind == kind {
-		gv, err := schema.ParseGroupVersion(src.Aggregate.APIVersion)
-		if err != nil {
-			return schema.GroupVersionKind{}, err
-		}
-		return gv.WithKind(kind), nil
+	if readErr != nil {
+		return schema.GroupVersionKind{}, fmt.Errorf("reading check %s: %w", inc.Spec.CheckRef, readErr)
 	}
-	if src == nil || src.Kind != kind {
-		return schema.GroupVersionKind{}, fmt.Errorf("check %s does not say which API group %s is in", chk.Name, kind)
-	}
-	gv, err := schema.ParseGroupVersion(src.APIVersion)
-	if err != nil {
-		return schema.GroupVersionKind{}, err
-	}
-	return gv.WithKind(kind), nil
+	return schema.GroupVersionKind{}, fmt.Errorf("check %s does not say which API group %s is in", chk.Name, kind)
 }
 
 // target returns the object's metadata and status as redacted JSON. Spec,

@@ -55,6 +55,7 @@ rules:
   resources:
   - customresourcedefinitions
   verbs:
+  - get
   - list
 - apiGroups:
   - apiregistration.k8s.io
@@ -83,6 +84,12 @@ rules:
   - get
   - list
   - watch
+- apiGroups:
+  - ceph.rook.io
+  resources:
+  - cephclusters
+  verbs:
+  - get
 - apiGroups:
   - cert-manager.io
   resources:
@@ -245,6 +252,7 @@ rules:
   resources:
   - networkpolicies
   verbs:
+  - get
   - list
 - apiGroups:
   - policy
@@ -269,6 +277,12 @@ rules:
   - clusternetworkpolicies
   verbs:
   - list
+- apiGroups:
+  - postgresql.cnpg.io
+  resources:
+  - clusters
+  verbs:
+  - get
 - apiGroups:
   - route.openshift.io
   resources:

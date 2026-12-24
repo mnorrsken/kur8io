@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+> The full fault-injection suites were **not run** for this release.
+
+### Fixed
+- **Incidents without evidence about their target** — the evidence bundle had the error `check … does not say which API group … is in` in place of the target. This was so for CustomResourceDefinitions with a broken conversion webhook, for NetworkPolicies and (Baseline)AdminNetworkPolicies that block DNS or the API, for volume claims that fill up or are not provisioned, and for the targets of the Ceph and CloudNativePG plugins. Targets that are not API objects, such as a pool in Ceph, no longer give this error.
+
+### Changed
+- **The controller may read** single CustomResourceDefinitions and NetworkPolicies (before, it could only list them), and Rook's `CephCluster` and CloudNativePG's `Cluster`.
+
 ## [0.10.1] - 2026-12-23
 
 > The full fault-injection suites were **not run** for this release. The OpenShift tests pass on the OKD lab, on the code from before the merge with 0.9.0. The older OVN-Kubernetes tests were not run with the changed OVN plugin. 0.10.0 was tagged but not published.

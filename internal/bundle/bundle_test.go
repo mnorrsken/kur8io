@@ -16,6 +16,9 @@ limitations under the License.
 
 import (
 	"context"
+	"maps"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,16 +26,22 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/yaml"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 )
 
-const coredns = "coredns"
+const (
+	coredns        = "coredns"
+	kindDeployment = "Deployment"
+)
 
 func TestCollectKubernetesTarget(t *testing.T) {
 	s := runtime.NewScheme()
@@ -42,7 +51,7 @@ func TestCollectKubernetesTarget(t *testing.T) {
 		Name: "coredns-available",
 		Spec: kur8iov1alpha1.CheckSpec{Domain: "dns", Source: kur8iov1alpha1.CheckSource{
 			Type:       kur8iov1alpha1.SourceKubernetes,
-			Kubernetes: &kur8iov1alpha1.KubernetesSource{APIVersion: "apps/v1", Kind: "Deployment"}}},
+			Kubernetes: &kur8iov1alpha1.KubernetesSource{APIVersion: "apps/v1", Kind: kindDeployment}}},
 	}
 	dep := &appsv1.Deployment{
 		Name: coredns, Namespace: "kube-system",
@@ -59,7 +68,7 @@ func TestCollectKubernetesTarget(t *testing.T) {
 		Build()
 
 	inc := &kur8iov1alpha1.Incident{Spec: kur8iov1alpha1.IncidentSpec{Domain: "dns", CheckRef: chk.Name,
-		Target: kur8iov1alpha1.Target{Kind: "Deployment", Namespace: "kube-system", Name: coredns}}}
+		Target: kur8iov1alpha1.Target{Kind: kindDeployment, Namespace: "kube-system", Name: coredns}}}
 	b := (&Collector{Reader: c}).Collect(context.Background(), inc, time.Now())
 	for _, want := range []string{`"apiVersion":"apps/v1"`, `"unavailableReplicas":2`, `"namespace":"kube-system"`} {
 		if !strings.Contains(b.Target, want) {
@@ -104,6 +113,74 @@ func TestCollectAggregateTarget(t *testing.T) {
 	b := (&Collector{Reader: c}).Collect(context.Background(), inc, time.Now())
 	if len(b.Errors) > 0 || !strings.Contains(b.Target, `"apiVersion":"coordination.k8s.io/v1"`) {
 		t.Fatalf("bundle = %+v", b)
+	}
+}
+
+// Checks other than Kubernetes ones do not name the kind of their targets.
+func TestTargetKind(t *testing.T) {
+	s := runtime.NewScheme()
+	_ = kur8iov1alpha1.AddToScheme(s)
+	kube := func(apiVersion, kind string) kur8iov1alpha1.CheckSource {
+		return kur8iov1alpha1.CheckSource{Kubernetes: &kur8iov1alpha1.KubernetesSource{APIVersion: apiVersion, Kind: kind}}
+	}
+	plugin := func(name kur8iov1alpha1.PluginName) kur8iov1alpha1.CheckSource {
+		return kur8iov1alpha1.CheckSource{Plugin: &kur8iov1alpha1.PluginSource{Plugin: name}}
+	}
+	none := kur8iov1alpha1.CheckSource{}
+	for _, tc := range []struct {
+		name, kind string
+		source     kur8iov1alpha1.CheckSource
+		want       string // group/version, empty for no object
+		err        bool
+	}{
+		{"webhooks", "CustomResourceDefinition", none, "apiextensions.k8s.io/v1", false},
+		{"network-policy", "NetworkPolicy", none, "networking.k8s.io/v1", false},
+		{"admin-policy", "AdminNetworkPolicy", none, "policy.networking.k8s.io/v1alpha1", false},
+		{"event", "PersistentVolumeClaim", kube("v1", "Event"), "v1", false},
+		{"calico", "NetworkPolicy", kube("crd.projectcalico.org/v1", "NetworkPolicy"), "crd.projectcalico.org/v1", false},
+		{"ceph", "CephCluster", plugin("ceph"), "ceph.rook.io/v1", false},
+		{"ceph-osd", kindDeployment, plugin("ceph"), "apps/v1", false},
+		{"ceph-pool", "CephPool", plugin("ceph"), "", false},
+		{"cnpg", "Cluster", plugin("cnpg"), "postgresql.cnpg.io/v1", false},
+		{"other", "Cluster", plugin("other"), "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chk := &kur8iov1alpha1.Check{Name: tc.name, Spec: kur8iov1alpha1.CheckSpec{Source: tc.source}}
+			c := &Collector{Reader: fake.NewClientBuilder().WithScheme(s).WithObjects(chk).Build()}
+			gvk, err := c.targetKind(context.Background(), &kur8iov1alpha1.Incident{Spec: kur8iov1alpha1.IncidentSpec{
+				CheckRef: tc.name, Target: kur8iov1alpha1.Target{Kind: tc.kind, Name: "x"}}})
+			if (err != nil) != tc.err || gvk.GroupVersion().String() != tc.want {
+				t.Fatalf("got %s, %v", gvk, err)
+			}
+		})
+	}
+	// The check is gone: a known kind is still found.
+	c := &Collector{Reader: fake.NewClientBuilder().WithScheme(s).Build()}
+	if gvk, err := c.targetKind(context.Background(), &kur8iov1alpha1.Incident{Spec: kur8iov1alpha1.IncidentSpec{
+		CheckRef: "gone", Target: kur8iov1alpha1.Target{Kind: "Node", Name: "x"}}}); err != nil || gvk.Version != "v1" {
+		t.Fatalf("got %s, %v", gvk, err)
+	}
+}
+
+// The controller's role must let the bundle read every kind it knows.
+func TestRoleAllowsTargets(t *testing.T) {
+	data, err := os.ReadFile("../../config/rbac/role.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var role rbacv1.ClusterRole
+	if err := yaml.Unmarshal(data, &role); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range append(slices.Collect(maps.Values(pluginKinds)), wellKnown) {
+		for kind, gv := range m {
+			res, _ := meta.UnsafeGuessKindToResource(gv.WithKind(kind))
+			if !slices.ContainsFunc(role.Rules, func(r rbacv1.PolicyRule) bool {
+				return slices.Contains(r.APIGroups, gv.Group) && slices.Contains(r.Resources, res.Resource) && slices.Contains(r.Verbs, "get")
+			}) {
+				t.Errorf("the controller may not get %s", res.GroupResource())
+			}
+		}
 	}
 }
 

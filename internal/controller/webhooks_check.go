@@ -44,7 +44,7 @@ import (
 	"github.com/mnorrsken/kur8io/internal/metrics"
 )
 
-// +kubebuilder:rbac:groups=apiextensions.k8s.io,resources=customresourcedefinitions,verbs=list
+// +kubebuilder:rbac:groups=apiextensions.k8s.io,resources=customresourcedefinitions,verbs=get;list
 
 const (
 	kindValidating = "ValidatingWebhookConfiguration"
