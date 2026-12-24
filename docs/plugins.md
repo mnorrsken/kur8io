@@ -257,7 +257,7 @@ For a plugin that ships with Kuratio, look at `flannel` (scope `Node`, only prob
 | `Dockerfile` | One more `go build`, and the binary in the last `COPY` |
 | `charts/kur8io/values.yaml` | `plugins.<name>`, with `enabled: false` |
 | `charts/kur8io/templates/` | `plugins.yaml` for scope `Node`, a file of its own for `Cluster`. For `Cluster` also `$sockets` in `deployment.yaml` and the condition in `NOTES.txt` |
-| `charts/kur8io/templates/policy.yaml` | The policy packs list the plugin; only `unsafe` lists its actions |
+| `charts/kur8io/templates/policy.yaml` | The policy packs list the plugin; all but `observe` list its actions too, or they could not propose them |
 | `charts/kur8io/rules/<domain>/` | Checks and runbooks |
 | `internal/controller/` | `policy_pack_test.go`, and a test of the rules like `cnpg_rules_test.go` |
 | `test/fault/` | A test that breaks the real thing. No rule goes in without one |

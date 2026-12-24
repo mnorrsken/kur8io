@@ -1,10 +1,12 @@
 {{- /*
 The policy pack (policyPack in values.yaml): the cluster Policy, ready made.
-With none there is no Policy, and every domain observes.
+With none there is no Policy, and every domain observes. A plugin action that
+the Policy does not list is refused, not proposed, so every pack that can
+propose lists them.
 */}}
 {{- $pack := .Values.policyPack | default "none" }}
-{{- if not (has $pack (list "none" "observe" "node-recovery" "unsafe")) }}
-{{- fail (printf "policyPack is %q; use none, observe, node-recovery or unsafe" $pack) }}
+{{- if not (has $pack (list "none" "observe" "suggest" "node-recovery" "unsafe")) }}
+{{- fail (printf "policyPack is %q; use none, observe, suggest, node-recovery or unsafe" $pack) }}
 {{- end }}
 {{- if ne $pack "none" }}
 apiVersion: kur8io.nlforge.se/v1alpha1
@@ -21,8 +23,10 @@ spec:
   # Act from the first day, high-risk runbooks included.
   soakPeriod: 0s
   autoApprove: ["*"]
-  {{- else }}
+  {{- else if eq $pack "observe" }}
   defaultMode: observe
+  {{- else }}
+  defaultMode: suggest
   {{- end }}
   {{- if eq $pack "node-recovery" }}
   domains:
@@ -46,13 +50,13 @@ spec:
     {{- end }}
     {{- if $p.ceph.enabled }}
     - name: ceph
-      {{- if eq $pack "unsafe" }}
+      {{- if ne $pack "observe" }}
       actions: [RestartDaemon]
       {{- end }}
     {{- end }}
     {{- if $p.cnpg.enabled }}
     - name: cnpg
-      {{- if eq $pack "unsafe" }}
+      {{- if ne $pack "observe" }}
       actions: [RestartReplica, RecreateReplica]
       {{- end }}
     {{- end }}

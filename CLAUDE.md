@@ -93,8 +93,8 @@ bounded, redacted evidence bundle and a notification; then a human acts.
 - Controller and agent talk only through API objects. API down (5 min): the
   agent runs cached offline runbooks on its own node, domain in `enforce`,
   control plane too; reboot only as last resort; also free memory, watchdog.
-- `enforce` after 7 days in `suggest`, at once in chart `policyPack` `node-recovery`
-  and `unsafe` (both use `autoApprove`; default `none`). Fencing later (likely Medik8s).
+- `enforce` after 7 days in `suggest`, at once in chart `policyPack` `node-recovery` (its other
+  domains `suggest`) and `unsafe` (both use `autoApprove`; default `none`). Fencing later (likely Medik8s).
   Approvals: kubelet serving CSRs (own names) and k3s cert renewal, high risk.
 - etcd: one member at a time, while quorum holds; `NOSPACE` is detect-only.
   CoreDNS: the controller probes each pod IP (one incident per pod).

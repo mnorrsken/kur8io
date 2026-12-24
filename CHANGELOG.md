@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+- **Policy pack `suggest`** — `policyPack: suggest` installs a Policy in which every domain proposes repairs and each one waits for approval. Like `node-recovery`, it is refused with `manager.hostNetwork: false`.
+
+### Changed
+- **Policy pack `node-recovery` proposes the other repairs** — the domains other than `node` were in `observe` and are now in `suggest`. What it does by itself is the same. **After the upgrade, open incidents in those domains get remediations that wait for approval**, and notifications about them if you have set those up. The pack now also lists the actions of the `ceph` and `cnpg` plugins; without that they cannot be proposed.
+
 ## [0.11.0] - 2026-12-24
 
 > The fault-injection suites were **not run** for this release. The deletion of incidents is tested against an API server, not on a whole cluster.

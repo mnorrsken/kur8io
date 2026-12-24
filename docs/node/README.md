@@ -65,8 +65,9 @@ cordoned without wanting to drain it is reported too.
 
 For headless Raspberry Pis and similar, the
 [policy pack `node-recovery`](../../README.md#policy-packs) puts this domain in
-`enforce` and lets `node-reboot-memory` run without approval. Turn on
-[the watchdog](memory.md#the-watchdog) too, for nodes that hang completely.
+`enforce` and lets `node-reboot-memory` run without approval. The other domains are in
+`suggest`. Turn on [the watchdog](memory.md#the-watchdog) too, for nodes that hang
+completely.
 
 ## Tests
 

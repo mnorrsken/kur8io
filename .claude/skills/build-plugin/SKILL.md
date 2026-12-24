@@ -43,7 +43,8 @@ Copy from: `examples/plugin-sample` (smallest, build tag `sample`), `internal/pl
 - `RiskLow` only if it can be undone and stops little. When unsure, `RiskHigh`.
 - The Policy decides. A plugin never acts by itself, has no loop that repairs, and has no
   switch that skips approval.
-- `plugins.<name>.enabled` is `false`, and a policy pack other than `unsafe` lists no actions.
+- `plugins.<name>.enabled` is `false`. Every policy pack but `observe` lists its actions, so that they
+  can be proposed.
 - One ServiceAccount per plugin with the least rights, no cluster-admin, no reading of
   Secrets unless there is no other way.
 - It works with the pod network down: host network, and no cluster DNS where it matters.

@@ -166,6 +166,7 @@ var _ = Describe("Chart without node access", func() {
 		_, err := render(values...)
 		Expect(err).To(HaveOccurred())
 	},
+		Entry("pod network and suggest", podNet, "policyPack=suggest"),
 		Entry("pod network and node-recovery", podNet, "policyPack=node-recovery"),
 		Entry("pod network and unsafe", podNet, "policyPack=unsafe"),
 		Entry("no agent and node-recovery", noAgent, "policyPack=node-recovery"),
@@ -176,6 +177,7 @@ var _ = Describe("Chart without node access", func() {
 
 	It("allows the other combinations", func() {
 		for _, v := range [][]string{{noAgent, podNet, "policyPack=observe"}, {noAgent, "policyPack=unsafe"},
+			{noAgent, "policyPack=suggest"},
 			{noAgent, podNet, "plugins.ceph.enabled=true"},
 			{noAgent, podNet, "plugins.cnpg.enabled=true"}, {podNet, "plugins.cilium.enabled=true"}} {
 			_, err := render(v...)

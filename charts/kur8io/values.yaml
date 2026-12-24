@@ -98,8 +98,8 @@ manager:
   # access to the nodes (with agent.enabled: false). It then stops working
   # with the CNI, and with kube-proxy unless apiServer.extraEndpoints lists the
   # API servers, and a fault in its own network can look like broken CoreDNS
-  # pods. So leave every domain in observe: policyPack node-recovery and
-  # unsafe are refused.
+  # pods. So leave every domain in observe: policyPack suggest, node-recovery
+  # and unsafe are refused.
   hostNetwork: true
   # /healthz and /readyz listen at this port, on 127.0.0.1 when on the host
   # network.
@@ -273,12 +273,15 @@ rules:
 #   none           no Policy from the chart. Kuratio observes until you make
 #                  one.
 #   observe        a Policy in which every domain only observes.
-#   node-recovery  brings back nodes that stop responding, nothing else:
+#   suggest        proposes a repair for every fault it has a runbook for, and
+#                  runs none until you approve it.
+#   node-recovery  brings back nodes that stop responding, by itself:
 #                  restarts the kubelet, k3s-agent or container runtime, kills
 #                  the pod that uses the most memory, and as the last step
 #                  reboots the node. For nodes nobody can reach, such as
 #                  headless Raspberry Pis; for a node that hangs completely
-#                  turn on agent.watchdog too.
+#                  turn on agent.watchdog too. Other repairs it proposes, as
+#                  suggest does.
 #   unsafe         runs every runbook without asking, the high-risk ones too:
 #                  reboots nodes, restarts k3s servers, approves kubelet
 #                  certificates, grows claims without a limit.

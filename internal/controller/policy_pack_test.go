@@ -135,16 +135,20 @@ var _ = Describe("Policy packs", func() {
 		Expect(refused).NotTo(BeEmpty())
 	})
 
-	It("node-recovery runs only what brings back a node", func() {
-		pol := pack("node-recovery")
-		run, wait, _ := verdicts(pol)
+	It("suggest proposes every built-in runbook and runs none", func() {
+		run, wait, refused := verdicts(pack("suggest"))
+		Expect(run).To(BeEmpty())
+		Expect(wait).NotTo(BeEmpty())
+		Expect(refused).To(BeEmpty())
+	})
+
+	It("node-recovery runs only what brings back a node and proposes the rest", func() {
+		run, wait, refused := verdicts(pack("node-recovery"))
 		Expect(run).To(ConsistOf("node-restart-kubelet", "node-restart-k3s-agent", "node-restart-containerd",
 			"node-restart-crio", "node-free-memory", "node-reboot-memory"))
-		Expect(wait).To(ConsistOf("node-restart-k3s-server", "node-renew-k3s-agent-certificates",
-			"node-renew-k3s-server-certificates", "node-approve-kubelet-serving-csr"))
-		for _, p := range pol.Spec.Plugins {
-			Expect(p.Actions).To(BeEmpty(), "plugin %s", p.Name)
-		}
+		Expect(wait).To(ContainElements("node-restart-k3s-server", "node-renew-k3s-agent-certificates",
+			"node-renew-k3s-server-certificates", "node-approve-kubelet-serving-csr", "cni-reboot-node"))
+		Expect(refused).To(BeEmpty())
 	})
 
 	It("unsafe runs every built-in runbook", func() {

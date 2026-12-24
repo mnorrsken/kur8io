@@ -165,7 +165,7 @@ depends on what it watches:
 - A NetworkPolicy must let it reach the API servers, the CoreDNS pods and the
   webhooks. A fault in its own network can look like broken CoreDNS pods or webhooks.
 - For these reasons, leave every domain in `observe`. The chart refuses the
-  `node-recovery` and `unsafe` packs, but it cannot check a Policy of your own.
+  `suggest`, `node-recovery` and `unsafe` packs, but it cannot check a Policy of your own.
 
 The controller still runs only on control-plane nodes. For a cluster that does
 not show them, such as a managed one, set `affinity` to replace that rule, for
@@ -248,7 +248,8 @@ kubectl get policy.kur8io.nlforge.se cluster -o jsonpath='{.status.domains}'
 | --- | --- |
 | `none` (default) | Nothing: the chart makes no Policy, and every domain observes |
 | `observe` | Nothing: a Policy in which every domain observes |
-| `node-recovery` | Brings back nodes that stop responding: restarts the kubelet, k3s-agent or container runtime, kills the pod that uses the most memory and, if that did not help, reboots the node. Made for nodes nobody can reach, such as headless Raspberry Pis |
+| `suggest` | Nothing: it proposes repairs, and each one waits for [your approval](#approve-a-repair) |
+| `node-recovery` | Brings back nodes that stop responding: restarts the kubelet, k3s-agent or container runtime, kills the pod that uses the most memory and, if that did not help, reboots the node. Made for nodes nobody can reach, such as headless Raspberry Pis. It proposes all other repairs, as `suggest` does |
 | `unsafe` | Everything, without asking: also reboots nodes for network faults, restarts k3s servers, approves kubelet certificates and grows claims without a limit |
 
 - `node-recovery` and `unsafe` act from the first day, with no week in
@@ -517,8 +518,8 @@ spec:
       actions: [RestartDaemon]
 ```
 
-A policy pack lists the enabled plugins for you; only `unsafe` lists their
-actions. `kubectl get policy.kur8io.nlforge.se cluster -o yaml` shows which
+A policy pack lists the enabled plugins for you, and all packs but `observe`
+their actions too. `kubectl get policy.kur8io.nlforge.se cluster -o yaml` shows which
 plugins were found, on which nodes, under `status.plugins`.
 
 To write your own, see [Build a plugin](docs/plugins.md). It starts from a

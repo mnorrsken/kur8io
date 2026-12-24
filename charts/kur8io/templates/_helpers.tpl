@@ -93,7 +93,7 @@ Combinations that would look installed but not work, or not be safe.
 */}}
 {{- define "kur8io.validate" -}}
 {{- $pack := .Values.policyPack | default "none" }}
-{{- if and (not (include "kur8io.managerHostNetwork" .)) (has $pack (list "node-recovery" "unsafe")) }}
+{{- if and (not (include "kur8io.managerHostNetwork" .)) (has $pack (list "suggest" "node-recovery" "unsafe")) }}
 {{- fail (printf "policyPack %s needs manager.hostNetwork: on the pod network the controller depends on what it would repair" $pack) }}
 {{- end }}
 {{- if not .Values.agent.enabled }}
