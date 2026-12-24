@@ -23,7 +23,9 @@ Copy from: `examples/plugin-sample` (smallest, build tag `sample`), `internal/pl
    something in use, or changes an object that another operator or GitOps owns.
 4. **Choose the scope**: Node or Cluster.
 5. Write the probe and its tests, then the action and its tests, then the chart, the rules,
-   the fault test and the docs. The table "Add it to Kuratio itself" lists every file.
+   the fault test and the docs. For a plugin in this repository the docs include
+   `pkg/catalog/plugins.go` and `make reference`, also when you only change a probe, an
+   action, a result or what one means. The table "Add it to Kuratio itself" lists every file.
 6. **Check**: `make test`, `make lint`, `make helm-lint`, then the fault test on a fresh kind
    cluster. A sample or a plugin outside this repository needs only its own tests.
 

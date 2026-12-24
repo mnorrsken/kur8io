@@ -530,7 +530,8 @@ To write your own, see [Build a plugin](docs/plugins.md). It starts from a
 [`api/v1alpha1`](api/v1alpha1) has the Go types. [`pkg/decision`](pkg/decision) says
 what Kuratio does with a diagnosed incident under a given Policy: record, report,
 skip, wait for approval, or run. Use it instead of a copy of the rules, at the
-version of Kuratio that runs in the cluster.
+version of Kuratio that runs in the cluster. [`pkg/catalog`](pkg/catalog) lists the sources,
+probes and actions as data, to show or to check rules with.
 
 ## Your own rules
 
@@ -558,21 +559,13 @@ spec:
       expression: result.error
 ```
 
-With no runbook for it, this check only reports. Sources a check can use:
+With no runbook for it, this check only reports.
 
-| Source | Runs in | Looks at |
-| --- | --- | --- |
-| `Kubernetes` | Controller | API objects and Events |
-| `Node` | Agent | The node: `KubeletHealthz`, `ContainerRuntime`, `CNIConfig`, `SystemdUnit`, `HTTP`, `TCP`, `DNS`, `Memory`, `APIServerReadyz`, `APIServerFlowControl`, `APIServerStorage`, `Etcd`, `ServiceProxy`, `Certificates`, `HostLocalIPAM`, `VolumeMounts`, `VolumeStats` |
-| `Endpoints` | Controller | Each ready pod of a Service, asked directly |
-| `Admission` | Controller | Admission webhooks, with creates that are dry runs |
-| `Webhooks` | Controller | The Service and certificate of every webhook, without a request |
-| `Plugin` | Agent or controller | A probe of a plugin |
-
-The files in [`charts/kur8io/rules`](charts/kur8io/rules) are the best examples.
-Do not edit a built-in rule in the cluster: a later `helm upgrade` may undo it. Make
-a copy with another name. The agent restarts only the units it knows (kubelet, containerd, CRI-O,
-k3s, k3s-agent), whatever a runbook says.
+- [Write your own checks and runbooks](docs/write-rules.md) is the guide: an example with a
+  repair, every field, how to test, and how to look at objects of other kinds.
+- The reference lists all you can use, with parameters, results and examples:
+  [check sources](docs/reference/sources.md), [node probes](docs/reference/probes.md),
+  [actions](docs/reference/actions.md) and [plugins](docs/reference/plugins.md).
 
 ## Troubleshooting
 

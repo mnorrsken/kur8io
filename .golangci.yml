@@ -52,6 +52,11 @@ linters:
           - dupl
           - lll
         path: internal/*
+      # Tables of names and texts.
+      - linters:
+          - goconst
+          - lll
+        path: (pkg/catalog|hack/reference)/
     paths:
       - third_party$
       - builtin$

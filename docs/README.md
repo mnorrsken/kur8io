@@ -1,8 +1,13 @@
 # Kuratio documentation
 
 Install, Policy, safety rules and daily use are in the [main README](../README.md).
-This folder describes the rules, one folder per domain. To add your own checks and
-repairs for a product, see [Build a plugin](plugins.md).
+This folder describes the rules, one folder per domain.
+
+To add your own, see [Write your own checks and runbooks](write-rules.md). The reference
+lists what they can use: [check sources and variables](reference/sources.md),
+[node probes](reference/probes.md), [actions](reference/actions.md) and
+[plugins](reference/plugins.md). For a product that none of them covers,
+[build a plugin](plugins.md).
 
 | Domain | Pages |
 | --- | --- |

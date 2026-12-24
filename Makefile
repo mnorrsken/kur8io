@@ -266,6 +266,10 @@ helm-sync: manifests ## Copy the generated CRDs and the manager and agent roles 
 	cp config/rbac/role.yaml $(CHART)/files/manager-role.yaml
 	cp config/rbac/agent/role.yaml $(CHART)/files/agent-role.yaml
 
+.PHONY: reference
+reference: ## Write docs/reference from pkg/catalog and the built-in rules. A test fails when the pages are old.
+	go run ./hack/reference
+
 .PHONY: helm-lint
 helm-lint: helm-sync ## Lint the chart and check that it renders.
 	helm lint $(CHART)

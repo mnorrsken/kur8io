@@ -20,7 +20,8 @@ A plugin is one more thing to run and to trust. Often a rule is enough:
 | Something only the product's own API, socket, files or logs tell | A plugin |
 | A repair other than Kuratio's own actions | A plugin |
 
-See [Your own rules](../README.md#your-own-rules).
+See [Write your own checks and runbooks](write-rules.md), and the lists of [node probes](reference/probes.md)
+and [actions](reference/actions.md).
 
 ## Node or Cluster
 
@@ -259,6 +260,7 @@ For a plugin that ships with Kuratio, look at `flannel` (scope `Node`, only prob
 | `charts/kur8io/templates/` | `plugins.yaml` for scope `Node`, a file of its own for `Cluster`. For `Cluster` also `$sockets` in `deployment.yaml` and the condition in `NOTES.txt` |
 | `charts/kur8io/templates/policy.yaml` | The policy packs list the plugin; all but `observe` list its actions too, or they could not propose them |
 | `charts/kur8io/rules/<domain>/` | Checks and runbooks |
+| `pkg/catalog/plugins.go` | Its probes, results and actions; then `make reference`. A test compares it with the plugin |
 | `internal/controller/` | `policy_pack_test.go`, and a test of the rules like `cnpg_rules_test.go` |
 | `test/fault/` | A test that breaks the real thing. No rule goes in without one |
 | `docs/<domain>/`, `README.md`, `CHANGELOG.md` | The page of the rules, the plugin table, the entry |
