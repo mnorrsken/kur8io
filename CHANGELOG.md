@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-24
+
+> The new fault tests pass on kind (`make test-fault-platform`), with some waiting times shortened. The other fault-injection suites were **not run** for this release.
+>
+> The domains `gitops` and `backup` are new: a Policy that does not name them gives them its `defaultMode`.
+
 ### Added
 - **Argo CD (new domain `gitops`)** — a pod that hangs is restarted (low risk), and so is an application controller that looks healthy but does nothing while a refresh, a sync or a new application waits for it. Reported: Argo CD that cannot start, applications of the infrastructure namespaces that cannot sync, and one incident when most applications cannot be loaded.
 - **Backups (new domain `backup`)** — reports K8up and Velero schedules whose newest backup failed or that made no backup for too long, failed K8up checks and prunes, Velero storage that is not available, and operators that cannot start. Nothing is repaired.
