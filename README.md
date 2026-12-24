@@ -270,6 +270,7 @@ kubectl get policy.kur8io.nlforge.se cluster -o jsonpath='{.status.domains}'
 | `soakPeriod` | `168h` | Time in `suggest` before `enforce` counts; `0s` turns it off |
 | `autoApprove` | none | High-risk runbooks that run without approval in a domain in `enforce`; `"*"` means all of them |
 | `settlePeriod` | `5m` | How long a node counts as in maintenance after it is Ready again |
+| `incidentRetention` | `720h` | How long a [resolved incident](#read-an-incident) is kept; `0s` keeps all, else at least `168h` |
 | `paused` | `false` | Stops all actions; incidents are still recorded |
 | `rateLimits.maxActionsPerHour` | `6` | Repairs started per hour in the whole cluster (at most 100) |
 | `rateLimits.backoffBase`, `backoffMax` | `1m`, `1h` | Wait after a failed repair on a target; doubles each time |
@@ -370,6 +371,11 @@ kubectl get incident.kur8io.nlforge.se <name> -o yaml
 `status.evidence` holds what the check saw. An Undiagnosed incident also has
 `status.bundle`: the object's state, its last Events and the runbooks that were
 considered. Text that looks like a secret is removed from both.
+
+A resolved incident is deleted, with its remediations, 30 days after it was
+resolved or the fault was last seen (`incidentRetention` in the
+[Policy](#all-settings)). Open and `Undiagnosed` incidents are never deleted. If
+the fault comes back later, a new incident is opened.
 
 ### Approve a repair
 

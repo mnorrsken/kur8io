@@ -21,6 +21,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clocktesting "k8s.io/utils/clock/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -275,6 +276,104 @@ var _ = Describe("Incident Controller", func() {
 		inc := faultyIncident(ctx, "inc-cleared", "cleared-check", testT0)
 		observe(ctx, inc, false, testT0)
 		Expect(reconcileIncident(inc).Status.Phase).To(Equal(kur8iov1alpha1.IncidentResolved))
+	})
+
+	Context("with old resolved incidents", func() {
+		const day = 24 * time.Hour
+		// resolvedIncident is an incident that was resolved at testT0.
+		resolvedIncident := func(name string) *kur8iov1alpha1.Incident {
+			GinkgoHelper()
+			inc := faultyIncident(ctx, name, "old-check", testT0)
+			observe(ctx, inc, false, testT0)
+			Expect(reconcileIncident(inc).Status.Phase).To(Equal(kur8iov1alpha1.IncidentResolved))
+			return inc
+		}
+		// at reconciles the incident that long after testT0. It returns when
+		// the incident comes back and whether it is still there.
+		at := func(inc *kur8iov1alpha1.Incident, d time.Duration) (time.Duration, bool) {
+			GinkgoHelper()
+			clk.SetTime(testT0.Add(d))
+			res, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(inc)})
+			Expect(err).NotTo(HaveOccurred())
+			err = k8sClient.Get(ctx, client.ObjectKeyFromObject(inc), inc)
+			Expect(client.IgnoreNotFound(err)).NotTo(HaveOccurred())
+			return res.RequeueAfter, err == nil
+		}
+
+		It("deletes one after 30 days without a Policy, and not before", func() {
+			inc := resolvedIncident("inc-old")
+			after, there := at(inc, 30*day-time.Minute)
+			Expect(there).To(BeTrue())
+			Expect(after).To(Equal(time.Minute))
+			_, there = at(inc, 30*day)
+			Expect(there).To(BeFalse())
+		})
+
+		It("follows the Policy, and keeps all with 0s", func() {
+			pol := withPolicy(ctx, kur8iov1alpha1.ModeObserve)
+			Expect(pol.Spec.IncidentRetention.Duration).To(Equal(DefaultIncidentRetention))
+			inc := resolvedIncident("inc-old-policy")
+
+			pol.Spec.IncidentRetention = &metav1.Duration{}
+			Expect(k8sClient.Update(ctx, pol)).To(Succeed())
+			after, there := at(inc, 365*day)
+			Expect(there).To(BeTrue())
+			Expect(after).To(BeZero())
+
+			pol.Spec.IncidentRetention = &metav1.Duration{Duration: 7 * day}
+			Expect(k8sClient.Update(ctx, pol)).To(Succeed())
+			Expect(r.policyIncidents(ctx, pol)).To(ContainElement(
+				reconcile.Request{NamespacedName: client.ObjectKeyFromObject(inc)}))
+			_, there = at(inc, 7*day-time.Second)
+			Expect(there).To(BeTrue())
+			_, there = at(inc, 7*day)
+			Expect(there).To(BeFalse())
+		})
+
+		It("counts from when the fault was last seen", func() {
+			inc := resolvedIncident("inc-old-seen")
+			// Seen again for less than the check's for: the phase stays.
+			observe(ctx, inc, true, testT0.Add(10*day))
+			observe(ctx, inc, false, testT0.Add(10*day))
+			after, there := at(inc, 30*day)
+			Expect(there).To(BeTrue())
+			Expect(after).To(Equal(10 * day))
+		})
+
+		It("never deletes an incident that is not over", func() {
+			undiagnosed := reconcileIncident(faultyIncident(ctx, "inc-old-open", "old-check", testT0))
+			Expect(undiagnosed.Status.Phase).To(Equal(kur8iov1alpha1.IncidentUndiagnosed))
+			_, there := at(undiagnosed, 365*day)
+			Expect(there).To(BeTrue())
+
+			clk.SetTime(testT0)
+			back := resolvedIncident("inc-old-back")
+			observe(ctx, back, true, testT0.Add(365*day))
+			_, there = at(back, 365*day)
+			Expect(there).To(BeTrue())
+			Expect(back.Status.Phase).NotTo(Equal(kur8iov1alpha1.IncidentResolved))
+		})
+
+		It("waits until the notices are sent", func() {
+			inc := resolvedIncident("inc-old-notice")
+			inc.Status.Notification = &kur8iov1alpha1.NotificationStatus{Since: metav1.NewTime(testT0)}
+			Expect(k8sClient.Status().Update(ctx, inc)).To(Succeed())
+			_, there := at(inc, 365*day)
+			Expect(there).To(BeTrue())
+			inc.Status.Notification = nil
+			Expect(k8sClient.Status().Update(ctx, inc)).To(Succeed())
+			_, there = at(inc, 365*day)
+			Expect(there).To(BeFalse())
+		})
+
+		It("does not delete one whose fault came back unseen by the cache", func() {
+			inc := resolvedIncident("inc-old-race")
+			stale := inc.DeepCopy()
+			observe(ctx, inc, true, testT0.Add(31*day))
+			_, err := r.expire(ctx, stale, testT0.Add(31*day))
+			Expect(apierrors.IsConflict(err)).To(BeTrue())
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(inc), inc)).To(Succeed())
+		})
 	})
 
 	Context("without the node agent", func() {

@@ -170,6 +170,16 @@ type PolicySpec struct {
 	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('0s') && duration(self) <= duration('1h')",message="settlePeriod must be between 0s and 1h"
 	SettlePeriod *metav1.Duration `json:"settlePeriod,omitempty"`
 
+	// incidentRetention is how long a resolved incident is kept, counted from
+	// when it was resolved or the fault was last seen, whichever is later.
+	// Then it is deleted with its remediations. Open and Undiagnosed incidents
+	// are never deleted. 0s keeps all. The least is 168h, the longest cooldown
+	// and backoff: both are counted from the remediations.
+	// +optional
+	// +kubebuilder:default="720h"
+	// +kubebuilder:validation:XValidation:rule="duration(self) == duration('0s') || duration(self) >= duration('168h')",message="incidentRetention must be 0s or at least 168h"
+	IncidentRetention *metav1.Duration `json:"incidentRetention,omitempty"`
+
 	// paused stops all actions in the cluster. Incidents are still recorded.
 	// +optional
 	Paused bool `json:"paused,omitempty"`

@@ -159,6 +159,18 @@ spec:
                     type: object
                     x-kubernetes-map-type: atomic
                 type: object
+              incidentRetention:
+                default: 720h
+                description: |-
+                  incidentRetention is how long a resolved incident is kept, counted from
+                  when it was resolved or the fault was last seen, whichever is later.
+                  Then it is deleted with its remediations. Open and Undiagnosed incidents
+                  are never deleted. 0s keeps all. The least is 168h, the longest cooldown
+                  and backoff: both are counted from the remediations.
+                type: string
+                x-kubernetes-validations:
+                - message: incidentRetention must be 0s or at least 168h
+                  rule: duration(self) == duration('0s') || duration(self) >= duration('168h')
               infraNamespaces:
                 description: |-
                   infraNamespaces are namespaces with infrastructure workloads, such as

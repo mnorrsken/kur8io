@@ -278,6 +278,11 @@ var _ = Describe("CRD validation", func() {
 			p.Name = otherName
 			return p
 		}(), "the Policy must be named cluster"),
+		Entry("policy: incidentRetention shorter than the longest cooldown", func() client.Object {
+			p := validPolicy()
+			p.Spec.IncidentRetention = &metav1.Duration{Duration: 167 * time.Hour}
+			return p
+		}(), "incidentRetention must be 0s or at least 168h"),
 		Entry("policy: bad plugin name", func() client.Object {
 			p := validPolicy()
 			p.Spec.Plugins = []kur8iov1alpha1.PluginPolicy{{Name: "Cilium_1"}}

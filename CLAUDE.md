@@ -107,6 +107,8 @@ bounded, redacted evidence bundle and a notification; then a human acts.
   the OVN database; the OVN plugin sends that database only `select`. Agents
   test the node network to each other (one host port, no new pods). BGP: restart a node's routing pod only when it has no
   session left and other nodes do. Stale conntrack entries: UDP to a gone pod only, low risk.
+- Resolved incidents are deleted with their remediations after 30 days (Policy `incidentRetention`, at least 7 days
+  because cooldown and backoff count from them); open and `Undiagnosed` ones never.
 - Capacity: unused images go automatically only after 24h without a container, largest first, until the
   disk is below 65%. Requests, limits, quotas and PDBs are never changed: the incident shows a proposed
   value. Infrastructure namespaces are a Policy list (default `kube-system` and Kuratio's own).

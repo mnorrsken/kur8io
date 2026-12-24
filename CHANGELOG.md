@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+- **Old resolved incidents are deleted** — 30 days after an incident was resolved, or its fault was last seen, it is deleted with its remediations. Until now they stayed forever. The new Policy field `incidentRetention` changes the time (at least `168h`); `0s` keeps all. Without a Policy it is 30 days too. Open and `Undiagnosed` incidents are never deleted. **The first start after the upgrade deletes the resolved incidents that are already older**; to keep them, apply the CRDs and set `incidentRetention: 0s` before the upgrade.
+
+### Changed
+- **The controller may delete Incidents.**
+
 ## [0.10.2] - 2026-12-24
 
 > The full fault-injection suites were **not run** for this release. The tests of the broken webhooks and of the NetworkPolicies that block DNS pass on kind.

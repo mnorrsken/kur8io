@@ -35,6 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
@@ -54,6 +55,10 @@ const (
 	// Undiagnosed.
 	DefaultMaxReopens = 3
 )
+
+// DefaultIncidentRetention is how long a resolved incident is kept without a
+// Policy that says otherwise.
+const DefaultIncidentRetention = 30 * 24 * time.Hour
 
 // LabelIncident is set on Remediations the controller creates.
 const LabelIncident = "kur8io.nlforge.se/incident"
@@ -82,7 +87,7 @@ type IncidentReconciler struct {
 	NoAgent bool
 }
 
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=incidents,verbs=get;list;watch;create
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=incidents,verbs=get;list;watch;create;delete
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=checks,verbs=get;list;watch
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=incidents/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=remediations,verbs=get;list;watch;create
@@ -103,7 +108,7 @@ func (r *IncidentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return ctrl.Result{}, err
 	}
 	if equality.Semantic.DeepEqual(base.Status, inc.Status) {
-		return ctrl.Result{}, nil
+		return r.expire(ctx, &inc, now)
 	}
 	// The optimistic lock makes this fail, and retry, if a check wrote an
 	// observation in between.
@@ -114,6 +119,47 @@ func (r *IncidentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return ctrl.Result{}, err
 	}
 	r.recordPhase(base, &inc)
+	return ctrl.Result{}, nil
+}
+
+// expire deletes an incident that has been resolved for the Policy's
+// incidentRetention; the garbage collector then deletes its remediations. An
+// incident that is not that old yet comes back when it is. One whose notices
+// are not all sent waits for the NotificationReconciler, which clears them.
+func (r *IncidentReconciler) expire(ctx context.Context, inc *kur8iov1alpha1.Incident, now time.Time) (ctrl.Result, error) {
+	st := &inc.Status
+	if st.Phase != kur8iov1alpha1.IncidentResolved || st.FaultPresent || st.Notification != nil ||
+		!inc.DeletionTimestamp.IsZero() {
+		return ctrl.Result{}, nil
+	}
+	policy, err := getPolicy(ctx, r.Client)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	keep := DefaultIncidentRetention
+	if policy != nil && policy.Spec.IncidentRetention != nil {
+		keep = policy.Spec.IncidentRetention.Duration
+	}
+	if keep <= 0 {
+		return ctrl.Result{}, nil
+	}
+	since := lastChange(st)
+	if t := st.LastSeenTime; t != nil && t.After(since) {
+		since = t.Time
+	}
+	if since.IsZero() {
+		since = inc.CreationTimestamp.Time
+	}
+	if left := since.Add(keep).Sub(now); left > 0 {
+		return ctrl.Result{RequeueAfter: left}, nil
+	}
+	// The resourceVersion makes this fail, and retry, if a check saw the
+	// fault again in between.
+	err = r.Delete(ctx, inc, client.Preconditions{UID: &inc.UID, ResourceVersion: &inc.ResourceVersion})
+	if client.IgnoreNotFound(err) != nil {
+		return ctrl.Result{}, fmt.Errorf("deleting old incident %s: %w", inc.Name, err)
+	}
+	logf.FromContext(ctx).Info("deleted a resolved incident past its retention", "resolvedSince", since)
 	return ctrl.Result{}, nil
 }
 
@@ -520,25 +566,26 @@ func getPolicy(ctx context.Context, c client.Reader) (*kur8iov1alpha1.Policy, er
 
 // SetupWithManager sets up the controller with the Manager. Incidents are
 // reconciled on every change, status included, because the check writes the
-// observations to status. A Policy change requeues all incidents, so a
-// domain moved out of observe gets its remediations.
+// observations to status. A Policy change requeues the diagnosed incidents, so
+// a domain moved out of observe gets its remediations, and the resolved ones,
+// for a new incidentRetention.
 func (r *IncidentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&kur8iov1alpha1.Incident{}).
 		Owns(&kur8iov1alpha1.Remediation{}).
-		Watches(&kur8iov1alpha1.Policy{}, handler.EnqueueRequestsFromMapFunc(r.allIncidents)).
+		Watches(&kur8iov1alpha1.Policy{}, handler.EnqueueRequestsFromMapFunc(r.policyIncidents)).
 		Named("incident").
 		Complete(r)
 }
 
-func (r *IncidentReconciler) allIncidents(ctx context.Context, _ client.Object) []reconcile.Request {
+func (r *IncidentReconciler) policyIncidents(ctx context.Context, _ client.Object) []reconcile.Request {
 	var list kur8iov1alpha1.IncidentList
 	if err := r.List(ctx, &list); err != nil {
 		return nil
 	}
 	reqs := make([]reconcile.Request, 0, len(list.Items))
 	for _, inc := range list.Items {
-		if inc.Status.Phase == kur8iov1alpha1.IncidentDiagnosed {
+		if p := inc.Status.Phase; p == kur8iov1alpha1.IncidentDiagnosed || p == kur8iov1alpha1.IncidentResolved {
 			reqs = append(reqs, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&inc)})
 		}
 	}

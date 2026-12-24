@@ -1082,6 +1082,11 @@ func (in *PolicySpec) DeepCopyInto(out *PolicySpec) {
 		*out = new(v1.Duration)
 		**out = **in
 	}
+	if in.IncidentRetention != nil {
+		in, out := &in.IncidentRetention, &out.IncidentRetention
+		*out = new(v1.Duration)
+		**out = **in
+	}
 	out.RateLimits = in.RateLimits
 	if in.MaintenanceWindows != nil {
 		in, out := &in.MaintenanceWindows, &out.MaintenanceWindows

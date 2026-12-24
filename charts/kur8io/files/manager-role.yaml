@@ -215,8 +215,10 @@ rules:
   - kur8io.nlforge.se
   resources:
   - incidents
+  - remediations
   verbs:
   - create
+  - delete
   - get
   - list
   - watch
@@ -226,16 +228,6 @@ rules:
   - incidents/finalizers
   verbs:
   - update
-- apiGroups:
-  - kur8io.nlforge.se
-  resources:
-  - remediations
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - watch
 - apiGroups:
   - metallb.io
   resources:
