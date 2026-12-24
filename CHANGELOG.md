@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
-> The full fault-injection suites were **not run** for this release.
+## [0.10.2] - 2026-12-24
+
+> The full fault-injection suites were **not run** for this release. The tests of the broken webhooks and of the NetworkPolicies that block DNS pass on kind.
 
 ### Fixed
 - **Incidents without evidence about their target** — the evidence bundle had the error `check … does not say which API group … is in` in place of the target. This was so for CustomResourceDefinitions with a broken conversion webhook, for NetworkPolicies and (Baseline)AdminNetworkPolicies that block DNS or the API, for volume claims that fill up or are not provisioned, and for the targets of the Ceph and CloudNativePG plugins. Targets that are not API objects, such as a pool in Ceph, no longer give this error.
