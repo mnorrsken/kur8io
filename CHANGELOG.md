@@ -2,7 +2,11 @@
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-25
+
 > **Apply the CRDs before the upgrade**: the built-in checks use the new field `severity`.
+>
+> One fault test ran on kind, to see the severity on real incidents. The fault-injection suites were **not run** for this release; no condition of a check changed.
 >
 > **Alertmanager:** a route or silence for `alertname = KuratioUndiagnosed`, `KuratioRemediationHeld` or `severity = warning` no longer matches all alerts of Kuratio. Use `alertname =~ "Kuratio.*"`.
 
