@@ -44,6 +44,28 @@ const (
 	RiskHigh Risk = "high"
 )
 
+// Severity says how bad a fault is. It tells humans what to look at first and
+// changes nothing about what Kuratio may do.
+// +kubebuilder:validation:Enum=critical;warning;info
+type Severity string
+
+const (
+	// SeverityCritical: something is down now, or data is at risk.
+	SeverityCritical Severity = "critical"
+	// SeverityWarning: it works, but with less safety, or will break soon.
+	SeverityWarning Severity = "warning"
+	// SeverityInfo: good to know, no hurry.
+	SeverityInfo Severity = "info"
+)
+
+// OrDefault returns s, or warning for objects from before the field existed.
+func (s Severity) OrDefault() Severity {
+	if s == "" {
+		return SeverityWarning
+	}
+	return s
+}
+
 // CELExpression is a CEL expression. The controller compiles it and reports
 // compile errors in the owning object's Ready condition.
 // +kubebuilder:validation:MinLength=1

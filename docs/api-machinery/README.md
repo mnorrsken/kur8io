@@ -5,12 +5,12 @@ aggregated APIs, and namespaces that cannot be deleted.
 
 ## Checks
 
-| Check | Fault | For | Then |
-| --- | --- | --- | --- |
-| `api-machinery-webhook-failing-closed` | The API server cannot call a webhook, and that blocks creates | 2m | `api-machinery-restart-webhook-pods`. No endpoints, or called by URL: report |
-| `api-machinery-webhook-broken` | Any webhook that cannot work: its Service or its pods are gone, it does not answer, or its certificate is wrong | 10m | report |
-| `api-machinery-apiservice-unavailable` | An aggregated API, such as metrics-server, is not available | 2m | Its pods do not answer: `api-machinery-restart-apiservice-pods`. Else: report |
-| `api-machinery-namespace-stuck-terminating` | A namespace has been in `Terminating` for 5 minutes | 5m | report |
+| Check | Severity | Fault | For | Then |
+| --- | --- | --- | --- | --- |
+| `api-machinery-webhook-failing-closed` | critical | The API server cannot call a webhook, and that blocks creates | 2m | `api-machinery-restart-webhook-pods`. No endpoints, or called by URL: report |
+| `api-machinery-webhook-broken` | warning | Any webhook that cannot work: its Service or its pods are gone, it does not answer, or its certificate is wrong | 10m | report |
+| `api-machinery-apiservice-unavailable` | warning | An aggregated API, such as metrics-server, is not available | 2m | Its pods do not answer: `api-machinery-restart-apiservice-pods`. Else: report |
+| `api-machinery-namespace-stuck-terminating` | info | A namespace has been in `Terminating` for 5 minutes | 5m | report |
 
 ## Runbooks
 

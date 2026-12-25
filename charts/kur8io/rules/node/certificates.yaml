@@ -27,6 +27,7 @@ metadata:
   name: node-certificates-expiring
 spec:
   domain: node
+  severity: warning
   # Certificates change rarely, but verification waits for the next run.
   interval: 10m
   source:

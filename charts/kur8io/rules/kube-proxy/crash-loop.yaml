@@ -22,6 +22,7 @@ metadata:
   name: kube-proxy-crash-loop
 spec:
   domain: kube-proxy
+  severity: warning
   interval: 30s
   for: 5m
   source:

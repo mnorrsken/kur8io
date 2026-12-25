@@ -7,13 +7,13 @@ Application or what one installs.
 
 ## Checks
 
-| Check | Fault | For | Then |
-| --- | --- | --- | --- |
-| `gitops-argocd-not-ready` | A pod of the application controller, the repo server or the API server runs but is not ready | 5m | `gitops-restart-argocd-pod` |
-| `gitops-argocd-controller-stuck` | The controller is ready, but has compared nothing for 15 minutes while something waits for it | 5m | `gitops-restart-argocd-controller` |
-| `gitops-argocd-cannot-start` | A pod of Argo CD crashes again and again, or never starts | 10m | report |
-| `gitops-argocd-cannot-load` | More than half of the applications, and at least two, cannot be compared | 10m | report |
-| `gitops-app-cannot-sync` | An infrastructure application has an error, its last sync failed, or a sync runs for more than an hour | 15m | report |
+| Check | Severity | Fault | For | Then |
+| --- | --- | --- | --- | --- |
+| `gitops-argocd-not-ready` | warning | A pod of the application controller, the repo server or the API server runs but is not ready | 5m | `gitops-restart-argocd-pod` |
+| `gitops-argocd-controller-stuck` | warning | The controller is ready, but has compared nothing for 15 minutes while something waits for it | 5m | `gitops-restart-argocd-controller` |
+| `gitops-argocd-cannot-start` | warning | A pod of Argo CD crashes again and again, or never starts | 10m | report |
+| `gitops-argocd-cannot-load` | warning | More than half of the applications, and at least two, cannot be compared | 10m | report |
+| `gitops-app-cannot-sync` | warning | An infrastructure application has an error, its last sync failed, or a sync runs for more than an hour | 15m | report |
 
 ## Runbooks
 

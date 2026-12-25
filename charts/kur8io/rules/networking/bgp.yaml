@@ -27,6 +27,7 @@ metadata:
   name: networking-bgp-node-lost-sessions
 spec:
   domain: networking
+  severity: warning
   interval: 30s
   for: 5m
   source:
@@ -86,6 +87,7 @@ metadata:
   name: networking-bgp-router-down
 spec:
   domain: networking
+  severity: critical
   interval: 1m
   for: 5m
   source:
@@ -117,6 +119,7 @@ metadata:
   name: networking-frr-config-not-applied
 spec:
   domain: networking
+  severity: warning
   interval: 1m
   for: 5m
   source:

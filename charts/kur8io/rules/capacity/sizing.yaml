@@ -19,6 +19,7 @@ metadata:
   name: capacity-infra-oom-killed
 spec:
   domain: capacity
+  severity: warning
   interval: 1m
   source:
     type: Kubernetes
@@ -57,6 +58,7 @@ metadata:
   name: capacity-infra-cpu-throttled
 spec:
   domain: capacity
+  severity: info
   interval: 5m
   for: 15m
   source:

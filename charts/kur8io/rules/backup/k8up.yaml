@@ -23,6 +23,7 @@ metadata:
   name: backup-k8up-failing
 spec:
   domain: backup
+  severity: warning
   interval: 1m
   for: 5m
   source:
@@ -74,6 +75,7 @@ metadata:
   name: backup-k8up-missing
 spec:
   domain: backup
+  severity: warning
   interval: 5m
   for: 10m
   source:
@@ -126,6 +128,7 @@ metadata:
   name: backup-operator-cannot-start
 spec:
   domain: backup
+  severity: warning
   interval: 30s
   for: 10m
   source:

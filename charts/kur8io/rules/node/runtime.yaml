@@ -19,6 +19,7 @@ metadata:
   name: node-container-runtime
 spec:
   domain: node
+  severity: critical
   interval: 15s
   # The runtime is briefly busy during large image pulls and garbage
   # collection; a minute of no answer is not that.

@@ -14,13 +14,13 @@ faults are reported, not repaired.
 
 ## Checks
 
-| Check | Fault | For | Then |
-| --- | --- | --- | --- |
-| `node-network-not-ready` | The node is not Ready because of `NetworkReady=false` | 2m | See [which repair](#which-repair) |
-| `node-network-unavailable` | The node's condition `NetworkUnavailable` is True | 2m | See [which repair](#which-repair) |
-| `cni-pod-sandbox-failing` | A pod gets no network ("Failed to create pod sandbox") | 5m | `cni-recreate-stuck-pod` |
-| `cni-host-local-stale` | Pod addresses are held by containers that are gone | 2m | `cni-release-stale-ips` |
-| `cni-host-local-exhausted` | 95% of a node's pod addresses are in use | 5m | report |
+| Check | Severity | Fault | For | Then |
+| --- | --- | --- | --- | --- |
+| `node-network-not-ready` | critical | The node is not Ready because of `NetworkReady=false` | 2m | See [which repair](#which-repair) |
+| `node-network-unavailable` | critical | The node's condition `NetworkUnavailable` is True | 2m | See [which repair](#which-repair) |
+| `cni-pod-sandbox-failing` | warning | A pod gets no network ("Failed to create pod sandbox") | 5m | `cni-recreate-stuck-pod` |
+| `cni-host-local-stale` | warning | Pod addresses are held by containers that are gone | 2m | `cni-release-stale-ips` |
+| `cni-host-local-exhausted` | warning | 95% of a node's pod addresses are in use | 5m | report |
 
 ## Runbooks
 

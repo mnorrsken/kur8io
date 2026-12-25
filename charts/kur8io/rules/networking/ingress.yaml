@@ -23,6 +23,7 @@ metadata:
   name: networking-ingress-controller-not-ready
 spec:
   domain: networking
+  severity: warning
   interval: 30s
   for: 3m
   source:
@@ -72,6 +73,7 @@ metadata:
   name: networking-openshift-router-not-ready
 spec:
   domain: networking
+  severity: warning
   interval: 30s
   for: 3m
   source:
@@ -102,6 +104,7 @@ metadata:
   name: networking-openshift-route-not-admitted
 spec:
   domain: networking
+  severity: warning
   interval: 1m
   for: 5m
   source:
@@ -129,6 +132,7 @@ metadata:
   name: networking-gateway-not-programmed
 spec:
   domain: networking
+  severity: warning
   interval: 1m
   for: 5m
   source:
@@ -165,6 +169,7 @@ metadata:
   name: networking-route-not-programmed
 spec:
   domain: networking
+  severity: warning
   interval: 1m
   for: 5m
   source:
@@ -190,6 +195,7 @@ metadata:
   name: networking-certificate-not-renewed
 spec:
   domain: networking
+  severity: warning
   interval: 5m
   # An ACME issuer can take a while, with DNS in particular.
   for: 30m

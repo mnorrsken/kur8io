@@ -34,6 +34,7 @@ metadata:
   name: storage-csi-driver-pod-not-ready
 spec:
   domain: storage
+  severity: warning
   interval: 1m
   source:
     type: Kubernetes
@@ -92,6 +93,7 @@ metadata:
   name: storage-csi-driver-pod-crash-looping
 spec:
   domain: storage
+  severity: warning
   interval: 1m
   for: 5m
   source:
@@ -157,6 +159,7 @@ metadata:
   name: storage-csi-driver-not-registered
 spec:
   domain: storage
+  severity: warning
   interval: 1m
   for: 5m
   source:

@@ -21,6 +21,7 @@ metadata:
   name: node-kubelet-pleg-unhealthy
 spec:
   domain: node
+  severity: critical
   interval: 30s
   # The kubelet already waited 3 minutes.
   for: 1m

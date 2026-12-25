@@ -40,6 +40,7 @@ metadata:
   name: cni-ovn-node-health
 spec:
   domain: cni
+  severity: warning
   interval: 30s
   # The metrics are up to 30 seconds old, and a new ovnkube-node needs a
   # minute or two before they are all good.
@@ -93,6 +94,7 @@ metadata:
   name: cni-ovn-node-not-ready
 spec:
   domain: cni
+  severity: warning
   interval: 30s
   # Longer than cni-ovn-node-health, which knows more about the same fault.
   for: 5m
@@ -157,6 +159,7 @@ metadata:
   name: cni-ovn-ports-out-of-sync
 spec:
   domain: cni
+  severity: warning
   interval: 2m
   for: 5m
   source:
@@ -205,6 +208,7 @@ metadata:
   name: cni-ovn-control-plane-no-leader
 spec:
   domain: cni
+  severity: warning
   interval: 30s
   for: 1m
   source:
@@ -257,6 +261,7 @@ metadata:
   name: cni-ovn-vswitchd-down
 spec:
   domain: cni
+  severity: critical
   interval: 30s
   for: 1m
   source:
@@ -277,6 +282,7 @@ metadata:
   name: cni-ovn-ovsdb-down
 spec:
   domain: cni
+  severity: critical
   interval: 30s
   for: 1m
   source:

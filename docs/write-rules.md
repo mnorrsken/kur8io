@@ -88,6 +88,7 @@ kubectl get remediations.kur8io.nlforge.se
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `domain` | **required** | The group whose mode in the Policy counts |
+| `severity` | `warning` | How bad the fault is: `critical`, `warning` or `info`, see [the README](../README.md#read-an-incident). For humans only: it does not change what Kuratio may do |
 | `source` | **required** | Where to look: [sources](reference/sources.md) |
 | `faultWhen` | **required** | An expression that is true when there is a fault |
 | `interval` | `30s` | Time between two runs, 5s to 24h |
@@ -112,6 +113,9 @@ depends on the [source](reference/sources.md#variables).
 itself, and each faulty one gets its own incident. With `aggregate` it looks at all of
 them together and makes one incident. A probe makes one for each node, or one for each
 target that it names.
+
+**One severity for each check.** If a fault can be harmless or bad, such as one of three
+replicas down or all of them, write two checks.
 
 **Choose `for`** longer than the time in which the fault normally goes away by itself, such
 as a restart or an upgrade.

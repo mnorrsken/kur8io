@@ -13,26 +13,26 @@ the redundancy of a storage backend that is degraded.**
 
 ## Checks
 
-| Check | Fault | For | Then |
-| --- | --- | --- | --- |
-| `storage-csi-driver-pod-not-ready` | A CSI driver pod has not been ready for 5 minutes | - | `storage-restart-csi-driver-pod` |
-| `storage-csi-driver-pod-crash-looping` | A CSI driver pod is in a crash loop | 5m | report |
-| `storage-csi-driver-not-registered` | A pod's volume cannot mount: its driver is missing on the node | 5m | report |
-| `storage-pvc-waiting-for-provisioner` | A claim has waited 10 minutes, and the provisioner says nothing | - | `storage-restart-provisioner` |
-| `storage-pvc-provisioning-failed` | The provisioner answers with an error | 10m | report |
-| `storage-attach-failing` | A volume does not attach to the pod's node | 10m | report |
-| `storage-volumeattachment-node-gone` | A volume is still attached to a node that no longer exists | 10m | `storage-delete-stale-volumeattachment` |
-| `storage-volumeattachment-detach-stuck` | A volume has been detaching for 10 minutes | - | report |
-| `storage-mount-failing` | A pod's volume does not mount | 10m | `storage-recreate-pod-mount-failed` |
-| `storage-volume-filesystem-error` | A volume's filesystem failed | - | report |
-| `storage-pvc-stuck-terminating` | A claim has been terminating for an hour | - | report |
-| `storage-pv-stuck-terminating` | A volume has been terminating for an hour | - | report |
-| `storage-pv-delete-failing` | A volume with the policy `Delete` is still there, but its claim is gone | 30m | report |
-| `storage-volume-nearly-full` | A claim is nearly full, or will be within a day | 5m | `storage-expand-pvc` or `storage-expand-pvc-past-cap` |
-| `storage-ceph-health` | Ceph says `HEALTH_ERR` or `HEALTH_WARN` | 10m | report |
-| `storage-ceph-daemon-down` | An OSD or a monitor is down | 5m | Crashed and safe: `storage-ceph-restart-daemon`. Else: report |
-| `storage-ceph-pool-near-full` | A pool is 80% full | 10m | report |
-| `storage-ceph-pgs-stuck` | Placement groups do not serve, or have too few copies | 15m | report |
+| Check | Severity | Fault | For | Then |
+| --- | --- | --- | --- | --- |
+| `storage-csi-driver-pod-not-ready` | warning | A CSI driver pod has not been ready for 5 minutes | - | `storage-restart-csi-driver-pod` |
+| `storage-csi-driver-pod-crash-looping` | warning | A CSI driver pod is in a crash loop | 5m | report |
+| `storage-csi-driver-not-registered` | warning | A pod's volume cannot mount: its driver is missing on the node | 5m | report |
+| `storage-pvc-waiting-for-provisioner` | warning | A claim has waited 10 minutes, and the provisioner says nothing | - | `storage-restart-provisioner` |
+| `storage-pvc-provisioning-failed` | warning | The provisioner answers with an error | 10m | report |
+| `storage-attach-failing` | warning | A volume does not attach to the pod's node | 10m | report |
+| `storage-volumeattachment-node-gone` | warning | A volume is still attached to a node that no longer exists | 10m | `storage-delete-stale-volumeattachment` |
+| `storage-volumeattachment-detach-stuck` | warning | A volume has been detaching for 10 minutes | - | report |
+| `storage-mount-failing` | warning | A pod's volume does not mount | 10m | `storage-recreate-pod-mount-failed` |
+| `storage-volume-filesystem-error` | critical | A volume's filesystem failed | - | report |
+| `storage-pvc-stuck-terminating` | info | A claim has been terminating for an hour | - | report |
+| `storage-pv-stuck-terminating` | info | A volume has been terminating for an hour | - | report |
+| `storage-pv-delete-failing` | info | A volume with the policy `Delete` is still there, but its claim is gone | 30m | report |
+| `storage-volume-nearly-full` | warning | A claim is nearly full, or will be within a day | 5m | `storage-expand-pvc` or `storage-expand-pvc-past-cap` |
+| `storage-ceph-health` | warning | Ceph says `HEALTH_ERR` or `HEALTH_WARN` | 10m | report |
+| `storage-ceph-daemon-down` | warning | An OSD or a monitor is down | 5m | Crashed and safe: `storage-ceph-restart-daemon`. Else: report |
+| `storage-ceph-pool-near-full` | warning | A pool is 80% full | 10m | report |
+| `storage-ceph-pgs-stuck` | critical | Placement groups do not serve, or have too few copies | 15m | report |
 
 ## Runbooks
 

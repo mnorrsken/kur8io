@@ -16,6 +16,7 @@ metadata:
   name: node-kubelet-healthz
 spec:
   domain: node
+  severity: critical
   interval: 15s
   # One missed probe is not a fault: the kubelet is briefly slow during
   # image pulls and its own restarts.

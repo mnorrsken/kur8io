@@ -9,15 +9,15 @@ and never restores a backup.
 
 ## Checks
 
-| Check | Fault | For | Then |
-| --- | --- | --- | --- |
-| `database-cnpg-replica-broken` | A replica gets no data from the primary, and does not catch up | 10m | One of the runbooks below. Else: report |
-| `database-cnpg-no-primary` | The primary is missing or not ready, or a failover hangs | 5m | report |
-| `database-cnpg-blocked` | CloudNativePG says that it needs a human, such as for a full disk | 5m | report |
-| `database-cnpg-instances-missing` | Fewer instances are ready than wanted | 1h | report |
-| `database-cnpg-archiving-failing` | WAL files do not reach the backup store | 15m | report |
-| `database-cnpg-backup-failed` | The last backup failed | 5m | report |
-| `database-cnpg-operator-down` | The CloudNativePG operator does not run | 10m | report |
+| Check | Severity | Fault | For | Then |
+| --- | --- | --- | --- | --- |
+| `database-cnpg-replica-broken` | warning | A replica gets no data from the primary, and does not catch up | 10m | One of the runbooks below. Else: report |
+| `database-cnpg-no-primary` | critical | The primary is missing or not ready, or a failover hangs | 5m | report |
+| `database-cnpg-blocked` | critical | CloudNativePG says that it needs a human, such as for a full disk | 5m | report |
+| `database-cnpg-instances-missing` | warning | Fewer instances are ready than wanted | 1h | report |
+| `database-cnpg-archiving-failing` | warning | WAL files do not reach the backup store | 15m | report |
+| `database-cnpg-backup-failed` | warning | The last backup failed | 5m | report |
+| `database-cnpg-operator-down` | warning | The CloudNativePG operator does not run | 10m | report |
 
 ## Runbooks
 

@@ -124,6 +124,8 @@ bounded, redacted evidence bundle and a notification; then a human acts.
   Application's sources can hold passwords: never in evidence or bundle.
 - Kuratio watches itself (2026-12-25, domain `kuratio`): the core says that a check has no answer (condition `Answering`, probe
   `AgentChecks`), the plugin says why. A NetworkPolicy is only named, never changed. Only a hung plugin pod is restarted, low risk.
+- Severity (2026-12-25): `critical`, `warning` or `info` on each Check (built-in ones always say it), copied to the
+  incident and its notices. For humans only: the gate, modes, approvals and limits never read it.
 
 ## Open questions (do not decide these in code)
 

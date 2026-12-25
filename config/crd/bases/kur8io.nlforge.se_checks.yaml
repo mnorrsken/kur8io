@@ -18,6 +18,9 @@ spec:
     - jsonPath: .spec.domain
       name: Domain
       type: string
+    - jsonPath: .spec.severity
+      name: Severity
+      type: string
     - jsonPath: .spec.source.type
       name: Source
       type: string
@@ -121,6 +124,18 @@ spec:
                 x-kubernetes-validations:
                 - message: interval must be between 5s and 24h
                   rule: duration(self) >= duration('5s') && duration(self) <= duration('24h')
+              severity:
+                default: warning
+                description: |-
+                  severity says how bad the fault is: critical when something is down or
+                  data is at risk, warning when it works with less safety or will break
+                  soon, info when there is no hurry. It is copied to the incident and its
+                  notices, and changes nothing about what Kuratio may do.
+                enum:
+                - critical
+                - warning
+                - info
+                type: string
               source:
                 description: source of the observation.
                 properties:

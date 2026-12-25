@@ -15,6 +15,9 @@ spec:
   scope: Cluster
   versions:
   - additionalPrinterColumns:
+    - jsonPath: .status.severity
+      name: Severity
+      type: string
     - jsonPath: .spec.domain
       name: Domain
       type: string
@@ -419,6 +422,15 @@ spec:
               resolvedTime:
                 description: resolvedTime is when verification last passed.
                 format: date-time
+                type: string
+              severity:
+                description: |-
+                  severity of the check when it last saw the fault. Empty on an incident
+                  from before checks had one.
+                enum:
+                - critical
+                - warning
+                - info
                 type: string
               undiagnosedReason:
                 description: undiagnosedReason is set when phase is Undiagnosed.

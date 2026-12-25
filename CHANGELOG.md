@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+> **Apply the CRDs before the upgrade**: the built-in checks use the new field `severity`.
+>
+> **Alertmanager:** a route or silence for `alertname = KuratioUndiagnosed`, `KuratioRemediationHeld` or `severity = warning` no longer matches all alerts of Kuratio. Use `alertname =~ "Kuratio.*"`.
+
+### Added
+- **Severity** — each check has a `severity`: `critical` (something is down now, or data is at risk), `warning` (it works with less safety, or will break soon) or `info` (no hurry). It is on the incident, in `kubectl get incidents` and in the webhook's JSON. It changes nothing about what Kuratio may do. Your own checks are `warning` until you set it. An open incident gets it at the next run of its check.
+
+### Changed
+- **Alerts have the incident's severity**; it was always `warning`. The names of critical and info alerts end in `Critical` and `Info`, because the usual inhibition rules of Alertmanager would else mute all warnings while one critical alert fires.
+
 ## [0.15.0] - 2026-12-25
 
 > **Apply the CRDs before the upgrade**: a new rule uses a new node probe.

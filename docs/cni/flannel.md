@@ -5,10 +5,10 @@ Part of the domain [`cni`](README.md). Works for Flannel as a DaemonSet
 
 ## Checks
 
-| Check | Fault | For | Then |
-| --- | --- | --- | --- |
-| `cni-flannel-not-ready` | A Flannel pod runs but is not ready | 3m | `cni-restart-flannel-not-ready` |
-| `cni-flannel-backend` | Flannel's setup on the node is broken (needs the plugin) | 2m | `cni-restart-flannel-pod`, on k3s `cni-restart-k3s-agent` or `cni-restart-k3s-server`. MTU: report |
+| Check | Severity | Fault | For | Then |
+| --- | --- | --- | --- | --- |
+| `cni-flannel-not-ready` | warning | A Flannel pod runs but is not ready | 3m | `cni-restart-flannel-not-ready` |
+| `cni-flannel-backend` | critical | Flannel's setup on the node is broken (needs the plugin) | 2m | `cni-restart-flannel-pod`, on k3s `cni-restart-k3s-agent` or `cni-restart-k3s-server`. MTU: report |
 
 ## Runbooks
 

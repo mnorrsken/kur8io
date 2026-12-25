@@ -33,6 +33,7 @@ metadata:
   name: api-machinery-webhook-failing-closed
 spec:
   domain: api-machinery
+  severity: critical
   interval: 1m
   for: 2m
   source:
@@ -79,6 +80,7 @@ metadata:
   name: api-machinery-webhook-broken
 spec:
   domain: api-machinery
+  severity: warning
   interval: 5m
   for: 10m
   source:

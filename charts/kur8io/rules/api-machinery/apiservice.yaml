@@ -19,6 +19,7 @@ metadata:
   name: api-machinery-apiservice-unavailable
 spec:
   domain: api-machinery
+  severity: warning
   interval: 30s
   for: 2m
   source:

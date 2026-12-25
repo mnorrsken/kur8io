@@ -7,14 +7,14 @@ as if all is well. These checks tell you.
 
 ## Checks
 
-| Check | Fault | For | Then |
-| --- | --- | --- | --- |
-| `kuratio-check-no-answer` | A check that the controller runs has had no answer for 15 minutes, for all of its targets or for some | - | report |
-| `kuratio-agent-no-answer` | The same for checks that the node agent runs. One incident for each node | - | report |
-| `kuratio-plugin-down` | A plugin that the Policy lists runs nowhere, or not next to the controller, or does not answer. For 15 minutes | - | report |
-| `kuratio-plugin-hung` | A plugin's pod is ready, but the plugin does not answer. The pod is at least 30 minutes old | 5m | `kuratio-restart-plugin` |
-| `kuratio-pod-failing` | A pod of Kuratio cannot start, crashes again and again, or is not ready | 10m | report |
-| `kuratio-pods-missing` | A DaemonSet of Kuratio has fewer pods than it should | 15m | report |
+| Check | Severity | Fault | For | Then |
+| --- | --- | --- | --- | --- |
+| `kuratio-check-no-answer` | warning | A check that the controller runs has had no answer for 15 minutes, for all of its targets or for some | - | report |
+| `kuratio-agent-no-answer` | warning | The same for checks that the node agent runs. One incident for each node | - | report |
+| `kuratio-plugin-down` | warning | A plugin that the Policy lists runs nowhere, or not next to the controller, or does not answer. For 15 minutes | - | report |
+| `kuratio-plugin-hung` | warning | A plugin's pod is ready, but the plugin does not answer. The pod is at least 30 minutes old | 5m | `kuratio-restart-plugin` |
+| `kuratio-pod-failing` | warning | A pod of Kuratio cannot start, crashes again and again, or is not ready | 10m | report |
+| `kuratio-pods-missing` | warning | A DaemonSet of Kuratio has fewer pods than it should | 15m | report |
 
 ## Runbooks
 

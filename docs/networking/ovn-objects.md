@@ -6,15 +6,15 @@ The API server takes these objects, and then a node cannot put them to work. Onl
 says so. All are reported, with the node and the reason in the evidence `problems`. Kuratio
 changes nothing: the mistake is in the object.
 
-| Check | Object | Effect |
-| --- | --- | --- |
-| `networking-admin-policy-not-applied` | AdminNetworkPolicy | Not enforced. OVN takes priorities from 0 to 99 only |
-| `networking-baseline-policy-not-applied` | BaselineAdminNetworkPolicy | Not enforced |
-| `networking-egress-firewall-not-applied` | EgressFirewall | Not enforced as written |
-| `networking-egress-qos-not-applied` | EgressQoS | Packets are not marked as written |
-| `networking-external-route-not-applied` | AdminPolicyBasedExternalRoute | Traffic does not take the external gateway |
-| `networking-user-network-not-created` | UserDefinedNetwork | Its pods have no such network |
-| `networking-cluster-user-network-not-created` | ClusterUserDefinedNetwork | The same |
+| Check | Severity | Object | Effect |
+| --- | --- | --- | --- |
+| `networking-admin-policy-not-applied` | warning | AdminNetworkPolicy | Not enforced. OVN takes priorities from 0 to 99 only |
+| `networking-baseline-policy-not-applied` | warning | BaselineAdminNetworkPolicy | Not enforced |
+| `networking-egress-firewall-not-applied` | warning | EgressFirewall | Not enforced as written |
+| `networking-egress-qos-not-applied` | info | EgressQoS | Packets are not marked as written |
+| `networking-external-route-not-applied` | warning | AdminPolicyBasedExternalRoute | Traffic does not take the external gateway |
+| `networking-user-network-not-created` | warning | UserDefinedNetwork | Its pods have no such network |
+| `networking-cluster-user-network-not-created` | warning | ClusterUserDefinedNetwork | The same |
 
 A primary network needs the label `k8s.ovn.org/primary-user-defined-network` on the namespace,
 and OVN-Kubernetes lets you set it only when you create the namespace.

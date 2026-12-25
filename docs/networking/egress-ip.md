@@ -10,12 +10,12 @@ Nothing in the cluster fails, so nobody notices.
 
 ## Checks
 
-| Check | Fault | For | Then |
-| --- | --- | --- | --- |
-| `networking-egressip-not-assigned` | No node holds an address of the EgressIP (IPv4 and IPv6 count on their own) | 2m | report |
-| `networking-egressip-partly-assigned` | Some of its addresses are not held. The traffic uses the others | 5m | report |
-| `networking-egressip-not-applied` | The status says that it is assigned, but OVN on a node does not use it (needs the plugin) | 3m | `networking-restart-ovnkube-node-egressip` |
-| `networking-egress-service-no-node` | An EgressService has no node, so its pods leave with their node's address too | 3m | report |
+| Check | Severity | Fault | For | Then |
+| --- | --- | --- | --- | --- |
+| `networking-egressip-not-assigned` | warning | No node holds an address of the EgressIP (IPv4 and IPv6 count on their own) | 2m | report |
+| `networking-egressip-partly-assigned` | warning | Some of its addresses are not held. The traffic uses the others | 5m | report |
+| `networking-egressip-not-applied` | warning | The status says that it is assigned, but OVN on a node does not use it (needs the plugin) | 3m | `networking-restart-ovnkube-node-egressip` |
+| `networking-egress-service-no-node` | warning | An EgressService has no node, so its pods leave with their node's address too | 3m | report |
 
 ## Runbooks
 

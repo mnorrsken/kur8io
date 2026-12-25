@@ -24,6 +24,7 @@ metadata:
   name: capacity-node-pressure
 spec:
   domain: capacity
+  severity: warning
   interval: 1m
   for: 10m
   source:
@@ -46,6 +47,7 @@ metadata:
   name: capacity-eviction-storm
 spec:
   domain: capacity
+  severity: warning
   interval: 1m
   source:
     type: Kubernetes
@@ -79,6 +81,7 @@ metadata:
   name: capacity-failed-pods-left
 spec:
   domain: capacity
+  severity: info
   interval: 5m
   source:
     type: Kubernetes

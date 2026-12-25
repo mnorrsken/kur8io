@@ -17,6 +17,7 @@ metadata:
   name: cni-multus-not-answering
 spec:
   domain: cni
+  severity: warning
   interval: 30s
   for: 2m
   source:
@@ -60,6 +61,7 @@ metadata:
   name: cni-multus-attachment-refused
 spec:
   domain: cni
+  severity: warning
   interval: 1m
   for: 2m
   source:

@@ -5,13 +5,13 @@ CoreDNS in `kube-system`: the pods with the label `k8s-app=kube-dns`, and the Se
 
 ## Checks
 
-| Check | Fault | For | Then |
-| --- | --- | --- | --- |
-| `dns-coredns-not-answering` | A ready pod does not answer DNS queries | 1m | `dns-restart-coredns-not-answering`. Pod out of reach: report |
-| `dns-coredns-not-ready` | A pod runs but stays not ready | 3m | `dns-restart-coredns-pod` |
-| `dns-upstream-failing` | CoreDNS answers for the cluster, but not for names outside it | 2m | report |
-| `dns-coredns-crash-loop` | A pod is in a crash loop | 5m | report |
-| `dns-coredns-replicas-missing` | Fewer pods than the Deployment asks for, or it asks for 0 | 10m | report |
+| Check | Severity | Fault | For | Then |
+| --- | --- | --- | --- | --- |
+| `dns-coredns-not-answering` | critical | A ready pod does not answer DNS queries | 1m | `dns-restart-coredns-not-answering`. Pod out of reach: report |
+| `dns-coredns-not-ready` | warning | A pod runs but stays not ready | 3m | `dns-restart-coredns-pod` |
+| `dns-upstream-failing` | critical | CoreDNS answers for the cluster, but not for names outside it | 2m | report |
+| `dns-coredns-crash-loop` | warning | A pod is in a crash loop | 5m | report |
+| `dns-coredns-replicas-missing` | warning | Fewer pods than the Deployment asks for, or it asks for 0 | 10m | report |
 
 ## Runbooks
 

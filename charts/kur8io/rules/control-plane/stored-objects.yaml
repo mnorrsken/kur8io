@@ -21,6 +21,7 @@ metadata:
   name: control-plane-stored-objects-large
 spec:
   domain: control-plane
+  severity: warning
   interval: 5m
   for: 15m
   source:

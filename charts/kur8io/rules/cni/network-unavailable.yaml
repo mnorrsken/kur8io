@@ -19,6 +19,7 @@ metadata:
   name: node-network-unavailable
 spec:
   domain: cni
+  severity: critical
   interval: 30s
   for: 2m
   source:

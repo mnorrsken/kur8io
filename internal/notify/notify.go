@@ -41,7 +41,8 @@ const (
 )
 
 // Alert names: an Undiagnosed incident, and a remediation the safety gate
-// has held for too long.
+// has held for too long. An incident that is critical or info adds that to
+// the name, see alertName.
 const (
 	AlertName     = "KuratioUndiagnosed"
 	AlertNameHeld = "KuratioRemediationHeld"
@@ -76,6 +77,7 @@ type Payload struct {
 	Incident    string                         `json:"incident"`
 	Domain      string                         `json:"domain"`
 	Check       string                         `json:"check"`
+	Severity    kur8iov1alpha1.Severity        `json:"severity"`
 	Target      kur8iov1alpha1.Target          `json:"target"`
 	NodeName    string                         `json:"nodeName,omitempty"`
 	Phase       string                         `json:"phase"`
@@ -99,6 +101,7 @@ func NewPayload(n Notice) Payload {
 		Incident:    inc.Name,
 		Domain:      string(inc.Spec.Domain),
 		Check:       inc.Spec.CheckRef,
+		Severity:    st.Severity.OrDefault(),
 		Target:      inc.Spec.Target,
 		NodeName:    inc.Spec.NodeName,
 		Phase:       string(st.Phase),
@@ -140,13 +143,28 @@ type alert struct {
 	EndsAt      time.Time         `json:"endsAt"`
 }
 
+// alertName is base with the severity, unless that is warning. The usual
+// Alertmanager configuration (kube-prometheus) mutes a warning while a
+// critical alert with the same name fires, and an info while a warning does.
+// With one name, one critical incident would hide all the others.
+func alertName(base string, s kur8iov1alpha1.Severity) string {
+	switch s {
+	case kur8iov1alpha1.SeverityCritical:
+		return base + "Critical"
+	case kur8iov1alpha1.SeverityInfo:
+		return base + "Info"
+	}
+	return base
+}
+
 // Alert posts the incident as one alert to Alertmanager's v2 API. endsAt in
 // the future keeps it firing until then; endsAt now resolves it.
 func (s *Sender) Alert(ctx context.Context, baseURL string, n Notice, endsAt time.Time) error {
 	inc := n.Incident
+	severity := inc.Status.Severity.OrDefault()
 	labels := map[string]string{
-		"alertname":   AlertName,
-		"severity":    "warning",
+		"alertname":   alertName(AlertName, severity),
+		"severity":    string(severity),
 		"incident":    inc.Name,
 		"domain":      string(inc.Spec.Domain),
 		"check":       inc.Spec.CheckRef,
@@ -170,7 +188,7 @@ func (s *Sender) Alert(ctx context.Context, baseURL string, n Notice, endsAt tim
 	}
 	if n.Remediation != "" {
 		// No reason label: the resolved notice must carry the same labels.
-		labels["alertname"], labels["remediation"] = AlertNameHeld, n.Remediation
+		labels["alertname"], labels["remediation"] = alertName(AlertNameHeld, severity), n.Remediation
 		annotations["summary"] = fmt.Sprintf("Kuratio's repair of %s %s is held by the safety gate (%s)",
 			strings.ToLower(inc.Spec.Target.Kind), inc.Spec.Target.Name, n.Reason)
 		annotations["description"] = n.Message

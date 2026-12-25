@@ -29,6 +29,7 @@ metadata:
   name: etcd-member-unhealthy
 spec:
   domain: etcd
+  severity: critical
   interval: 15s
   for: 1m
   source:
@@ -57,6 +58,7 @@ metadata:
   name: etcd-db-near-quota
 spec:
   domain: etcd
+  severity: warning
   interval: 1m
   for: 2m
   source:
@@ -85,6 +87,7 @@ metadata:
   name: etcd-nospace
 spec:
   domain: etcd
+  severity: critical
   interval: 15s
   for: 15s
   source:

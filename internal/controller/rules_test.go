@@ -202,6 +202,14 @@ var _ = Describe("Built-in rules", func() {
 		}
 	})
 
+	It("say how bad each fault is", func() {
+		checks, _ := loadRules()
+		for _, c := range checks {
+			// The default is for the checks of others.
+			Expect(c.Spec.Severity).NotTo(BeEmpty(), "check %s has no severity", c.Name)
+		}
+	})
+
 	ruleCase := 0
 	DescribeTable("the node rules pick one runbook per node type",
 		func(check, version, controlPlane, runtime, want string) {

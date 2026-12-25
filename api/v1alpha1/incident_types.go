@@ -238,6 +238,11 @@ type IncidentStatus struct {
 	// +optional
 	FaultPresent bool `json:"faultPresent,omitempty"`
 
+	// severity of the check when it last saw the fault. Empty on an incident
+	// from before checks had one.
+	// +optional
+	Severity Severity `json:"severity,omitempty"`
+
 	// lastCheckedTime is when the check last looked at the target, fault or
 	// not. Verification waits for an observation after the fix.
 	// +optional
@@ -310,6 +315,7 @@ type IncidentStatus struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Cluster
+// +kubebuilder:printcolumn:name="Severity",type=string,JSONPath=`.status.severity`
 // +kubebuilder:printcolumn:name="Domain",type=string,JSONPath=`.spec.domain`
 // +kubebuilder:printcolumn:name="Check",type=string,JSONPath=`.spec.checkRef`
 // +kubebuilder:printcolumn:name="Kind",type=string,JSONPath=`.spec.target.kind`

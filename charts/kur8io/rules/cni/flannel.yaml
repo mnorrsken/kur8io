@@ -19,6 +19,7 @@ metadata:
   name: cni-flannel-not-ready
 spec:
   domain: cni
+  severity: warning
   interval: 30s
   for: 3m
   source:
@@ -77,6 +78,7 @@ metadata:
   name: cni-flannel-backend
 spec:
   domain: cni
+  severity: critical
   interval: 30s
   # Flannel adds a new node's route within seconds of the node's pod range
   # being set; two minutes is not a node joining.

@@ -32,6 +32,7 @@ metadata:
   name: networking-egressip-not-assigned
 spec:
   domain: networking
+  severity: warning
   interval: 30s
   for: 2m
   source:
@@ -76,6 +77,7 @@ metadata:
   name: networking-egressip-partly-assigned
 spec:
   domain: networking
+  severity: warning
   interval: 1m
   for: 5m
   source:
@@ -110,6 +112,7 @@ metadata:
   name: networking-egressip-not-applied
 spec:
   domain: networking
+  severity: warning
   interval: 1m
   for: 3m
   source:
@@ -163,6 +166,7 @@ metadata:
   name: networking-egress-service-no-node
 spec:
   domain: networking
+  severity: warning
   interval: 1m
   for: 3m
   source:

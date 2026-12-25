@@ -43,6 +43,7 @@ metadata:
   name: cni-cilium-not-ready
 spec:
   domain: cni
+  severity: warning
   interval: 30s
   # Cilium's agent takes a minute or two to start on a busy node.
   for: 4m
@@ -102,6 +103,7 @@ metadata:
   name: cni-cilium-operator-not-ready
 spec:
   domain: cni
+  severity: warning
   interval: 30s
   for: 5m
   source:
@@ -161,6 +163,7 @@ metadata:
   name: cni-cilium-agent-health
 spec:
   domain: cni
+  severity: warning
   interval: 30s
   for: 2m
   source:
@@ -210,6 +213,7 @@ metadata:
   name: cni-cilium-ipam-exhausted
 spec:
   domain: cni
+  severity: warning
   interval: 1m
   for: 5m
   source:
@@ -230,6 +234,7 @@ metadata:
   name: cni-cilium-node-connectivity
 spec:
   domain: cni
+  severity: critical
   interval: 1m
   # cilium-health probes every one to two minutes.
   for: 5m
@@ -262,6 +267,7 @@ metadata:
   name: cni-cilium-endpoint-regeneration
 spec:
   domain: cni
+  severity: warning
   interval: 1m
   for: 5m
   source:
@@ -286,6 +292,7 @@ metadata:
   name: cni-cilium-map-pressure
 spec:
   domain: cni
+  severity: warning
   interval: 1m
   for: 10m
   source:

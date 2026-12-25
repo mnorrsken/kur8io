@@ -33,6 +33,7 @@ metadata:
   name: node-unreachable
 spec:
   domain: node
+  severity: critical
   interval: 30s
   for: 5m
   source:
@@ -148,6 +149,7 @@ metadata:
   name: node-out-of-service-left
 spec:
   domain: node
+  severity: warning
   interval: 30s
   for: 1m
   source:

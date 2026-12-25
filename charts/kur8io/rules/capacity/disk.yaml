@@ -26,6 +26,7 @@ metadata:
   name: capacity-image-filesystem-filling
 spec:
   domain: capacity
+  severity: warning
   interval: 1m
   for: 5m
   source:
@@ -53,6 +54,7 @@ metadata:
   name: capacity-node-filesystem-filling
 spec:
   domain: capacity
+  severity: warning
   interval: 1m
   for: 5m
   source:
@@ -89,6 +91,7 @@ metadata:
   name: capacity-container-logs-large
 spec:
   domain: capacity
+  severity: info
   interval: 5m
   for: 15m
   source:

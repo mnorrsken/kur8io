@@ -23,6 +23,7 @@ metadata:
   name: backup-velero-failing
 spec:
   domain: backup
+  severity: warning
   interval: 1m
   for: 5m
   source:
@@ -65,6 +66,7 @@ metadata:
   name: backup-velero-missing
 spec:
   domain: backup
+  severity: warning
   interval: 5m
   for: 10m
   source:
@@ -106,6 +108,7 @@ metadata:
   name: backup-velero-location-unavailable
 spec:
   domain: backup
+  severity: warning
   interval: 1m
   for: 10m
   source:
@@ -127,6 +130,7 @@ metadata:
   name: backup-velero-repository-not-ready
 spec:
   domain: backup
+  severity: warning
   interval: 1m
   for: 10m
   source:

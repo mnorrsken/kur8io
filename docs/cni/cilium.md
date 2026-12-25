@@ -4,15 +4,15 @@ Part of the domain [`cni`](README.md).
 
 ## Checks
 
-| Check | Fault | For | Then |
-| --- | --- | --- | --- |
-| `cni-cilium-not-ready` | A Cilium agent pod runs but is not ready | 4m | `cni-restart-cilium-not-ready` |
-| `cni-cilium-operator-not-ready` | The Cilium operator runs but is not ready | 5m | `cni-restart-cilium-operator` |
-| `cni-cilium-agent-health` | The agent does not answer, or says it is not healthy (needs the plugin) | 2m | `cni-restart-cilium-agent` |
-| `cni-cilium-ipam-exhausted` | 95% of the node's pod addresses are in use (needs the plugin) | 5m | report |
-| `cni-cilium-node-connectivity` | The node cannot reach another node or its pods (needs the plugin) | 5m | report |
-| `cni-cilium-endpoint-regeneration` | Cilium cannot write a pod's network rules into the kernel (needs the plugin) | 5m | report |
-| `cni-cilium-map-pressure` | One of Cilium's BPF maps is 90% full (needs the plugin and Cilium's metrics) | 10m | report |
+| Check | Severity | Fault | For | Then |
+| --- | --- | --- | --- | --- |
+| `cni-cilium-not-ready` | warning | A Cilium agent pod runs but is not ready | 4m | `cni-restart-cilium-not-ready` |
+| `cni-cilium-operator-not-ready` | warning | The Cilium operator runs but is not ready | 5m | `cni-restart-cilium-operator` |
+| `cni-cilium-agent-health` | warning | The agent does not answer, or says it is not healthy (needs the plugin) | 2m | `cni-restart-cilium-agent` |
+| `cni-cilium-ipam-exhausted` | warning | 95% of the node's pod addresses are in use (needs the plugin) | 5m | report |
+| `cni-cilium-node-connectivity` | critical | The node cannot reach another node or its pods (needs the plugin) | 5m | report |
+| `cni-cilium-endpoint-regeneration` | warning | Cilium cannot write a pod's network rules into the kernel (needs the plugin) | 5m | report |
+| `cni-cilium-map-pressure` | warning | One of Cilium's BPF maps is 90% full (needs the plugin and Cilium's metrics) | 10m | report |
 
 ## Runbooks
 

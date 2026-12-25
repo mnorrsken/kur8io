@@ -38,6 +38,7 @@ metadata:
   name: database-cnpg-replica-broken
 spec:
   domain: database
+  severity: warning
   interval: 1m
   for: 10m
   source:
@@ -186,6 +187,7 @@ metadata:
   name: database-cnpg-no-primary
 spec:
   domain: database
+  severity: critical
   interval: 30s
   for: 5m
   source:
@@ -209,6 +211,7 @@ metadata:
   name: database-cnpg-blocked
 spec:
   domain: database
+  severity: critical
   interval: 1m
   for: 5m
   source:
@@ -228,6 +231,7 @@ metadata:
   name: database-cnpg-instances-missing
 spec:
   domain: database
+  severity: warning
   interval: 1m
   for: 1h
   source:
@@ -249,6 +253,7 @@ metadata:
   name: database-cnpg-archiving-failing
 spec:
   domain: database
+  severity: warning
   interval: 1m
   for: 15m
   source:
@@ -268,6 +273,7 @@ metadata:
   name: database-cnpg-backup-failed
 spec:
   domain: database
+  severity: warning
   interval: 1m
   for: 5m
   source:
@@ -287,6 +293,7 @@ metadata:
   name: database-cnpg-operator-down
 spec:
   domain: database
+  severity: warning
   interval: 30s
   # Long enough for an upgrade or a node drain.
   for: 10m

@@ -25,6 +25,7 @@ metadata:
   name: control-plane-crash-loop
 spec:
   domain: control-plane
+  severity: critical
   interval: 30s
   for: 5m
   source:

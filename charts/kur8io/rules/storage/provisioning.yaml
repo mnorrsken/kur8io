@@ -23,6 +23,7 @@ metadata:
   name: storage-pvc-waiting-for-provisioner
 spec:
   domain: storage
+  severity: warning
   interval: 1m
   source:
     type: Kubernetes
@@ -71,6 +72,7 @@ metadata:
   name: storage-pvc-provisioning-failed
 spec:
   domain: storage
+  severity: warning
   interval: 1m
   for: 10m
   source:

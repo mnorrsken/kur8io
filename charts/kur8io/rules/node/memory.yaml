@@ -20,6 +20,7 @@ metadata:
   name: node-memory-exhausted
 spec:
   domain: node
+  severity: critical
   interval: 15s
   for: 2m
   source:

@@ -30,6 +30,7 @@ metadata:
   name: node-cordoned-too-long
 spec:
   domain: node
+  severity: info
   interval: 5m
   source:
     type: Kubernetes
@@ -52,6 +53,7 @@ metadata:
   name: node-drain-blocked
 spec:
   domain: node
+  severity: warning
   interval: 1m
   # A budget often allows no eviction while a pod that was moved starts.
   for: 15m

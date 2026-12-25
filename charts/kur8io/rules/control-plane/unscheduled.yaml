@@ -22,6 +22,7 @@ metadata:
   name: control-plane-pods-not-scheduled
 spec:
   domain: control-plane
+  severity: critical
   interval: 30s
   for: 1m
   source:

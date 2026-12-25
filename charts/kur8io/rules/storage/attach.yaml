@@ -27,6 +27,7 @@ metadata:
   name: storage-attach-failing
 spec:
   domain: storage
+  severity: warning
   interval: 1m
   for: 10m
   source:
@@ -49,6 +50,7 @@ metadata:
   name: storage-volumeattachment-node-gone
 spec:
   domain: storage
+  severity: warning
   interval: 1m
   for: 10m
   source:
@@ -93,6 +95,7 @@ metadata:
   name: storage-volumeattachment-detach-stuck
 spec:
   domain: storage
+  severity: warning
   interval: 1m
   source:
     type: Kubernetes

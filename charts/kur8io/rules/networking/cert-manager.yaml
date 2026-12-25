@@ -21,6 +21,7 @@ metadata:
   name: networking-cert-manager-hung
 spec:
   domain: networking
+  severity: warning
   interval: 30s
   for: 1m
   source:
@@ -78,6 +79,7 @@ metadata:
   name: networking-cert-manager-cannot-start
 spec:
   domain: networking
+  severity: warning
   interval: 30s
   for: 10m
   source:
@@ -128,6 +130,7 @@ metadata:
   name: networking-clusterissuer-not-ready
 spec:
   domain: networking
+  severity: warning
   interval: 1m
   for: 10m
   source:
@@ -159,6 +162,7 @@ metadata:
   name: networking-issuer-not-ready
 spec:
   domain: networking
+  severity: warning
   interval: 1m
   for: 10m
   source:

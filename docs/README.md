@@ -32,6 +32,9 @@ Every domain page has the same parts.
 
 **Checks** are what Kuratio looks at:
 
+- **Severity** says how bad the fault is: `critical` (down now, or data at risk),
+  `warning` (less safety, or breaks soon) or `info` (no hurry). It changes nothing about
+  what Kuratio may do.
 - **For** is how long the fault must last before anything happens. A `-` means at
   once; the check then often has its own waiting time, which the text says.
 - **Then** is what follows: the name of the runbook, or *report* when there is

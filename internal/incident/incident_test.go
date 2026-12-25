@@ -201,6 +201,35 @@ func TestApply(t *testing.T) {
 	}
 }
 
+// The severity on an incident is that of the check when it last saw the fault.
+func TestApplySeverity(t *testing.T) {
+	ctx := context.Background()
+	c := newClient(t)
+	steps := []struct {
+		name     string
+		severity kur8iov1alpha1.Severity
+		fault    bool
+		want     kur8iov1alpha1.Severity
+	}{
+		{"a check from before the field", "", true, kur8iov1alpha1.SeverityWarning},
+		{"changed while the fault is there", kur8iov1alpha1.SeverityCritical, true, kur8iov1alpha1.SeverityCritical},
+		// The resolved notice must match the alert that was sent.
+		{"changed when the fault is gone", kur8iov1alpha1.SeverityInfo, false, kur8iov1alpha1.SeverityCritical},
+		{"the fault is back", kur8iov1alpha1.SeverityInfo, true, kur8iov1alpha1.SeverityInfo},
+	}
+	for i, s := range steps {
+		chk := check()
+		chk.Spec.Severity = s.severity
+		obs := []Observation{{Target: target(worker1), NodeName: worker1, Fault: s.fault}}
+		if err := Apply(ctx, c, t0.Add(time.Duration(i)*time.Minute), chk, obs, true); err != nil {
+			t.Fatal(err)
+		}
+		if got := get(t, c, worker1).Status.Severity; got != s.want {
+			t.Errorf("%s: severity = %q, want %q", s.name, got, s.want)
+		}
+	}
+}
+
 func TestApplyTargetGone(t *testing.T) {
 	ctx := context.Background()
 	c := newClient(t)

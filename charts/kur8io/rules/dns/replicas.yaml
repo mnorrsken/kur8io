@@ -18,6 +18,7 @@ metadata:
   name: dns-coredns-replicas-missing
 spec:
   domain: dns
+  severity: warning
   interval: 30s
   # Long enough for a rollout or a node drain.
   for: 10m

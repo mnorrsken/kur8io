@@ -160,6 +160,46 @@ func TestAlert(t *testing.T) {
 	}
 }
 
+// One name for all severities would let the usual inhibition rules of
+// Alertmanager mute every warning while one critical alert fires.
+func TestAlertSeverity(t *testing.T) {
+	for _, tt := range []struct {
+		severity    kur8iov1alpha1.Severity
+		remediation string
+		label       kur8iov1alpha1.Severity
+		alert       string
+	}{
+		{"", "", kur8iov1alpha1.SeverityWarning, "KuratioUndiagnosed"},
+		{kur8iov1alpha1.SeverityWarning, "", kur8iov1alpha1.SeverityWarning, "KuratioUndiagnosed"},
+		{kur8iov1alpha1.SeverityCritical, "", kur8iov1alpha1.SeverityCritical, "KuratioUndiagnosedCritical"},
+		{kur8iov1alpha1.SeverityInfo, "", kur8iov1alpha1.SeverityInfo, "KuratioUndiagnosedInfo"},
+		{"", "fix-1", kur8iov1alpha1.SeverityWarning, "KuratioRemediationHeld"},
+		{kur8iov1alpha1.SeverityCritical, "fix-1", kur8iov1alpha1.SeverityCritical, "KuratioRemediationHeldCritical"},
+	} {
+		t.Run(tt.alert+"/"+string(tt.severity), func(t *testing.T) {
+			rec := &recorder{}
+			srv := httptest.NewServer(rec)
+			defer srv.Close()
+			inc := testIncident()
+			inc.Status.Severity = tt.severity
+			n := Notice{Status: StatusUndiagnosed, Incident: inc, Since: since, Remediation: tt.remediation}
+			if err := (&Sender{Client: srv.Client()}).Alert(context.Background(), srv.URL, n, since); err != nil {
+				t.Fatal(err)
+			}
+			var alerts []alert
+			if err := json.Unmarshal(rec.bodies[0], &alerts); err != nil {
+				t.Fatal(err)
+			}
+			if l := alerts[0].Labels; l["severity"] != string(tt.label) || l["alertname"] != tt.alert {
+				t.Errorf("labels = %v, want severity %s, alertname %s", l, tt.label, tt.alert)
+			}
+			if p := NewPayload(n); p.Severity != tt.label {
+				t.Errorf("webhook severity = %q, want %q", p.Severity, tt.label)
+			}
+		})
+	}
+}
+
 func TestServiceDialer(t *testing.T) {
 	rec := &recorder{}
 	srv := httptest.NewServer(rec)

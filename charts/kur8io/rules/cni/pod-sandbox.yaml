@@ -28,6 +28,7 @@ metadata:
   name: cni-pod-sandbox-failing
 spec:
   domain: cni
+  severity: warning
   interval: 1m
   for: 5m
   source:

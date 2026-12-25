@@ -24,6 +24,7 @@ metadata:
   name: dns-coredns-crash-loop
 spec:
   domain: dns
+  severity: warning
   interval: 30s
   for: 5m
   source:

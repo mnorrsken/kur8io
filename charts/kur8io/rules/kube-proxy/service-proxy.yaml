@@ -24,6 +24,7 @@ metadata:
   name: kube-proxy-service-unreachable
 spec:
   domain: kube-proxy
+  severity: critical
   interval: 15s
   for: 1m
   source:

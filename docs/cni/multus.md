@@ -5,10 +5,10 @@ OpenShift every pod's network goes through it. Tested on OKD 5.0.
 
 ## Checks
 
-| Check | Fault | For | Then |
-| --- | --- | --- | --- |
-| `cni-multus-not-answering` | The node's Multus daemon does not answer (needs the [OVN plugin](ovn-kubernetes.md#turn-on-the-plugin)) | 2m | `cni-restart-multus` |
-| `cni-multus-attachment-refused` | A pod asks for a network that does not exist, that is in another namespace, or that Multus cannot read | 2m | report |
+| Check | Severity | Fault | For | Then |
+| --- | --- | --- | --- | --- |
+| `cni-multus-not-answering` | warning | The node's Multus daemon does not answer (needs the [OVN plugin](ovn-kubernetes.md#turn-on-the-plugin)) | 2m | `cni-restart-multus` |
+| `cni-multus-attachment-refused` | warning | A pod asks for a network that does not exist, that is in another namespace, or that Multus cannot read | 2m | report |
 
 ## Runbooks
 

@@ -24,6 +24,7 @@ metadata:
   name: node-kubelet-csr-pending
 spec:
   domain: node
+  severity: warning
   interval: 1m
   source:
     type: Kubernetes

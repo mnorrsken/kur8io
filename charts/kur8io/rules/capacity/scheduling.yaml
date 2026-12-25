@@ -27,6 +27,7 @@ metadata:
   name: capacity-infra-pod-unschedulable
 spec:
   domain: capacity
+  severity: warning
   interval: 1m
   for: 10m
   source:
@@ -63,6 +64,7 @@ metadata:
   name: capacity-infra-quota-blocks-pods
 spec:
   domain: capacity
+  severity: warning
   interval: 1m
   for: 5m
   source:
@@ -96,6 +98,7 @@ metadata:
   name: capacity-pdb-blocks-drain
 spec:
   domain: capacity
+  severity: info
   interval: 1m
   for: 30m
   source:
@@ -127,6 +130,7 @@ metadata:
   name: capacity-pdb-broken
 spec:
   domain: capacity
+  severity: warning
   interval: 5m
   for: 10m
   source:

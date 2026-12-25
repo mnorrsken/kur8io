@@ -24,6 +24,7 @@ metadata:
   name: networking-node-unreachable
 spec:
   domain: networking
+  severity: critical
   interval: 1m
   for: 5m
   source:
@@ -48,6 +49,7 @@ metadata:
   name: networking-node-mtu
 spec:
   domain: networking
+  severity: critical
   interval: 1m
   for: 10m
   source:
@@ -68,6 +70,7 @@ metadata:
   name: networking-node-test-blocked
 spec:
   domain: networking
+  severity: info
   interval: 1m
   for: 30m
   source:

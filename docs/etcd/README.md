@@ -9,12 +9,12 @@ node, without a certificate.
 
 ## Checks
 
-| Check | Fault | For | Then |
-| --- | --- | --- | --- |
-| `etcd-member-unhealthy` | The member does not answer, or says it is not healthy | 1m | `etcd-restart-member`, on k3s `etcd-restart-k3s-server`. No leader: report |
-| `etcd-db-near-quota` | The database has reached 80% of its quota | 2m | 30% or more of it is free space: `etcd-defragment`. Else: report |
-| `etcd-nospace` | The `NOSPACE` alarm is on | 15s | report, on the node only |
-| `etcd-slow-disk` | Writes to disk are too slow | 10m | report |
+| Check | Severity | Fault | For | Then |
+| --- | --- | --- | --- | --- |
+| `etcd-member-unhealthy` | critical | The member does not answer, or says it is not healthy | 1m | `etcd-restart-member`, on k3s `etcd-restart-k3s-server`. No leader: report |
+| `etcd-db-near-quota` | warning | The database has reached 80% of its quota | 2m | 30% or more of it is free space: `etcd-defragment`. Else: report |
+| `etcd-nospace` | critical | The `NOSPACE` alarm is on | 15s | report, on the node only |
+| `etcd-slow-disk` | warning | Writes to disk are too slow | 10m | report |
 
 ## Runbooks
 

@@ -35,6 +35,7 @@ metadata:
   name: node-network-not-ready
 spec:
   domain: cni
+  severity: critical
   interval: 30s
   # A CNI agent that is starting writes its configuration within seconds.
   for: 2m

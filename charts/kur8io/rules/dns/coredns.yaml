@@ -20,6 +20,7 @@ metadata:
   name: dns-coredns-not-ready
 spec:
   domain: dns
+  severity: warning
   interval: 30s
   # Long enough for a normal start (readiness waits for the API sync) and
   # for a rollout, which replaces pods one by one.

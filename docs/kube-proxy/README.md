@@ -4,10 +4,10 @@ The rules on each node that make Service addresses (ClusterIPs) work.
 
 ## Checks
 
-| Check | Fault | For | Then |
-| --- | --- | --- | --- |
-| `kube-proxy-service-unreachable` | From the node, the ClusterIP of the `kubernetes` Service fails while an API server answers directly | 1m | `kube-proxy-restart-pod`, on k3s `kube-proxy-restart-k3s-agent` or `kube-proxy-restart-k3s-server` |
-| `kube-proxy-crash-loop` | A kube-proxy pod is in a crash loop | 5m | report |
+| Check | Severity | Fault | For | Then |
+| --- | --- | --- | --- | --- |
+| `kube-proxy-service-unreachable` | critical | From the node, the ClusterIP of the `kubernetes` Service fails while an API server answers directly | 1m | `kube-proxy-restart-pod`, on k3s `kube-proxy-restart-k3s-agent` or `kube-proxy-restart-k3s-server` |
+| `kube-proxy-crash-loop` | warning | A kube-proxy pod is in a crash loop | 5m | report |
 
 ## Runbooks
 

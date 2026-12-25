@@ -24,6 +24,7 @@ metadata:
   name: networking-metallb-not-ready
 spec:
   domain: networking
+  severity: warning
   interval: 30s
   for: 4m
   source:
@@ -73,6 +74,7 @@ metadata:
   name: networking-kube-vip-no-leader
 spec:
   domain: networking
+  severity: critical
   interval: 30s
   for: 1m
   source:
@@ -137,6 +139,7 @@ metadata:
   name: networking-service-no-address
 spec:
   domain: networking
+  severity: warning
   interval: 1m
   for: 5m
   source:
@@ -170,6 +173,7 @@ metadata:
   name: networking-service-not-announced
 spec:
   domain: networking
+  severity: critical
   interval: 1m
   for: 5m
   source:
@@ -209,6 +213,7 @@ metadata:
   name: networking-metallb-config-invalid
 spec:
   domain: networking
+  severity: warning
   interval: 1m
   for: 5m
   source:

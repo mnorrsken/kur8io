@@ -8,15 +8,15 @@ a repository.
 
 ## Checks
 
-| Check | Fault | For | Then |
-| --- | --- | --- | --- |
-| `backup-k8up-failing` | The newest finished backup, check, prune or archive of a K8up Schedule failed | 5m | report |
-| `backup-k8up-missing` | A K8up Schedule has made no good backup for too long | 10m | report |
-| `backup-velero-failing` | The newest finished backup of a Velero Schedule failed, also in part, or Velero refuses the Schedule | 5m | report |
-| `backup-velero-missing` | A Velero Schedule has made no complete backup for too long | 10m | report |
-| `backup-velero-location-unavailable` | Velero cannot use a storage location | 10m | report |
-| `backup-velero-repository-not-ready` | Velero cannot open the repository with the files of a namespace's volumes | 10m | report |
-| `backup-operator-cannot-start` | The pod of K8up or Velero crashes again and again, or never starts | 10m | report |
+| Check | Severity | Fault | For | Then |
+| --- | --- | --- | --- | --- |
+| `backup-k8up-failing` | warning | The newest finished backup, check, prune or archive of a K8up Schedule failed | 5m | report |
+| `backup-k8up-missing` | warning | A K8up Schedule has made no good backup for too long | 10m | report |
+| `backup-velero-failing` | warning | The newest finished backup of a Velero Schedule failed, also in part, or Velero refuses the Schedule | 5m | report |
+| `backup-velero-missing` | warning | A Velero Schedule has made no complete backup for too long | 10m | report |
+| `backup-velero-location-unavailable` | warning | Velero cannot use a storage location | 10m | report |
+| `backup-velero-repository-not-ready` | warning | Velero cannot open the repository with the files of a namespace's volumes | 10m | report |
+| `backup-operator-cannot-start` | warning | The pod of K8up or Velero crashes again and again, or never starts | 10m | report |
 
 There are no runbooks. Without K8up or Velero in the cluster the checks pass.
 

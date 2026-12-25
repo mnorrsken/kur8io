@@ -31,6 +31,7 @@ metadata:
   name: gitops-argocd-not-ready
 spec:
   domain: gitops
+  severity: warning
   interval: 30s
   for: 5m
   source:
@@ -82,6 +83,7 @@ metadata:
   name: gitops-argocd-controller-stuck
 spec:
   domain: gitops
+  severity: warning
   interval: 2m
   for: 5m
   source:
@@ -150,6 +152,7 @@ metadata:
   name: gitops-argocd-cannot-start
 spec:
   domain: gitops
+  severity: warning
   interval: 30s
   for: 10m
   source:
@@ -201,6 +204,7 @@ metadata:
   name: gitops-argocd-cannot-load
 spec:
   domain: gitops
+  severity: warning
   interval: 5m
   for: 10m
   source:
@@ -237,6 +241,7 @@ metadata:
   name: gitops-app-cannot-sync
 spec:
   domain: gitops
+  severity: warning
   interval: 5m
   for: 15m
   source:

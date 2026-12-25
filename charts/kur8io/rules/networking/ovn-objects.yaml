@@ -21,6 +21,7 @@ metadata:
   name: networking-admin-policy-not-applied
 spec:
   domain: networking
+  severity: warning
   interval: 1m
   for: 3m
   source:
@@ -44,6 +45,7 @@ metadata:
   name: networking-baseline-policy-not-applied
 spec:
   domain: networking
+  severity: warning
   interval: 1m
   for: 3m
   source:
@@ -67,6 +69,7 @@ metadata:
   name: networking-egress-firewall-not-applied
 spec:
   domain: networking
+  severity: warning
   interval: 1m
   for: 3m
   source:
@@ -89,6 +92,7 @@ metadata:
   name: networking-egress-qos-not-applied
 spec:
   domain: networking
+  severity: info
   interval: 1m
   for: 3m
   source:
@@ -112,6 +116,7 @@ metadata:
   name: networking-external-route-not-applied
 spec:
   domain: networking
+  severity: warning
   interval: 1m
   for: 3m
   source:
@@ -134,6 +139,7 @@ metadata:
   name: networking-user-network-not-created
 spec:
   domain: networking
+  severity: warning
   interval: 1m
   for: 3m
   source:
@@ -157,6 +163,7 @@ metadata:
   name: networking-cluster-user-network-not-created
 spec:
   domain: networking
+  severity: warning
   interval: 1m
   for: 3m
   source:

@@ -20,6 +20,7 @@ metadata:
   name: control-plane-apiserver-not-ready
 spec:
   domain: control-plane
+  severity: critical
   interval: 15s
   # An API server is not ready for a while after it starts.
   for: 1m

@@ -20,6 +20,7 @@ metadata:
   name: control-plane-no-leader
 spec:
   domain: control-plane
+  severity: critical
   interval: 15s
   for: 1m
   source:

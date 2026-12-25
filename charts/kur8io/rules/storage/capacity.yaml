@@ -24,6 +24,7 @@ metadata:
   name: storage-volume-nearly-full
 spec:
   domain: storage
+  severity: warning
   interval: 1m
   for: 5m
   source:

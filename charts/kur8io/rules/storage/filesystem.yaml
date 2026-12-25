@@ -33,6 +33,7 @@ metadata:
   name: storage-volume-filesystem-error
 spec:
   domain: storage
+  severity: critical
   interval: 1m
   source:
     type: Node

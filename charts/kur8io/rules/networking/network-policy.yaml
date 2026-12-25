@@ -23,6 +23,7 @@ metadata:
   name: networking-policy-blocks-dns
 spec:
   domain: networking
+  severity: warning
   interval: 1m
   for: 3m
   source:
@@ -44,6 +45,7 @@ metadata:
   name: networking-policy-blocks-api
 spec:
   domain: networking
+  severity: warning
   interval: 1m
   for: 3m
   source:
@@ -65,6 +67,7 @@ metadata:
   name: networking-policy-blocks-dns-server
 spec:
   domain: networking
+  severity: critical
   interval: 1m
   for: 3m
   source:

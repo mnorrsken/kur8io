@@ -26,6 +26,7 @@ metadata:
   name: networking-conntrack-stale
 spec:
   domain: networking
+  severity: warning
   interval: 2m
   for: 3m
   source:
@@ -64,6 +65,7 @@ metadata:
   name: networking-endpoints-missing
 spec:
   domain: networking
+  severity: critical
   interval: 1m
   for: 3m
   source:
@@ -100,6 +102,7 @@ metadata:
   name: networking-endpoints-stale
 spec:
   domain: networking
+  severity: warning
   interval: 1m
   for: 3m
   source:

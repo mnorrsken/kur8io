@@ -360,6 +360,16 @@ kubectl get incidents.kur8io.nlforge.se
 kubectl get incident.kur8io.nlforge.se <name> -o yaml
 ```
 
+| Severity | Meaning |
+| --- | --- |
+| `critical` | Something is down now, or data is at risk |
+| `warning` | It works, but with less safety, or it will break soon |
+| `info` | Good to know, no hurry |
+
+The severity comes from the check and is for you: a critical fault gets no other repairs,
+approvals or limits than the others. It belongs to the check, not to the situation: a
+`warning` can be worse in your cluster.
+
 | Phase | Meaning |
 | --- | --- |
 | `Detected` | The fault is seen, but not yet for as long as the check's `for` |
@@ -443,7 +453,10 @@ spec:
 
 - The webhook gets a JSON body with the incident, its evidence and the `kubectl`
   command to look at it. `status` is `undiagnosed`, `held` or `resolved`.
-- The alerts are named `KuratioUndiagnosed` and `KuratioRemediationHeld`.
+- The alerts are named `KuratioUndiagnosed` and `KuratioRemediationHeld`, and have the
+  incident's `severity` as a label. For `critical` and `info` the name ends in `Critical`
+  or `Info`. With one name, the usual inhibition rules of Alertmanager would mute all
+  warnings while one critical alert fires. To match them all: `alertname =~ "Kuratio.*"`.
 
 ### Metrics
 

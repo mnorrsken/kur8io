@@ -14,14 +14,14 @@ EgressIPs have a page of their own: [EgressIPs](../networking/egress-ip.md).
 
 ## Checks
 
-| Check | Fault | For | Then |
-| --- | --- | --- | --- |
-| `cni-ovn-node-health` | A part of `ovnkube-node` hangs or lost its database (needs the plugin) | 3m | `cni-restart-ovnkube-node` |
-| `cni-ovn-node-not-ready` | An `ovnkube-node` pod runs but is not ready | 5m | `cni-restart-ovnkube-node-not-ready` |
-| `cni-ovn-ports-out-of-sync` | OVN has no port for a pod that runs on the node, or one for a pod that is gone (needs the plugin) | 5m | `cni-restart-ovnkube-node-ports` |
-| `cni-ovn-control-plane-no-leader` | Nobody renewed the control plane's Lease for 5 minutes | 1m | `cni-restart-ovnkube-control-plane` |
-| `cni-ovn-vswitchd-down` | `ovs-vswitchd.service` is not active on the node | 1m | report |
-| `cni-ovn-ovsdb-down` | `ovsdb-server.service` is not active on the node | 1m | report |
+| Check | Severity | Fault | For | Then |
+| --- | --- | --- | --- | --- |
+| `cni-ovn-node-health` | warning | A part of `ovnkube-node` hangs or lost its database (needs the plugin) | 3m | `cni-restart-ovnkube-node` |
+| `cni-ovn-node-not-ready` | warning | An `ovnkube-node` pod runs but is not ready | 5m | `cni-restart-ovnkube-node-not-ready` |
+| `cni-ovn-ports-out-of-sync` | warning | OVN has no port for a pod that runs on the node, or one for a pod that is gone (needs the plugin) | 5m | `cni-restart-ovnkube-node-ports` |
+| `cni-ovn-control-plane-no-leader` | warning | Nobody renewed the control plane's Lease for 5 minutes | 1m | `cni-restart-ovnkube-control-plane` |
+| `cni-ovn-vswitchd-down` | critical | `ovs-vswitchd.service` is not active on the node | 1m | report |
+| `cni-ovn-ovsdb-down` | critical | `ovsdb-server.service` is not active on the node | 1m | report |
 
 ## Runbooks
 

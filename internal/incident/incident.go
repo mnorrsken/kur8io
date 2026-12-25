@@ -184,14 +184,14 @@ func apply(ctx context.Context, c client.Client, now time.Time, check *kur8iov1a
 		if inc == nil {
 			continue
 		}
-		if err := observe(ctx, c, now, inc, o.Fault, o.Evidence); err != nil {
+		if err := observe(ctx, c, now, inc, check, o.Fault, o.Evidence); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	if complete {
 		for fp, inc := range byFP {
 			if !seen[fp] {
-				if err := observe(ctx, c, now, inc, false, nil); err != nil {
+				if err := observe(ctx, c, now, inc, check, false, nil); err != nil {
 					errs = append(errs, err)
 				}
 			}
@@ -270,7 +270,7 @@ func create(ctx context.Context, c client.Client, check *kur8iov1alpha1.Check, o
 
 // observe records one observation on an incident's status.
 func observe(ctx context.Context, c client.Client, now time.Time, inc *kur8iov1alpha1.Incident,
-	fault bool, evidence []kur8iov1alpha1.EvidenceEntry) error {
+	check *kur8iov1alpha1.Check, fault bool, evidence []kur8iov1alpha1.EvidenceEntry) error {
 	st := &inc.Status
 	if !fault && !st.FaultPresent && st.Phase == kur8iov1alpha1.IncidentResolved {
 		return nil
@@ -291,6 +291,7 @@ func observe(ctx context.Context, c client.Client, now time.Time, inc *kur8iov1a
 			st.FaultSince = &t
 		}
 		st.Evidence = evidence
+		st.Severity = check.Spec.Severity.OrDefault()
 		if st.Phase == "" {
 			SetPhase(st, now, kur8iov1alpha1.IncidentDetected, "fault detected")
 		}

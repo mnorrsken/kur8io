@@ -9,18 +9,18 @@ The kubelet, the container runtime, memory, lost nodes, certificates and cordone
 
 ## Checks
 
-| Check | Fault | For | Then |
-| --- | --- | --- | --- |
-| `node-kubelet-healthz` | The kubelet does not answer on its health port | 30s | `node-restart-kubelet`, on k3s `node-restart-k3s-agent` or `node-restart-k3s-server` |
-| `node-container-runtime` | The container runtime does not answer, or says it is not ready | 60s | `node-restart-containerd` or `node-restart-crio`, on k3s as above |
-| `node-kubelet-pleg-unhealthy` | The kubelet says "PLEG is not healthy" | 1m | The same as for the runtime |
-| `node-memory-exhausted` | Less than 3% memory left, or the node thrashes | 2m | `node-free-memory`, then `node-reboot-memory` |
-| `node-unreachable` | The API server has not heard from the node's kubelet | 5m | With [fencing](fencing.md) `node-mark-fenced`, then `node-mark-out-of-service-unproven`. Without: `node-mark-out-of-service` |
-| `node-out-of-service-left` | A node is back and still has the taint that Kuratio set | 1m | `node-remove-out-of-service` |
-| `node-certificates-expiring` | A certificate on the node expires within 30 days | - | k3s: `node-renew-k3s-agent-certificates` or `node-renew-k3s-server-certificates`. kubeadm: report |
-| `node-kubelet-csr-pending` | A kubelet's certificate request has waited 5 minutes | - | Serving certificate: `node-approve-kubelet-serving-csr`. Else: report |
-| `node-cordoned-too-long` | A node has been cordoned for more than 2 hours | - | report |
-| `node-drain-blocked` | A pod on a cordoned node cannot be evicted, because of a PodDisruptionBudget | 15m | report |
+| Check | Severity | Fault | For | Then |
+| --- | --- | --- | --- | --- |
+| `node-kubelet-healthz` | critical | The kubelet does not answer on its health port | 30s | `node-restart-kubelet`, on k3s `node-restart-k3s-agent` or `node-restart-k3s-server` |
+| `node-container-runtime` | critical | The container runtime does not answer, or says it is not ready | 60s | `node-restart-containerd` or `node-restart-crio`, on k3s as above |
+| `node-kubelet-pleg-unhealthy` | critical | The kubelet says "PLEG is not healthy" | 1m | The same as for the runtime |
+| `node-memory-exhausted` | critical | Less than 3% memory left, or the node thrashes | 2m | `node-free-memory`, then `node-reboot-memory` |
+| `node-unreachable` | critical | The API server has not heard from the node's kubelet | 5m | With [fencing](fencing.md) `node-mark-fenced`, then `node-mark-out-of-service-unproven`. Without: `node-mark-out-of-service` |
+| `node-out-of-service-left` | warning | A node is back and still has the taint that Kuratio set | 1m | `node-remove-out-of-service` |
+| `node-certificates-expiring` | warning | A certificate on the node expires within 30 days | - | k3s: `node-renew-k3s-agent-certificates` or `node-renew-k3s-server-certificates`. kubeadm: report |
+| `node-kubelet-csr-pending` | warning | A kubelet's certificate request has waited 5 minutes | - | Serving certificate: `node-approve-kubelet-serving-csr`. Else: report |
+| `node-cordoned-too-long` | info | A node has been cordoned for more than 2 hours | - | report |
+| `node-drain-blocked` | warning | A pod on a cordoned node cannot be evicted, because of a PodDisruptionBudget | 15m | report |
 
 ## Runbooks
 

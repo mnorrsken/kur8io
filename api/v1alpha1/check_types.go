@@ -608,6 +608,14 @@ type CheckSpec struct {
 	// +required
 	Domain Domain `json:"domain"`
 
+	// severity says how bad the fault is: critical when something is down or
+	// data is at risk, warning when it works with less safety or will break
+	// soon, info when there is no hurry. It is copied to the incident and its
+	// notices, and changes nothing about what Kuratio may do.
+	// +optional
+	// +kubebuilder:default=warning
+	Severity Severity `json:"severity,omitempty"`
+
 	// source of the observation.
 	// +required
 	Source CheckSource `json:"source"`
@@ -684,6 +692,7 @@ type CheckStatus struct {
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Cluster
 // +kubebuilder:printcolumn:name="Domain",type=string,JSONPath=`.spec.domain`
+// +kubebuilder:printcolumn:name="Severity",type=string,JSONPath=`.spec.severity`
 // +kubebuilder:printcolumn:name="Source",type=string,JSONPath=`.spec.source.type`
 // +kubebuilder:printcolumn:name="Interval",type=string,JSONPath=`.spec.interval`
 // +kubebuilder:printcolumn:name="Result",type=string,JSONPath=`.status.lastResult`

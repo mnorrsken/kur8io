@@ -35,6 +35,7 @@ metadata:
   name: storage-ceph-health
 spec:
   domain: storage
+  severity: warning
   interval: 1m
   for: 10m
   source:
@@ -58,6 +59,7 @@ metadata:
   name: storage-ceph-daemon-down
 spec:
   domain: storage
+  severity: warning
   interval: 30s
   for: 5m
   source:
@@ -112,6 +114,7 @@ metadata:
   name: storage-ceph-pool-near-full
 spec:
   domain: storage
+  severity: warning
   interval: 1m
   for: 10m
   source:
@@ -131,6 +134,7 @@ metadata:
   name: storage-ceph-pgs-stuck
 spec:
   domain: storage
+  severity: critical
   interval: 1m
   for: 15m
   source:
