@@ -55,6 +55,14 @@ const (
 	ClusterSocketDir = "/run/kur8io/cluster-plugins"
 	// MaxMessage caps every request and response.
 	MaxMessage = 64 << 10
+	// Unknown is the field of a target that the probe cannot judge: it says
+	// why, such as an address that does not answer. The check then has no
+	// answer for this target, and Kuratio reports that after a while.
+	Unknown = "unknown"
+	// Later is the field of a target that the probe does not judge now, on
+	// purpose, because something else must end first: it says what. Kuratio
+	// does not report that.
+	Later = "later"
 	// stopGrace is how long Serve waits for calls in flight when it stops.
 	stopGrace = 10 * time.Second
 )

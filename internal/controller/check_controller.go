@@ -146,6 +146,7 @@ func (r *CheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	chk.Status.ObservedGeneration = chk.Generation
 
 	var result ctrl.Result
+	var runErr error
 	// Node and Plugin sources run in the node agents, except cluster plugins.
 	controllerRun := chk.Spec.Source.Type != kur8iov1alpha1.SourceNode &&
 		(chk.Spec.Source.Type != kur8iov1alpha1.SourcePlugin || clusterPlugin(&chk.Spec.Source))
@@ -159,48 +160,62 @@ func (r *CheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		if !due {
 			return ctrl.Result{RequeueAfter: chk.Status.LastRunTime.Add(interval).Sub(now)}, nil
 		}
-		var res kur8iov1alpha1.CheckResult
-		var err error
-		switch chk.Spec.Source.Type {
-		case kur8iov1alpha1.SourceKubernetes:
-			res, err = r.run(ctx, &chk, gvk, now)
-		case kur8iov1alpha1.SourceEndpoints:
-			res, err = r.runEndpoints(ctx, &chk, now)
-		case kur8iov1alpha1.SourceAdmission:
-			res, err = r.runAdmission(ctx, &chk, now)
-		case kur8iov1alpha1.SourceNetworkPolicy:
-			res, err = r.runNetworkPolicy(ctx, &chk, now)
-		case kur8iov1alpha1.SourceWebhooks:
-			res, err = r.runWebhooks(ctx, &chk, now)
-		case kur8iov1alpha1.SourcePlugin:
-			res, err = r.runPlugin(ctx, &chk, now)
-		}
+		res, err := r.runSource(ctx, &chk, gvk, now)
 		switch {
 		case errors.Is(err, pluginclient.ErrStarting):
 			// Not a run: the last result stays.
 			result.RequeueAfter = min(interval, pluginRetry)
 		case err != nil:
 			metrics.CheckRuns.WithLabelValues(chk.Name, string(kur8iov1alpha1.CheckError)).Inc()
-			return ctrl.Result{}, err
+			// The time and generation of the last run stay, so that the next
+			// try is not held back.
+			chk.Status.ObservedGeneration = base.Status.ObservedGeneration
+			chk.Status.LastResult = kur8iov1alpha1.CheckError
+			setAnswering(&chk.Status.Conditions, chk.Generation, now, err)
+			runErr = err
 		default:
-			metrics.CheckRuns.WithLabelValues(chk.Name, string(res)).Inc()
+			metrics.CheckRuns.WithLabelValues(chk.Name, string(res.result)).Inc()
 			t := metav1.NewTime(now)
 			chk.Status.LastRunTime = &t
-			chk.Status.LastResult = res
+			chk.Status.LastResult = res.result
+			setAnswering(&chk.Status.Conditions, chk.Generation, now, res.noAnswer)
 			result.RequeueAfter = interval
 		}
+	} else if err := r.agentsAnswer(ctx, &chk, len(problems) == 0); err != nil {
+		return ctrl.Result{}, err
 	}
 
 	if err := r.Status().Patch(ctx, &chk, client.MergeFrom(base)); err != nil {
 		if apierrors.IsNotFound(err) {
 			return ctrl.Result{}, nil
 		}
-		return ctrl.Result{}, err
+		return ctrl.Result{}, errors.Join(runErr, err)
 	}
 	if readyChanged {
 		recordValidity(r.Recorder, &chk, problems)
 	}
-	return result, nil
+	return result, runErr
+}
+
+// runSource runs a check that is due. gvk is the kind a Kubernetes source
+// names.
+func (r *CheckReconciler) runSource(ctx context.Context, chk *kur8iov1alpha1.Check, gvk schema.GroupVersionKind,
+	now time.Time) (outcome, error) {
+	switch chk.Spec.Source.Type {
+	case kur8iov1alpha1.SourceKubernetes:
+		return r.run(ctx, chk, gvk, now)
+	case kur8iov1alpha1.SourceEndpoints:
+		return r.runEndpoints(ctx, chk, now)
+	case kur8iov1alpha1.SourceAdmission:
+		return r.runAdmission(ctx, chk, now)
+	case kur8iov1alpha1.SourceNetworkPolicy:
+		return r.runNetworkPolicy(ctx, chk, now)
+	case kur8iov1alpha1.SourceWebhooks:
+		return r.runWebhooks(ctx, chk, now)
+	case kur8iov1alpha1.SourcePlugin:
+		return r.runPlugin(ctx, chk, now)
+	}
+	return outcome{}, fmt.Errorf("unknown source %q", chk.Spec.Source.Type)
 }
 
 // resolve checks that the source names a kind the API server serves.
@@ -371,12 +386,12 @@ func (r *CheckReconciler) clusterVars(ctx context.Context, src *kur8iov1alpha1.K
 // writes the observations to incidents. gvk is empty when the check's kind is
 // optional and not served: then there are no objects.
 func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gvk schema.GroupVersionKind,
-	now time.Time) (kur8iov1alpha1.CheckResult, error) {
+	now time.Time) (outcome, error) {
 	log := logf.FromContext(ctx)
 	src := chk.Spec.Source.Kubernetes
 	pol, err := getPolicy(ctx, r.Client)
 	if err != nil {
-		return kur8iov1alpha1.CheckError, err
+		return outcome{}, err
 	}
 	infra := incident.InfraNamespaces(pol, r.Namespace)
 	list, complete := &unstructured.UnstructuredList{}, true
@@ -385,9 +400,9 @@ func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gv
 	}
 	if gvk.Empty() || src.Optional && notServed(err) {
 		// The add-on is not there, so nothing of it is broken.
-		return kur8iov1alpha1.CheckPass, incident.Apply(ctx, r.Client, now, chk, nil, true)
+		return outcome{result: kur8iov1alpha1.CheckPass}, incident.Apply(ctx, r.Client, now, chk, nil, true)
 	} else if err != nil {
-		return kur8iov1alpha1.CheckError, err
+		return outcome{}, err
 	}
 	if !complete {
 		log.Info("Check matches more objects than the cap; evaluating the first ones only",
@@ -398,7 +413,7 @@ func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gv
 	if src.Aggregate != nil {
 		cluster, err := r.clusterVars(ctx, src, infra, false)
 		if err != nil {
-			return kur8iov1alpha1.CheckError, err
+			return outcome{}, err
 		}
 		o := incident.Observation{Target: src.Aggregate.Target}
 		var objects []any
@@ -409,7 +424,7 @@ func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gv
 	} else {
 		cluster, err := r.clusterVars(ctx, src, infra, len(list.Items) > 0)
 		if err != nil {
-			return kur8iov1alpha1.CheckError, err
+			return outcome{}, err
 		}
 		var live map[string]involvedObject
 		if src.GetInvolvedObject {
@@ -454,7 +469,7 @@ func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gv
 		}
 	}
 	if err := incident.Apply(ctx, r.Client, now, chk, obs, complete); err != nil {
-		return kur8iov1alpha1.CheckError, err
+		return outcome{}, err
 	}
 	if errCount > 0 {
 		metrics.CheckEvaluationErrors.WithLabelValues(chk.Name).Add(float64(errCount))
@@ -632,19 +647,49 @@ func judge(ctx context.Context, e *engine.Engine, chk *kur8iov1alpha1.Check, kin
 	}
 }
 
+// outcome is what one run of a check found.
+type outcome struct {
+	result kur8iov1alpha1.CheckResult
+	// noAnswer is why the run cannot say whether there is a fault, for some
+	// target or for all; nil when it can. A target that a plugin leaves for
+	// later on purpose does not count.
+	noAnswer error
+}
+
 // summarize is Fault if any target is faulty, else Error if any failed to
 // evaluate, else Pass.
-func summarize(obs []incident.Observation) kur8iov1alpha1.CheckResult {
-	res := kur8iov1alpha1.CheckPass
-	for _, o := range obs {
+func summarize(obs []incident.Observation) outcome {
+	out := outcome{result: kur8iov1alpha1.CheckPass}
+	var first *incident.Observation
+	unanswered := 0
+	for i := range obs {
+		o := &obs[i]
 		switch {
 		case o.Err == nil && o.Fault:
-			return kur8iov1alpha1.CheckFault
-		case o.Err != nil:
-			res = kur8iov1alpha1.CheckError
+			out.result = kur8iov1alpha1.CheckFault
+		case o.Err != nil && out.result == kur8iov1alpha1.CheckPass:
+			out.result = kur8iov1alpha1.CheckError
+		}
+		if o.Err != nil && !errors.Is(o.Err, incident.ErrLater) {
+			unanswered++
+			if first == nil {
+				first = o
+			}
 		}
 	}
-	return res
+	if first == nil {
+		return out
+	}
+	t := first.Target
+	name := t.Name
+	if t.Namespace != "" {
+		name = t.Namespace + "/" + name
+	}
+	out.noAnswer = fmt.Errorf("%s %s: %w", t.Kind, name, first.Err)
+	if unanswered > 1 {
+		out.noAnswer = fmt.Errorf("%d of %d targets, first %w", unanswered, len(obs), out.noAnswer)
+	}
+	return out
 }
 
 // SetupWithManager sets up the controller with the Manager. Only spec changes

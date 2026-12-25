@@ -163,14 +163,14 @@ func (r *CheckReconciler) readTiers(ctx context.Context) (tiers, error) {
 // runNetworkPolicy looks for traffic of the source's flow that no policy
 // allows, and writes an observation for each policy to blame.
 func (r *CheckReconciler) runNetworkPolicy(ctx context.Context, chk *kur8iov1alpha1.Check,
-	now time.Time) (kur8iov1alpha1.CheckResult, error) {
+	now time.Time) (outcome, error) {
 	pol, err := getPolicy(ctx, r.Client)
 	if err != nil {
-		return kur8iov1alpha1.CheckError, err
+		return outcome{}, err
 	}
 	t, err := r.readTiers(ctx)
 	if err != nil {
-		return kur8iov1alpha1.CheckError, err
+		return outcome{}, err
 	}
 	flow := chk.Spec.Source.NetworkPolicy.Flow
 	var blocked []blockedPod
@@ -185,10 +185,10 @@ func (r *CheckReconciler) runNetworkPolicy(ctx context.Context, chk *kur8iov1alp
 		err = fmt.Errorf("unknown flow %q", flow)
 	}
 	if err != nil {
-		return kur8iov1alpha1.CheckError, err
+		return outcome{}, err
 	}
 	if blocked, err = r.withoutOtherPolicies(ctx, blocked); err != nil {
-		return kur8iov1alpha1.CheckError, err
+		return outcome{}, err
 	}
 	obs := []incident.Observation{}
 	for _, res := range byPolicy(blocked) {
@@ -201,7 +201,7 @@ func (r *CheckReconciler) runNetworkPolicy(ctx context.Context, chk *kur8iov1alp
 		obs = append(obs, o)
 	}
 	if err := incident.Apply(ctx, r.Client, now, chk, obs, true); err != nil {
-		return kur8iov1alpha1.CheckError, err
+		return outcome{}, err
 	}
 	return summarize(obs), nil
 }

@@ -32,7 +32,8 @@ Copy from: `examples/plugin-sample` (smallest, build tag `sample`), `internal/pl
 ## Must stay true
 
 - A probe that cannot read something returns an error. It never says broken, and never says
-  fine. For one target of many: name the target without the field that `faultWhen` reads.
+  fine. For one target of many: name the target with `sdk.Unknown` and why. With `sdk.Later`
+  only if it waits on purpose: nobody hears of that.
 - A probe changes nothing.
 - An action looks at everything again right before it acts, and refuses what it cannot read.
 - An action finds the same reason again that was approved. Pass the reason as a parameter if

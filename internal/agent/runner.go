@@ -19,9 +19,11 @@ limitations under the License.
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -83,9 +85,10 @@ type Runner struct {
 	last    map[string]time.Time
 	running map[string]bool
 	fault   map[string]bool
-	failed  map[string]bool // last run could not be evaluated
-	sync    syncState
-	beat    time.Time
+	// failed are the checks whose last run had no answer.
+	failed map[string]noAnswer
+	sync   syncState
+	beat   time.Time
 
 	off offlineState
 }
@@ -136,11 +139,16 @@ func (r *Runner) tick(ctx context.Context) {
 	r.beat = now
 	if r.last == nil {
 		r.last, r.running = map[string]time.Time{}, map[string]bool{}
-		r.fault, r.failed = map[string]bool{}, map[string]bool{}
+		r.fault, r.failed = map[string]bool{}, map[string]noAnswer{}
 	}
 	var due []kur8iov1alpha1.Check
+	here := map[string]bool{}
 	for _, c := range snap.Checks {
-		if !applies(&c, snap.Node, snap.Policy) || r.running[c.Name] {
+		if !applies(&c, snap.Node, snap.Policy) {
+			continue
+		}
+		here[c.Name] = true
+		if r.running[c.Name] {
 			continue
 		}
 		interval := c.Spec.Interval.Duration
@@ -154,6 +162,8 @@ func (r *Runner) tick(ctx context.Context) {
 		r.running[c.Name] = true
 		due = append(due, c)
 	}
+	// Nobody waits for the answer of a check that is gone.
+	maps.DeleteFunc(r.failed, func(name string, _ noAnswer) bool { return !here[name] })
 	r.mu.Unlock()
 
 	for _, c := range due {
@@ -252,40 +262,26 @@ func (r *Runner) RunCheck(ctx context.Context, c *kur8iov1alpha1.Check, node *co
 		r.checkError(log, c.Name, err)
 		return
 	}
-	maint := incident.MaintenanceNames(r.Store.Get().Policy)
-	obs := make([]incident.Observation, 0, len(items))
-	fault := false
-	for _, it := range items {
-		vars := map[string]any{"result": it.Result, "node": nodeVar, "maintenanceNodes": maint}
-		o := incident.Observation{Target: it.Target, NodeName: r.NodeName}
-		o.Fault, o.Err = r.Engine.EvalBool(ctx, engine.KindCheckNode, string(c.Spec.FaultWhen), vars)
-		if o.Err != nil {
-			if res["ok"] == false {
-				o.Err = fmt.Errorf("%w (the probe failed: %v)", o.Err, res["error"])
-			}
-			r.checkError(log, c.Name, o.Err)
-			return
-		}
-		if o.Fault {
-			fault = true
-			for _, ev := range c.Spec.Evidence {
-				val, err := r.Engine.EvalEvidence(ctx, engine.KindCheckNode, string(ev.Expression), vars)
-				if err != nil {
-					val = engine.Truncate("<error: " + err.Error() + ">")
-				}
-				o.Evidence = append(o.Evidence, kur8iov1alpha1.EvidenceEntry{Name: ev.Name, Value: val})
-			}
-		}
-		obs = append(obs, o)
+	obs, fault, unknown, err := r.judge(ctx, c, items, res, nodeVar)
+	if err != nil {
+		r.checkError(log, c.Name, err)
+		return
 	}
 	result := kur8iov1alpha1.CheckPass
 	if fault {
 		result = kur8iov1alpha1.CheckFault
 	}
-	metrics.AgentCheckRuns.WithLabelValues(c.Name, string(result)).Inc()
-	r.mu.Lock()
-	delete(r.failed, c.Name)
-	r.mu.Unlock()
+	if unknown != nil {
+		r.checkError(log, c.Name, unknown)
+	} else {
+		metrics.AgentCheckRuns.WithLabelValues(c.Name, string(result)).Inc()
+		r.mu.Lock()
+		delete(r.failed, c.Name)
+		r.mu.Unlock()
+	}
+	// Without an answer for every target there is no telling that the fault
+	// is gone.
+	certain := fault || !slices.ContainsFunc(obs, func(o incident.Observation) bool { return o.Err != nil })
 
 	// The journal records changes, not every run.
 	kind := journal.KindClear
@@ -293,6 +289,9 @@ func (r *Runner) RunCheck(ctx context.Context, c *kur8iov1alpha1.Check, node *co
 		kind = journal.KindFault
 	}
 	r.note(func() bool {
+		if !certain {
+			return false
+		}
 		was, known := r.fault[c.Name]
 		r.fault[c.Name] = fault
 		return was != fault && (known || fault)
@@ -301,7 +300,9 @@ func (r *Runner) RunCheck(ctx context.Context, c *kur8iov1alpha1.Check, node *co
 	r.mu.Lock()
 	cl := r.client
 	r.mu.Unlock()
-	r.trackFault(c.Name, fault)
+	if certain {
+		r.trackFault(c.Name, fault)
+	}
 	err = fmt.Errorf("the API server is not available")
 	if cl != nil {
 		// Bounded, so an API server that drops packets cannot hold the check
@@ -336,10 +337,82 @@ func (r *Runner) RunCheck(ctx context.Context, c *kur8iov1alpha1.Check, node *co
 		journal.Entry{Kind: journal.KindSynced, Check: c.Name})
 }
 
-// checkError records a run that has no result: journaled once, logged and
-// counted. No incident is written.
+// judge evaluates the check for each target of res, the result of its probe,
+// and says whether one has the fault. unknown is why a plugin could not judge
+// one; the others count all the same. err is an expression that failed: then
+// none do.
+func (r *Runner) judge(ctx context.Context, c *kur8iov1alpha1.Check, items []incident.Item, res probe.Result,
+	nodeVar map[string]any) (obs []incident.Observation, fault bool, unknown, err error) {
+	maint := incident.MaintenanceNames(r.Store.Get().Policy)
+	obs = make([]incident.Observation, 0, len(items))
+	for _, it := range items {
+		vars := map[string]any{"result": it.Result, "node": nodeVar, "maintenanceNodes": maint}
+		o := incident.Observation{Target: it.Target, NodeName: r.NodeName}
+		if c.Spec.Source.Plugin != nil {
+			if o.Err = incident.Unjudged(it.Result); o.Err != nil {
+				if unknown == nil && !errors.Is(o.Err, incident.ErrLater) {
+					unknown = fmt.Errorf("%s %s: %w", o.Target.Kind, o.Target.Name, o.Err)
+				}
+				obs = append(obs, o)
+				continue
+			}
+		}
+		if o.Fault, err = r.Engine.EvalBool(ctx, engine.KindCheckNode, string(c.Spec.FaultWhen), vars); err != nil {
+			if res["ok"] == false {
+				err = fmt.Errorf("%w (the probe failed: %v)", err, res["error"])
+			}
+			return nil, false, nil, err
+		}
+		if o.Fault {
+			fault = true
+			for _, ev := range c.Spec.Evidence {
+				val, err := r.Engine.EvalEvidence(ctx, engine.KindCheckNode, string(ev.Expression), vars)
+				if err != nil {
+					val = engine.Truncate("<error: " + err.Error() + ">")
+				}
+				o.Evidence = append(o.Evidence, kur8iov1alpha1.EvidenceEntry{Name: ev.Name, Value: val})
+			}
+		}
+		obs = append(obs, o)
+	}
+	return obs, fault, unknown, nil
+}
+
+// noAnswer is a check whose runs cannot say whether there is a fault.
+type noAnswer struct {
+	since time.Time
+	err   error
+}
+
+// Unanswered lists the checks without an answer on this node, for the probe
+// AgentChecks. A plugin that does not run or answer is left out: it may not
+// be meant for this node, and the controller sees its pod and the Policy's
+// status.
+func (r *Runner) Unanswered() []probe.Unanswered {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := r.Clock.Now()
+	var out []probe.Unanswered
+	for name, f := range r.failed {
+		if !errors.Is(f.err, pluginclient.ErrPlugin) {
+			out = append(out, probe.Unanswered{Check: name, For: now.Sub(f.since), Error: engine.Redact(f.err.Error())})
+		}
+	}
+	slices.SortFunc(out, func(a, b probe.Unanswered) int { return cmp.Compare(a.Check, b.Check) })
+	return out
+}
+
+// checkError records a run that has no answer: journaled once, logged and
+// counted. No incident is written here; the probe AgentChecks sees it.
 func (r *Runner) checkError(log logr.Logger, check string, err error) {
-	r.note(func() bool { was := r.failed[check]; r.failed[check] = true; return !was },
+	r.note(func() bool {
+		was, known := r.failed[check]
+		if !known {
+			was.since = r.Clock.Now()
+		}
+		r.failed[check] = noAnswer{since: was.since, err: err}
+		return !known
+	},
 		journal.Entry{Kind: journal.KindProbeError, Check: check, Error: err.Error()})
 	log.Error(err, "Check could not be evaluated")
 	metrics.AgentCheckRuns.WithLabelValues(check, string(kur8iov1alpha1.CheckError)).Inc()
@@ -350,7 +423,7 @@ func (r *Runner) checkError(log logr.Logger, check string, err error) {
 func (r *Runner) note(changed func() bool, e journal.Entry) {
 	r.mu.Lock()
 	if r.fault == nil {
-		r.fault, r.failed = map[string]bool{}, map[string]bool{}
+		r.fault, r.failed = map[string]bool{}, map[string]noAnswer{}
 	}
 	ok := changed()
 	r.mu.Unlock()

@@ -6,7 +6,7 @@ what it may change in them; the ValidatingAdmissionPolicy below does.
 {{- if .Values.plugins.cnpg.enabled }}
 {{- $full := printf "%s-plugin-cnpg" (include "kur8io.fullname" .) }}
 {{- $sel := printf "app.kubernetes.io/name: %s\napp.kubernetes.io/instance: %s\napp.kubernetes.io/component: plugin-cnpg" (include "kur8io.name" .) .Release.Name }}
-{{- $labels := printf "helm.sh/chart: %s\n%s\napp.kubernetes.io/version: %s\napp.kubernetes.io/managed-by: %s" (include "kur8io.chart" .) $sel (.Chart.AppVersion | quote) .Release.Service }}
+{{- $labels := printf "helm.sh/chart: %s\n%s\n%s\napp.kubernetes.io/version: %s\napp.kubernetes.io/managed-by: %s" (include "kur8io.chart" .) (include "kur8io.partOf" .) $sel (.Chart.AppVersion | quote) .Release.Service }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -23,7 +23,10 @@ metadata:
   verbs: ["get", "list", "patch", "delete"]
 - apiGroups: [""]
   resources: ["pods/log"]
-  verbs: ["get"]` }}
+  verbs: ["get"]
+- apiGroups: ["networking.k8s.io"]
+  resources: ["networkpolicies"]
+  verbs: ["list"]` }}
 {{- range $ns := .Values.plugins.cnpg.namespaces | default (list "") }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -133,6 +136,8 @@ spec:
     metadata:
       labels:
         {{- $sel | nindent 8 }}
+        {{- include "kur8io.partOf" . | nindent 8 }}
+        kur8io.nlforge.se/plugin: cnpg
     spec:
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
@@ -162,6 +167,15 @@ spec:
             - --namespaces={{ join "," .Values.plugins.cnpg.namespaces }}
             - --socket-group={{ .Values.podSecurityContext.runAsGroup }}
             - --api-endpoints={{ include "kur8io.apiEndpoints" . }}
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: NODE_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
           securityContext:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false

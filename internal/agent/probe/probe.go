@@ -113,6 +113,9 @@ type Env struct {
 	// StaleConntrack finds stale connection tracking entries, for the probe
 	// of that name; nil when it is turned off.
 	StaleConntrack func(context.Context) ([]conntrack.Stale, error)
+	// Unanswered lists the agent's own checks without an answer, for
+	// AgentChecks.
+	Unanswered func() []Unanswered
 }
 
 // firstExisting returns the first of paths that exists under root.
@@ -144,7 +147,8 @@ func Known(p kur8iov1alpha1.NodeProbe) bool {
 		kur8iov1alpha1.ProbeAPIServerFlowControl, kur8iov1alpha1.ProbeHostLocalIPAM, kur8iov1alpha1.ProbeVolumeMounts,
 		kur8iov1alpha1.ProbeVolumeStats, kur8iov1alpha1.ProbeNodeFilesystems, kur8iov1alpha1.ProbeContainerLogs,
 		kur8iov1alpha1.ProbeKernelLimits, kur8iov1alpha1.ProbeTimeSync, kur8iov1alpha1.ProbeCPUThrottling,
-		kur8iov1alpha1.ProbeNodeNetwork, kur8iov1alpha1.ProbeStaleConntrack, kur8iov1alpha1.ProbeAPIServerStorage:
+		kur8iov1alpha1.ProbeNodeNetwork, kur8iov1alpha1.ProbeStaleConntrack, kur8iov1alpha1.ProbeAPIServerStorage,
+		kur8iov1alpha1.ProbeAgentChecks:
 		return true
 	}
 	return false
@@ -217,6 +221,8 @@ func Run(ctx context.Context, env *Env, src *kur8iov1alpha1.NodeSource) Result {
 		staleConntrack(ctx, env, r)
 	case kur8iov1alpha1.ProbeAPIServerStorage:
 		apiServerStorage(ctx, env, r)
+	case kur8iov1alpha1.ProbeAgentChecks:
+		agentChecks(env, r)
 	default:
 		r.fail(fmt.Errorf("unknown probe %q", src.Probe))
 	}

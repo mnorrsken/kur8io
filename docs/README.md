@@ -24,6 +24,7 @@ lists what they can use: [check sources and variables](reference/sources.md),
 | [`gitops`](gitops/README.md) | Argo CD and the applications of the infrastructure |
 | [`backup`](backup/README.md) | Backups by K8up and Velero |
 | [`capacity`](capacity/README.md) | [Disks, images and logs](capacity/disk.md) · [Pressure and evictions](capacity/pressure.md) · [Kernel limits and the clock](capacity/kernel.md) · [Limits, quotas and blocked drains](capacity/sizing.md) |
+| [`kuratio`](kuratio/README.md) | Kuratio's own checks, plugins and pods |
 
 ## How to read the pages
 

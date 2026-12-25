@@ -120,6 +120,12 @@ const (
 	// plugin steps, is True when a node agent has found the plugin with the
 	// probe or action. It does not change Ready: a plugin can start later.
 	ConditionPlugins = "Plugins"
+	// ConditionAnswering on a Check that the controller runs is False while
+	// its runs cannot say whether there is a fault: the reason is NoAnswer,
+	// or PluginDown when the plugin itself cannot be reached. The message has
+	// the error. A Check that the node agents run has it only while no agent
+	// finds its plugin; what fails on one node is in the probe AgentChecks.
+	ConditionAnswering = "Answering"
 	// ConditionNodeAgent on the Policy is True when Kuratio is installed with
 	// the node agent, False when it is turned off. It says nothing about the
 	// agent's health on a node. A Kuratio before v0.6.0 does not set it.

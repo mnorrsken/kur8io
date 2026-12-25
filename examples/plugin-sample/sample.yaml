@@ -17,7 +17,11 @@ spec:
     matchLabels: *labels
   template:
     metadata:
-      labels: *labels
+      labels:
+        app.kubernetes.io/name: kur8io-plugin-sample
+        # With these two Kuratio watches the plugin itself.
+        app.kubernetes.io/part-of: kuratio
+        kur8io.nlforge.se/plugin: sample
     spec:
       # It does not talk to the API server. A plugin that does gets a
       # ServiceAccount of its own, with only the rights it needs.

@@ -99,7 +99,8 @@ Kubernetes has in its own CEL, such as `quantity()` for `500Mi`. Which variables
 depends on the [source](reference/sources.md#variables).
 
 - **A field that is not there is an error, not `false`.** The check then has the result
-  `Error`, and its incidents stay as they are. Test with `has()` first:
+  `Error`, and its incidents stay as they are. After 15 minutes
+  [`kuratio`](kuratio/README.md) reports it. Test with `has()` first:
   `has(object.status.phase) && object.status.phase == 'Failed'`.
 - For a probe that can fail, choose what that means. `!result.ok` makes "I could not look"
   a fault. `has(result.limits) && ...` makes it no fault.
@@ -236,8 +237,8 @@ no changes to objects that GitOps or an operator manages.
 | What you see | Look at |
 | --- | --- |
 | `READY` is `False` | The condition's message: a mistake in an expression, or a kind that the cluster does not have |
-| `RESULT` is `Error` | An expression that reads a field that is not there, or a missing right to read. The controller's log says which |
-| A check of source `Node` finds nothing | The agent's log on that node. `agent.enabled` must not be `false` |
+| `RESULT` is `Error` | An expression that reads a field that is not there, or a missing right to read. The condition `Answering` of the check says which |
+| A check of source `Node` finds nothing | The incident `kuratio-agent-no-answer`, and the agent's log on that node. `agent.enabled` must not be `false` |
 | An incident, but no remediation | The domain's mode, the runbook's `when`, or two runbooks that fit |
 
 ## Good to know

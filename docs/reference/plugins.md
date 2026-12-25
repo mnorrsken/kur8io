@@ -452,7 +452,7 @@ Fields of `result`:
 | `unsafeReason` | string | why not |
 | `waiting` | string | other broken replicas of the cluster that have to wait |
 
-- For a replica that the plugin cannot judge there are only cluster, node and detail. Test with has(result.broken).
+- For a replica that the plugin does not judge there are only cluster and node, with unknown or later. Test with has(result.broken).
 
 ```yaml
 source:

@@ -1,0 +1,238 @@
+# Built-in rules: Kuratio itself.
+#
+# A check that cannot read what it needs leaves its incidents as they are, so
+# it looks like nothing is wrong. These rules say so.
+#
+# kuratio-check-no-answer: a check that the controller runs has had no answer
+# for 15 minutes, for all of its targets or for some. One incident per check,
+# with the reason. A plugin that waits on purpose does not count.
+#
+# kuratio-agent-no-answer: the same for the checks a node agent runs. One
+# incident per node, which names the checks.
+#
+# kuratio-plugin-down: a plugin that the Policy lists does not run where it is
+# needed, or does not answer. One incident for all of them, not one per check.
+#
+# kuratio-plugin-hung: the plugin's process runs, but does not answer who it
+# is. Restart its pod, low risk: a plugin keeps nothing. A new pod has a new
+# name, so a cooldown per target does not count for it; a pod that is younger
+# than 30 minutes is left alone instead.
+#
+# kuratio-pod-failing and kuratio-pods-missing: pods of Kuratio that cannot
+# start, crash, are not ready, or are not made at all. Only reported: a restart
+# does not repair the cause, and the kubelet already restarts an agent or a
+# controller that hangs. The state of the containers is read, not the pod's
+# Ready condition: that is also False when the pod's node is down, and other
+# rules report a node.
+#
+# When the controller itself is down, nothing here runs.
+#
+# Fault tests: test/fault/kuratio_test.go (kind, make test-fault), and
+# TestCNPGNetworkPolicy (make test-fault-cnpg).
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: kuratio-check-no-answer
+spec:
+  domain: kuratio
+  interval: 2m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: kur8io.nlforge.se/v1alpha1
+      kind: Check
+  faultWhen: >-
+    has(object.status) && has(object.status.conditions) && object.status.conditions.exists(c,
+    c.type == 'Answering' && c.status == 'False' && c.reason == 'NoAnswer' &&
+    now - timestamp(c.lastTransitionTime) > duration('15m'))
+  evidence:
+    - name: why
+      expression: object.status.conditions.filter(c, c.type == 'Answering')[0].message
+    - name: since
+      expression: string(object.status.conditions.filter(c, c.type == 'Answering')[0].lastTransitionTime)
+    - name: domain
+      expression: object.spec.domain
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: kuratio-agent-no-answer
+spec:
+  domain: kuratio
+  interval: 1m
+  source:
+    type: Node
+    node:
+      probe: AgentChecks
+  faultWhen: result.unanswered.exists(c, c.seconds > 900)
+  evidence:
+    - name: checks
+      expression: result.unanswered.filter(c, c.seconds > 900).map(c, c.check).join(', ')
+    - name: why
+      expression: >-
+        result.unanswered.filter(c, c.seconds > 900).map(c, c.check + ': ' + c.message).join('; ')
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: kuratio-plugin-down
+spec:
+  domain: kuratio
+  interval: 2m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: kur8io.nlforge.se/v1alpha1
+      kind: Check
+      aggregate:
+        apiVersion: kur8io.nlforge.se/v1alpha1
+        kind: Policy
+        name: cluster
+        where: >-
+          has(object.status) && has(object.status.conditions) && object.status.conditions.exists(c,
+          c.type == 'Answering' && c.status == 'False' && c.reason == 'PluginDown' &&
+          now - timestamp(c.lastTransitionTime) > duration('15m'))
+  faultWhen: size(objects) > 0
+  evidence:
+    - name: why
+      expression: objects[0].status.conditions.filter(c, c.type == 'Answering')[0].message
+    - name: checks-that-do-not-run
+      expression: objects.map(o, o.metadata.name).join(', ')
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: kuratio-plugin-hung
+spec:
+  domain: kuratio
+  interval: 1m
+  for: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Pod
+      infraNamespaces: true
+      labelSelector:
+        matchExpressions:
+          - {key: kur8io.nlforge.se/plugin, operator: Exists}
+      related:
+        - {name: policies, apiVersion: kur8io.nlforge.se/v1alpha1, kind: Policy}
+  # The error is that of the call that asks a plugin who it is. A plugin that
+  # speaks another version, or is not in the Policy, has another text.
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && has(object.spec.nodeName) && has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type == 'Ready' && c.status == 'True') &&
+    has(object.status.containerStatuses) && object.status.containerStatuses.all(c, has(c.state.running) &&
+    now - timestamp(c.state.running.startedAt) > duration('30m')) &&
+    'policies' in related && related.policies.exists(p, has(p.status) && has(p.status.plugins) &&
+    p.status.plugins.exists(s, s.name == object.metadata.labels['kur8io.nlforge.se/plugin'] &&
+    s.node == object.spec.nodeName && has(s.error) && s.error.contains('describing plugin ')))
+  evidence:
+    - name: plugin
+      expression: object.metadata.labels['kur8io.nlforge.se/plugin']
+    - name: node
+      expression: object.spec.nodeName
+    - name: error
+      expression: >-
+        related.policies.filter(p, has(p.status) && has(p.status.plugins)).map(p, p.status.plugins.filter(s,
+        s.name == object.metadata.labels['kur8io.nlforge.se/plugin'] && s.node == object.spec.nodeName && has(s.error))
+        .map(s, s.error).join('; ')).join('; ')
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: kuratio-restart-plugin
+spec:
+  domain: kuratio
+  diagnosis:
+    name: kuratio-plugin-hung
+    checks: [kuratio-plugin-hung]
+  risk: low
+  steps:
+    - name: restart-pod
+      action:
+        type: RestartPod
+      timeout: 3m
+  verification:
+    delay: 1m
+    retries: 3
+  cooldown: 30m
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: kuratio-pod-failing
+spec:
+  domain: kuratio
+  interval: 1m
+  for: 10m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Pod
+      infraNamespaces: true
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/part-of: kuratio
+  # A new pod needs a moment, so an upgrade opens no incidents. Between two
+  # crashes a container runs for a moment; that may not clear the fault.
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && now - timestamp(object.metadata.creationTimestamp) > duration('2m') &&
+    (object.status.phase == 'Pending' ||
+    (has(object.status.containerStatuses) ? object.status.containerStatuses : []).exists(c,
+    (has(c.state) && has(c.state.waiting)) ||
+    (!c.ready && has(c.state) && has(c.state.running)) ||
+    (c.restartCount >= 3 && has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) &&
+    now - timestamp(c.lastState.terminated.finishedAt) < duration('5m'))))
+  evidence:
+    - name: node
+      expression: "has(object.spec.nodeName) ? object.spec.nodeName : ''"
+    - name: waiting
+      expression: >-
+        (has(object.status.containerStatuses) ? object.status.containerStatuses : [])
+        .filter(c, has(c.state) && has(c.state.waiting)).map(c, c.name + ': ' +
+        (has(c.state.waiting.reason) ? c.state.waiting.reason : '') +
+        (has(c.state.waiting.message) ? ' ' + c.state.waiting.message : '')).join('; ')
+    - name: not-ready
+      expression: >-
+        (has(object.status.containerStatuses) ? object.status.containerStatuses : [])
+        .filter(c, !c.ready && has(c.state) && has(c.state.running)).map(c, c.name).join(', ')
+    - name: last-exit
+      expression: >-
+        (has(object.status.containerStatuses) ? object.status.containerStatuses : [])
+        .filter(c, has(c.lastState) && has(c.lastState.terminated)).map(c, c.name + ': ' +
+        (has(c.lastState.terminated.reason) ? c.lastState.terminated.reason : '') +
+        ' exit ' + string(c.lastState.terminated.exitCode) +
+        (has(c.lastState.terminated.message) ? ' ' + c.lastState.terminated.message : '')).join('; ')
+    - name: not-scheduled
+      expression: >-
+        has(object.status.conditions) ? object.status.conditions.filter(c, c.type == 'PodScheduled' &&
+        c.status == 'False' && has(c.message)).map(c, c.message).join('; ') : ''
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: kuratio-pods-missing
+spec:
+  domain: kuratio
+  interval: 2m
+  for: 15m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: apps/v1
+      kind: DaemonSet
+      infraNamespaces: true
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/part-of: kuratio
+  # Pods that were made and do not start are kuratio-pod-failing's.
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && has(object.status) &&
+    object.status.currentNumberScheduled < object.status.desiredNumberScheduled
+  evidence:
+    - name: pods
+      expression: >-
+        string(object.status.currentNumberScheduled) + ' of ' + string(object.status.desiredNumberScheduled)

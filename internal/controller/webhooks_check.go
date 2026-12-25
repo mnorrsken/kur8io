@@ -87,10 +87,10 @@ type webhookUse struct {
 // observation for each Service, or for the configuration that names a
 // Service that is gone.
 func (r *CheckReconciler) runWebhooks(ctx context.Context, chk *kur8iov1alpha1.Check,
-	now time.Time) (kur8iov1alpha1.CheckResult, error) {
+	now time.Time) (outcome, error) {
 	uses, err := r.webhookUses(ctx)
 	if err != nil {
-		return kur8iov1alpha1.CheckError, err
+		return outcome{}, err
 	}
 	timeout := chk.Spec.Source.Webhooks.Timeout.Duration
 	if timeout <= 0 {
@@ -98,7 +98,7 @@ func (r *CheckReconciler) runWebhooks(ctx context.Context, chk *kur8iov1alpha1.C
 	}
 	answers, err := r.tryBackends(ctx, uses, timeout)
 	if err != nil {
-		return kur8iov1alpha1.CheckError, err
+		return outcome{}, err
 	}
 	obs := []incident.Observation{}
 	for _, res := range byBackend(uses, answers) {
@@ -110,7 +110,7 @@ func (r *CheckReconciler) runWebhooks(ctx context.Context, chk *kur8iov1alpha1.C
 		obs = append(obs, o)
 	}
 	if err := incident.Apply(ctx, r.Client, now, chk, obs, true); err != nil {
-		return kur8iov1alpha1.CheckError, err
+		return outcome{}, err
 	}
 	return summarize(obs), nil
 }

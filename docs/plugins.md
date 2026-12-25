@@ -92,7 +92,7 @@ A probe has three possible answers. Keep them apart:
 | --- | --- | --- |
 | `Result{OK: true}` | It works | Ends the incident |
 | `Result{OK: false, Error: "..."}` | It is broken | Opens an incident, if the Check's `faultWhen` says so |
-| `return Result{}, err` | It cannot say | Opens nothing and ends nothing; the Check shows `Error` |
+| `return Result{}, err` | It cannot say | Opens nothing and ends nothing; the Check shows `Error`, and after 15 minutes [an incident](kuratio/README.md) has your error |
 
 The third one matters most. If the API does not answer or a file cannot be read, return an
 error. Reported as broken, it starts repairs of things that work. Reported as fine, it
@@ -119,8 +119,11 @@ sdk.Result{OK: false, Values: map[string]any{"targets": []any{
 - Each target gets its own incident. In rules, `result` is then that one target.
 - `kind` and `name` are required. `node` is the node it is on, if there is one.
 - Leave out what works: an incident ends when its target is no longer in the list.
-- If you cannot say for one target, name it but leave out the field that `faultWhen` reads.
-  Its incident then stays as it is.
+- If you cannot say for one target, name it with `sdk.Unknown: "<why>"`, such as what did
+  not answer. Its incident stays as it is, and after 15 minutes
+  [an incident](kuratio/README.md) has the reason.
+- If you leave a target for later on purpose, such as until a failover is over, name it with
+  `sdk.Later: "<what it waits for>"`. Its incident stays as it is, and nobody is told.
 - At most 256 targets count, so put the broken ones first.
 
 ### Actions
@@ -151,6 +154,8 @@ scope `Node`. What matters in it:
   is taken away: read-only file system, all capabilities dropped.
 - **Its own ServiceAccount**, with only the rights it needs, or no token at all.
 - **Tolerations** for all nodes it must look at.
+- **Labels** `app.kubernetes.io/part-of: kuratio` and `kur8io.nlforge.se/plugin: <name>`, so
+  that Kuratio reports pods that fail and [restarts a plugin that hangs](kuratio/README.md).
 - Kuratio's namespace must allow privileged pods, for the `hostPath` volumes. It already
   does for the node agent.
 
@@ -203,7 +208,7 @@ spec:
 - At most one runbook may match an incident. If two match, a human must act.
 - **An incident is diagnosed once.** If the repair is not allowed at that moment, for
   example in the middle of a failover, it stays with a human. When that will pass by
-  itself, let the probe say "cannot say" for this target until it has passed.
+  itself, let the probe name this target with `sdk.Later` until it has passed.
 
 Then list the plugin in the Policy, with the actions it may run. Without that, nothing
 calls it:
@@ -242,7 +247,7 @@ kubectl -n kur8io-system logs daemonset/<plugin>
 | `is not in the Policy's spec.plugins` | Add it to the Policy |
 | `the socket x.sock serves a plugin named "y"` | `Name` in the program and the socket's name must be the same |
 | `does not support dry run` | Set `DryRun: true`, and handle `req.DryRun` |
-| The Check shows `Error` | The probe returned an error, or a rule reads a field that is not there |
+| The Check shows `Error` | The probe returned an error, or a rule reads a field that is not there. For scope `Cluster` the Check's condition `Answering` has the reason, for scope `Node` the agent's log |
 | An incident, but no remediation | The domain's mode, and the runbook's `when` |
 | A low-risk runbook waits for approval | The plugin declares the action `RiskHigh`, or the domain is still in its soak period |
 

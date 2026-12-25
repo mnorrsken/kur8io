@@ -122,6 +122,8 @@ bounded, redacted evidence bundle and a notification; then a human acts.
 - Domains `gitops` (Argo CD: its own pods and infrastructure applications) and `backup` (K8up, Velero: report only) (2026-12-24):
   plain rules, no plugins. Kuratio never syncs an Application, starts or restores a backup, or unlocks a repository. An
   Application's sources can hold passwords: never in evidence or bundle.
+- Kuratio watches itself (2026-12-25, domain `kuratio`): the core says that a check has no answer (condition `Answering`, probe
+  `AgentChecks`), the plugin says why. A NetworkPolicy is only named, never changed. Only a hung plugin pod is restarted, low risk.
 
 ## Open questions (do not decide these in code)
 

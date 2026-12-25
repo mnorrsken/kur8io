@@ -208,6 +208,7 @@ func setup() error {
 			{Name: "networking", Mode: kur8iov1alpha1.ModeEnforce},
 			{Name: "gitops", Mode: kur8iov1alpha1.ModeEnforce},
 			{Name: "backup", Mode: kur8iov1alpha1.ModeEnforce},
+			{Name: "kuratio", Mode: kur8iov1alpha1.ModeEnforce},
 		}
 		if env.Topology == topologyOKD {
 			// Kuratio has no OKD adapter yet and sees faults in the control

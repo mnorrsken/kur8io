@@ -82,9 +82,9 @@ func (r *CheckReconciler) admit(ctx context.Context, obj client.Object) error {
 // runAdmission creates one object of each kind with dry run and writes an
 // observation for each webhook that could not be called.
 func (r *CheckReconciler) runAdmission(ctx context.Context, chk *kur8iov1alpha1.Check,
-	now time.Time) (kur8iov1alpha1.CheckResult, error) {
+	now time.Time) (outcome, error) {
 	if r.Namespace == "" {
-		return kur8iov1alpha1.CheckError, errors.New("the controller does not know its own namespace")
+		return outcome{}, errors.New("the controller does not know its own namespace")
 	}
 	var obs []incident.Observation
 	seen := map[kur8iov1alpha1.Target]bool{}
@@ -101,11 +101,11 @@ func (r *CheckReconciler) runAdmission(ctx context.Context, chk *kur8iov1alpha1.
 			if errors.As(createErr, &s) && s.Status().Code < http.StatusInternalServerError {
 				continue
 			}
-			return kur8iov1alpha1.CheckError, fmt.Errorf("creating a %s with dry run: %w", kind, createErr)
+			return outcome{}, fmt.Errorf("creating a %s with dry run: %w", kind, createErr)
 		}
 		res, target, err := r.webhook(ctx, m[1])
 		if err != nil {
-			return kur8iov1alpha1.CheckError, err
+			return outcome{}, err
 		}
 		if seen[target] {
 			continue
@@ -119,7 +119,7 @@ func (r *CheckReconciler) runAdmission(ctx context.Context, chk *kur8iov1alpha1.
 		obs = append(obs, o)
 	}
 	if err := incident.Apply(ctx, r.Client, now, chk, obs, true); err != nil {
-		return kur8iov1alpha1.CheckError, err
+		return outcome{}, err
 	}
 	errCount := 0
 	for _, o := range obs {

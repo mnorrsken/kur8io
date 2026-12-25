@@ -201,6 +201,7 @@ func run(nodeName, stateDir, hostRoot, distribution, healthAddr, metricsAddr, ap
 	runner.Env.InfraNamespaces = func() []string {
 		return incident.InfraNamespaces(st.Get().Policy, os.Getenv("POD_NAMESPACE"))
 	}
+	runner.Env.Unanswered = runner.Unanswered
 	ops.ImageFilesystem = func(ctx context.Context) (used, inodes float64, err error) {
 		return probe.ImageFilesystem(ctx, runner.Env)
 	}

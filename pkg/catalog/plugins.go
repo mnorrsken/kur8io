@@ -246,7 +246,7 @@ func plugins() []Plugin {
 					{"unsafeReason", tString, "why not"},
 					{"waiting", tString, "other broken replicas of the cluster that have to wait"},
 				},
-				Notes: []string{"For a replica that the plugin cannot judge there are only cluster, node and detail. Test with has(result.broken)."},
+				Notes: []string{"For a replica that the plugin does not judge there are only cluster and node, with unknown or later. Test with has(result.broken)."},
 			},
 			{
 				Name: "Clusters", Example: "result.primaryProblem != ''", Targets: "Cluster",

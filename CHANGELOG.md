@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+> **Apply the CRDs before the upgrade**: a new rule uses a new node probe.
+>
+> The domain `kuratio` is new: a Policy that does not name it gives it its `defaultMode`.
+
+### Added
+- **Kuratio watches itself (new domain `kuratio`)** — a check that cannot read what it looks for opened and closed nothing, and nobody was told. After 15 minutes there is now an incident with the reason. Also reported: plugins that the Policy lists but that do not run, and pods of Kuratio that crash, cannot start or are missing. A plugin that hangs is restarted (low risk). See [the domain `kuratio`](docs/kuratio/README.md).
+- **CloudNativePG: why an instance does not answer** — the reason names the node that asked and the NetworkPolicies that limit who may connect to the instance.
+- **Condition `Answering` on Checks** that the controller runs: whether the last run had an answer, since when, and why not.
+- **Node probe `AgentChecks`**, and for plugins the fields `unknown` and `later` (`sdk.Unknown`, `sdk.Later`) of a target: why it cannot be judged, or what it waits for.
+
+### Changed
+- **`RESULT` of a check whose objects cannot be read**, such as without the right to, is now `Error`. It kept the last result before.
+- **The CloudNativePG plugin may list NetworkPolicies.**
+- **Kuratio's pods** have the new labels `app.kubernetes.io/part-of: kuratio` and, for plugins, `kur8io.nlforge.se/plugin`, so they are replaced once in the upgrade.
+
 ## [0.14.1] - 2026-12-25
 
 > **Apply the CRDs before the upgrade**: the new rules use new actions.

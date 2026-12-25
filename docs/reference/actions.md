@@ -62,7 +62,7 @@ action:
         k8s-app: cilium
 ```
 
-Built-in rules that use it: [`cni-restart-cilium-not-ready`](../../charts/kur8io/rules/cni/cilium.yaml), [`cni-restart-cilium-operator`](../../charts/kur8io/rules/cni/cilium.yaml), [`cni-restart-cilium-agent`](../../charts/kur8io/rules/cni/cilium.yaml), [`cni-restart-flannel-not-ready`](../../charts/kur8io/rules/cni/flannel.yaml), [`cni-restart-multus`](../../charts/kur8io/rules/cni/multus.yaml) and 20 more.
+Built-in rules that use it: [`cni-restart-cilium-not-ready`](../../charts/kur8io/rules/cni/cilium.yaml), [`cni-restart-cilium-operator`](../../charts/kur8io/rules/cni/cilium.yaml), [`cni-restart-cilium-agent`](../../charts/kur8io/rules/cni/cilium.yaml), [`cni-restart-flannel-not-ready`](../../charts/kur8io/rules/cni/flannel.yaml), [`cni-restart-multus`](../../charts/kur8io/rules/cni/multus.yaml) and 21 more.
 
 ## RestartServicePods
 

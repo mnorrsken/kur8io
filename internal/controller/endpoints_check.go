@@ -61,12 +61,12 @@ type endpoint struct {
 // are not ready are left out: they are not served by the Service, and other
 // checks see why.
 func (r *CheckReconciler) runEndpoints(ctx context.Context, chk *kur8iov1alpha1.Check,
-	now time.Time) (kur8iov1alpha1.CheckResult, error) {
+	now time.Time) (outcome, error) {
 	src := chk.Spec.Source.Endpoints
 	var list discoveryv1.EndpointSliceList
 	if err := r.APIReader.List(ctx, &list, client.InNamespace(src.Namespace),
 		client.MatchingLabels{discoveryv1.LabelServiceName: src.Name}); err != nil {
-		return kur8iov1alpha1.CheckError, fmt.Errorf("listing EndpointSlices of %s/%s: %w", src.Namespace, src.Name, err)
+		return outcome{}, fmt.Errorf("listing EndpointSlices of %s/%s: %w", src.Namespace, src.Name, err)
 	}
 	eps := readyEndpoints(list.Items, src.Port)
 	complete := len(eps) <= maxEndpoints
@@ -117,7 +117,7 @@ func (r *CheckReconciler) runEndpoints(ctx context.Context, chk *kur8iov1alpha1.
 		obs = append(obs, o)
 	}
 	if err := incident.Apply(ctx, r.Client, now, chk, obs, complete); err != nil {
-		return kur8iov1alpha1.CheckError, err
+		return outcome{}, err
 	}
 	if errCount > 0 {
 		metrics.CheckEvaluationErrors.WithLabelValues(chk.Name).Add(float64(errCount))

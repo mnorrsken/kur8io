@@ -56,6 +56,12 @@ const (
 	serverLogger = "postgres"
 	// maxDetail caps the log message in the evidence.
 	maxDetail = 300
+	// maxUnknown caps why nobody can judge a replica. It names policies too.
+	maxUnknown = 800
+	// maxExplained is for how many replicas that is said in full: an answer
+	// has a limited size. The others get maxUnexplained bytes.
+	maxExplained   = 10
+	maxUnexplained = 100
 )
 
 // logLine is one line of an instance's log: the instance manager's own, one
@@ -204,10 +210,13 @@ func (l *logLine) server() bool {
 	return false
 }
 
-func text(parts ...string) string {
-	s := strings.Join(strings.Fields(strings.Join(parts, " ")), " ")
-	if len(s) > maxDetail {
-		s = strings.ToValidUTF8(s[:maxDetail], "")
+func text(parts ...string) string { return short(strings.Join(parts, " "), maxDetail) }
+
+// short makes s one line of at most n bytes.
+func short(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > n {
+		s = strings.ToValidUTF8(s[:n], "")
 	}
 	return s
 }

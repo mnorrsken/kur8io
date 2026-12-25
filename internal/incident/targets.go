@@ -17,10 +17,13 @@ limitations under the License.
 package incident
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+	"github.com/mnorrsken/kur8io/internal/engine"
+	"github.com/mnorrsken/kur8io/pkg/plugin/sdk"
 )
 
 // MaxTargets caps how many targets one probe run may name.
@@ -34,6 +37,23 @@ type Item struct {
 	// Result is what CEL sees as result: the item's fields, plus ok, error
 	// and latencyMs of the call where the item has none.
 	Result map[string]any
+}
+
+// ErrLater marks a target that a plugin does not judge now, on purpose. It is
+// no fault of Kuratio's, so nobody needs to hear of it.
+var ErrLater = errors.New("not judged now")
+
+// Unjudged returns why a plugin did not judge a target, or nil if it did. The
+// incident of such a target stays as it is, whatever the check's faultWhen
+// makes of the fields.
+func Unjudged(result map[string]any) error {
+	if why, _ := result[sdk.Later].(string); why != "" {
+		return fmt.Errorf("%w: %s", ErrLater, engine.Redact(why))
+	}
+	if why, _ := result[sdk.Unknown].(string); why != "" {
+		return errors.New(engine.Redact(why))
+	}
+	return nil
 }
 
 // Targets splits a probe's result into its targets. Each item of the

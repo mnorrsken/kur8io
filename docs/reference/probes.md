@@ -42,6 +42,7 @@ that one target, and also has:
 | [`CPUThrottling`](#cputhrottling) | Reads how often containers with a CPU limit had to wait for it, in the infrastructure namespaces |
 | [`NodeNetwork`](#nodenetwork) | Sends small and large packets to the agents on the other nodes |
 | [`StaleConntrack`](#staleconntrack) | Finds UDP connection tracking entries that still send a Service's packets to a pod that is gone |
+| [`AgentChecks`](#agentchecks) | Asks the agent which of its own checks have no answer on the node: a probe or a plugin that cannot read what it needs, or an expression that fails |
 | [`ServiceProxy`](#serviceproxy) | Connects to the API through its Service address and directly, to see whether kube-proxy, or what replaces it, works on the node |
 | [`HostLocalIPAM`](#hostlocalipam) | Reads the pod addresses that the host-local plugin gave out (Flannel, kindnet, bridge) |
 | [`Certificates`](#certificates) | Reads when the certificates of the kubelet, the control plane and etcd on the node expire |
@@ -508,6 +509,30 @@ faultWhen: has(result.stale) && result.stale > 0
 ```
 
 Built-in rules that use it: [`networking-conntrack-stale`](../../charts/kur8io/rules/networking/services.yaml).
+
+## AgentChecks
+
+Asks the agent which of its own checks have no answer on the node: a probe or a plugin that cannot read what it needs, or an expression that fails.
+
+`ok` is true when: every check had an answer in its last run.
+
+Fields of `result`:
+
+| Name | Type | Meaning |
+| --- | --- | --- |
+| `unanswered` | list of maps | one for each check without: check (its name), seconds (since the first run without), message |
+
+- A plugin that does not run on the node, or does not answer at all, is left out: it may not be meant for this node.
+
+```yaml
+source:
+  type: Node
+  node:
+    probe: AgentChecks
+faultWhen: result.unanswered.exists(c, c.seconds > 900)
+```
+
+Built-in rules that use it: [`kuratio-agent-no-answer`](../../charts/kur8io/rules/kuratio/kuratio.yaml).
 
 ## ServiceProxy
 

@@ -18,10 +18,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -469,7 +471,7 @@ func TestAPIEndpoints(t *testing.T) {
 	https, other := "https", "metrics"
 	port, otherPort := int32(6443), int32(9000)
 	notReady := false
-	slices := []discoveryv1.EndpointSlice{
+	eps := []discoveryv1.EndpointSlice{
 		{
 			Ports: []discoveryv1.EndpointPort{{Name: &other, Port: &otherPort}, {Name: &https, Port: &port}},
 			Endpoints: []discoveryv1.Endpoint{
@@ -480,7 +482,7 @@ func TestAPIEndpoints(t *testing.T) {
 		},
 		{Endpoints: []discoveryv1.Endpoint{{Addresses: []string{"10.0.0.9"}}}}, // no port
 	}
-	got := APIEndpoints(slices)
+	got := APIEndpoints(eps)
 	if want := []string{"10.0.0.1:6443", "[fd00::3]:6443"}; strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("endpoints = %v, want %v", got, want)
 	}
@@ -907,5 +909,132 @@ func TestRunPluginCheck(t *testing.T) {
 	r.RunCheck(ctx, &chk, nil)
 	if got := readKinds(t, jdir); len(got) != before+1 || got[before] != "probe-error" {
 		t.Fatalf("away: journal = %v", got)
+	}
+}
+
+// TestUnanswered: what the probe AgentChecks says about the runner's checks.
+func TestUnanswered(t *testing.T) {
+	ctx := context.Background()
+	const unit, fUp, fName = "Unit", "up", "name"
+	var targets []any
+	dir, _ := plugintest.Serve(t, &sdk.Plugin{Name: pluginCNI, Version: "v1", Probes: []sdk.Probe{{Name: "Units",
+		Run: func(context.Context, sdk.ProbeRequest) (sdk.Result, error) {
+			return sdk.Result{OK: true, Values: map[string]any{"targets": targets}}, nil
+		}}}})
+	eng, err := engine.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, jdir := openJournal(t)
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetPolicy(&kur8iov1alpha1.Policy{Name: kur8iov1alpha1.PolicyName, Spec: kur8iov1alpha1.PolicySpec{
+		Plugins: []kur8iov1alpha1.PluginPolicy{{Name: pluginCNI}, {Name: "gone"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	now := t0
+	clk := clocktesting.NewFakePassiveClock(now)
+	reg := &pluginclient.Registry{Dir: dir, NodeName: nodeName, Now: func() time.Time { return clk.Now() }}
+	defer reg.Close()
+	r := &Runner{NodeName: nodeName, Store: st, Engine: eng, Journal: j, Clock: clk, Plugins: reg, Env: &probe.Env{}}
+	r.Env.Unanswered = r.Unanswered
+	c := newClient(t)
+	r.SetClient(c)
+	units := kur8iov1alpha1.Check{Name: "units", Spec: kur8iov1alpha1.CheckSpec{Domain: nodeDomain,
+		Source: kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourcePlugin,
+			Plugin: &kur8iov1alpha1.PluginSource{Plugin: pluginCNI, Probe: "Units"}},
+		FaultWhen: "!result.up"}}
+	run := func(chk *kur8iov1alpha1.Check, after time.Duration) {
+		clk.SetTime(t0.Add(after))
+		r.RunCheck(ctx, chk, nil)
+	}
+	item := func(name, key string, value any) any {
+		return map[string]any{"kind": unit, fName: name, key: value}
+	}
+	// present are the incidents' targets, those without the fault with a -.
+	present := func() string {
+		t.Helper()
+		var list kur8iov1alpha1.IncidentList
+		if err := c.List(ctx, &list); err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, i := range list.Items {
+			if i.Status.FaultPresent {
+				out = append(out, i.Spec.Target.Name)
+			} else {
+				out = append(out, "-"+i.Spec.Target.Name)
+			}
+		}
+		slices.Sort(out)
+		return strings.Join(out, " ")
+	}
+	unanswered := func() string {
+		t.Helper()
+		res := probe.Run(ctx, r.Env, &kur8iov1alpha1.NodeSource{Probe: kur8iov1alpha1.ProbeAgentChecks})
+		list := res["unanswered"].([]any)
+		out := make([]string, 0, len(list))
+		for _, x := range list {
+			m := x.(map[string]any)
+			out = append(out, fmt.Sprintf("%s %d %s", m["check"], m["seconds"], m["message"]))
+		}
+		if (res["ok"] == true) != (len(out) == 0) {
+			t.Errorf("ok is %v with %v", res["ok"], out)
+		}
+		return strings.Join(out, "; ")
+	}
+
+	targets = []any{item("a", fUp, false), item("b", fUp, false)}
+	run(&units, 0)
+	if got := present(); got != "a b" || unanswered() != "" {
+		t.Fatalf("incidents %q, unanswered %q", got, unanswered())
+	}
+
+	// a has no answer: its incident stays, b's ends, c is new
+	targets = []any{item("a", sdk.Unknown, "no socket"), item("c", fUp, false)}
+	run(&units, time.Minute)
+	run(&units, 3*time.Minute)
+	if got := present(); got != "-b a c" {
+		t.Errorf("one unknown: incidents %q", got)
+	}
+	if got := unanswered(); got != "units 120 Unit a: no socket" {
+		t.Errorf("one unknown: %q", got)
+	}
+
+	// no target has an answer: the journal does not say that the fault is
+	// gone, and a target that is gone is still resolved
+	targets = []any{item("a", sdk.Unknown, "no socket")}
+	run(&units, 4*time.Minute)
+	if got := present(); got != "-b -c a" {
+		t.Errorf("all unknown: incidents %q", got)
+	}
+	if got := strings.Join(readKinds(t, jdir), ","); got != "fault,synced,probe-error" {
+		t.Errorf("all unknown: journal %s", got)
+	}
+
+	// on purpose is an answer
+	targets = []any{item("a", sdk.Later, "it waits")}
+	run(&units, 5*time.Minute)
+	if got := present(); got != "-b -c a" || unanswered() != "" {
+		t.Errorf("later: incidents %q, unanswered %q", got, unanswered())
+	}
+
+	// an expression that fails, and a plugin that is not on this node
+	bad := healthCheck(nil)
+	bad.Name, bad.Spec.FaultWhen = "bad", "result.nope"
+	bad.Spec.Source.Node.Probe = kur8iov1alpha1.ProbeAgentChecks
+	run(&bad, 6*time.Minute)
+	gone := pluginCheck("gone")
+	run(&gone, 6*time.Minute)
+	run(&gone, 8*time.Minute)
+	if got := unanswered(); !strings.HasPrefix(got, "bad 120 ") || strings.Contains(got, "gone") {
+		t.Errorf("a bad expression: %q", got)
+	}
+	// nobody waits for a check that is gone
+	r.tick(ctx)
+	if got := unanswered(); got != "" {
+		t.Errorf("after the check is gone: %q", got)
 	}
 }

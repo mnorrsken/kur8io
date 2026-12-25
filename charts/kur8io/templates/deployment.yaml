@@ -30,6 +30,7 @@ spec:
         {{- end }}
       labels:
         {{- include "kur8io.selectorLabels" . | nindent 8 }}
+        {{- include "kur8io.partOf" . | nindent 8 }}
     spec:
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:

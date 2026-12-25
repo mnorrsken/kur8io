@@ -584,6 +584,7 @@ spec:
                         - NodeNetwork
                         - StaleConntrack
                         - APIServerStorage
+                        - AgentChecks
                         type: string
                       timeout:
                         default: 5s

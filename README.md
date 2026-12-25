@@ -38,6 +38,7 @@ every repair, and what to do about the faults Kuratio only reports.
 | [`gitops`](docs/gitops/README.md) | A hung Argo CD pod; an Argo CD controller that looks healthy but does nothing | Infrastructure applications that cannot sync; Git or a repository that cannot be loaded |
 | [`backup`](docs/backup/README.md) | Nothing | Failed or missing backups of K8up and Velero, storage that Velero cannot use |
 | [`capacity`](docs/capacity/README.md) | A node's disk that fills up: unused images, old journal files; failed pods that were replaced; a time service that stopped | Nodes under pressure, eviction storms, pods with very large logs, kernel limits (sysctl); limits, quotas and PodDisruptionBudgets that are too tight |
+| [`kuratio`](docs/kuratio/README.md) | A plugin of Kuratio that hangs | Checks that cannot read what they look for, and why; plugins that are down; Kuratio's own pods that fail |
 
 Supported distributions: **kubeadm** and **k3s**. CNIs with their own rules:
 **Flannel**, **Cilium** and **OVN-Kubernetes** as OKD runs it (the domains `cni` and

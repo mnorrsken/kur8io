@@ -60,10 +60,10 @@ func clusterPlugin(src *kur8iov1alpha1.CheckSource) bool {
 // they are. While the plugin may still be starting there is no run: the error
 // is pluginclient.ErrStarting.
 func (r *CheckReconciler) runPlugin(ctx context.Context, chk *kur8iov1alpha1.Check,
-	now time.Time) (kur8iov1alpha1.CheckResult, error) {
+	now time.Time) (outcome, error) {
 	pol, err := getPolicy(ctx, r.Client)
 	if err != nil {
-		return kur8iov1alpha1.CheckError, err
+		return outcome{}, err
 	}
 	src := chk.Spec.Source.Plugin
 	if r.Plugins == nil {
@@ -75,24 +75,18 @@ func (r *CheckReconciler) runPlugin(ctx context.Context, chk *kur8iov1alpha1.Che
 	}
 	if errors.Is(err, pluginclient.ErrStarting) {
 		logf.FromContext(ctx).Info("Check waits for its plugin", "check", chk.Name, "reason", err.Error())
-		return "", err
+		return outcome{}, err
 	}
 	if err != nil {
-		metrics.CheckEvaluationErrors.WithLabelValues(chk.Name).Inc()
-		if r.Recorder != nil {
-			r.Recorder.Eventf(chk, nil, corev1.EventTypeWarning, EventPluginFailed, "Probe", "%s", cut(err.Error(), 512))
-		}
-		return kur8iov1alpha1.CheckError, nil
+		r.pluginFailed(chk, err)
+		return outcome{result: kur8iov1alpha1.CheckError, noAnswer: err}, nil
 	}
 
 	items, complete, err := incident.Targets(res, kur8iov1alpha1.Target{Kind: kindPlugin, Name: string(src.Plugin)},
 		"plugin "+string(src.Plugin))
 	if err != nil {
-		metrics.CheckEvaluationErrors.WithLabelValues(chk.Name).Inc()
-		if r.Recorder != nil {
-			r.Recorder.Eventf(chk, nil, corev1.EventTypeWarning, EventPluginFailed, "Probe", "%s", cut(err.Error(), 512))
-		}
-		return kur8iov1alpha1.CheckError, nil
+		r.pluginFailed(chk, err)
+		return outcome{result: kur8iov1alpha1.CheckError, noAnswer: err}, nil
 	}
 	maint := incident.MaintenanceNames(pol)
 	obs := make([]incident.Observation, 0, len(items))
@@ -103,11 +97,25 @@ func (r *CheckReconciler) runPlugin(ctx context.Context, chk *kur8iov1alpha1.Che
 			"node":             map[string]any{"metadata": map[string]any{fieldName: it.Node}},
 			"maintenanceNodes": maint,
 		}
-		judge(ctx, r.Engine, chk, engine.KindCheckNode, vars, &o)
+		if o.Err = incident.Unjudged(it.Result); o.Err == nil {
+			judge(ctx, r.Engine, chk, engine.KindCheckNode, vars, &o)
+		}
 		obs = append(obs, o)
 	}
 	if err := incident.Apply(ctx, r.Client, now, chk, obs, complete); err != nil {
-		return kur8iov1alpha1.CheckError, err
+		return outcome{}, err
 	}
-	return summarize(obs), nil
+	out := summarize(obs)
+	if out.noAnswer != nil {
+		r.pluginFailed(chk, out.noAnswer)
+	}
+	return out, nil
+}
+
+// pluginFailed counts and reports a run without an answer.
+func (r *CheckReconciler) pluginFailed(chk *kur8iov1alpha1.Check, err error) {
+	metrics.CheckEvaluationErrors.WithLabelValues(chk.Name).Inc()
+	if r.Recorder != nil {
+		r.Recorder.Eventf(chk, nil, corev1.EventTypeWarning, EventPluginFailed, "Probe", "%s", cut(err.Error(), 512))
+	}
 }

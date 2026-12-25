@@ -234,6 +234,16 @@ func nodeProbes() []Probe {
 			},
 			Notes: []string{noteNoFields, "Turned off with agent.staleConntrack: false in the Helm values."},
 		}),
+		nodeProbe(kur8iov1alpha1.ProbeAgentChecks, "", "result.unanswered.exists(c, c.seconds > 900)", Probe{
+			Description: "Asks the agent which of its own checks have no answer on the node: a probe or a plugin that cannot " +
+				"read what it needs, or an expression that fails.",
+			OK: "every check had an answer in its last run",
+			Results: []Field{
+				{"unanswered", tList, "one for each check without: check (its name), seconds (since the first run without), message"},
+			},
+			Notes: []string{"A plugin that does not run on the node, or does not answer at all, is left out: it may not be meant " +
+				"for this node."},
+		}),
 		nodeProbe(kur8iov1alpha1.ProbeServiceProxy, "", "!result.ok && result.endpointReachable", Probe{
 			Description: "Connects to the API through its Service address and directly, to see whether kube-proxy, or what " +
 				"replaces it, works on the node.",

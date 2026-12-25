@@ -55,6 +55,20 @@ const startGrace = time.Minute
 // than startGrace. The caller should try again, not warn.
 var ErrStarting = errors.New("the plugin may still be starting")
 
+// ErrPlugin is returned when the plugin itself cannot be used: it does not
+// run here, does not answer or is another one. Without it an error is about
+// what the plugin was asked.
+var ErrPlugin = errors.New("the plugin cannot be used")
+
+// ErrNotListed is returned for a plugin that the Policy does not list: the
+// admin has not turned it on, so nobody misses its answer.
+var ErrNotListed = errors.New("is not in the Policy's spec.plugins")
+
+// down marks an error as one of the plugin itself. The message stays.
+type down struct{ error }
+
+func (d down) Unwrap() []error { return []error{ErrPlugin, d.error} }
+
 // Registry holds a connection to each plugin socket found in Dir.
 type Registry struct {
 	// Dir holds the sockets; empty means sdk.DefaultSocketDir.
@@ -144,8 +158,17 @@ func (r *Registry) notReached(name string, err error) error {
 }
 
 // get returns the plugin's connection and description, describing it if
-// needed. It errs when there is no socket or the plugin does not answer.
+// needed. It errs with ErrPlugin when there is no socket or the plugin does
+// not answer.
 func (r *Registry) get(ctx context.Context, name string) (*plugin, *pb.DescribeResponse, error) {
+	p, desc, err := r.describe(ctx, name)
+	if err != nil {
+		return nil, nil, down{err}
+	}
+	return p, desc, nil
+}
+
+func (r *Registry) describe(ctx context.Context, name string) (*plugin, *pb.DescribeResponse, error) {
 	path := sdk.SocketPath(r.dir(), name)
 	r.mu.Lock()
 	if r.plugins == nil {
@@ -242,7 +265,7 @@ func listed(pol *kur8iov1alpha1.Policy, name kur8iov1alpha1.PluginName) (kur8iov
 			}
 		}
 	}
-	return kur8iov1alpha1.PluginPolicy{}, fmt.Errorf("plugin %s is not in the Policy's spec.plugins", name)
+	return kur8iov1alpha1.PluginPolicy{}, fmt.Errorf("plugin %s %w", name, ErrNotListed)
 }
 
 func params(p kur8iov1alpha1.PluginParams) map[string]string {

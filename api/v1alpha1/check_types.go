@@ -86,7 +86,7 @@ const (
 )
 
 // NodeProbe is a typed probe the node agent runs on the host network.
-// +kubebuilder:validation:Enum=KubeletHealthz;ContainerRuntime;CNIConfig;SystemdUnit;HTTP;TCP;DNS;Memory;APIServerReadyz;Etcd;ServiceProxy;Certificates;APIServerFlowControl;HostLocalIPAM;VolumeMounts;VolumeStats;NodeFilesystems;ContainerLogs;KernelLimits;TimeSync;CPUThrottling;NodeNetwork;StaleConntrack;APIServerStorage
+// +kubebuilder:validation:Enum=KubeletHealthz;ContainerRuntime;CNIConfig;SystemdUnit;HTTP;TCP;DNS;Memory;APIServerReadyz;Etcd;ServiceProxy;Certificates;APIServerFlowControl;HostLocalIPAM;VolumeMounts;VolumeStats;NodeFilesystems;ContainerLogs;KernelLimits;TimeSync;CPUThrottling;NodeNetwork;StaleConntrack;APIServerStorage;AgentChecks
 type NodeProbe string
 
 const (
@@ -152,6 +152,9 @@ const (
 	// ProbeAPIServerStorage reads the node's own API server's /metrics: how
 	// large the stored objects of each resource are.
 	ProbeAPIServerStorage NodeProbe = "APIServerStorage"
+	// ProbeAgentChecks asks the agent itself which of its checks have no
+	// answer on the node, and since when.
+	ProbeAgentChecks NodeProbe = "AgentChecks"
 )
 
 // CheckSource says what a check observes.

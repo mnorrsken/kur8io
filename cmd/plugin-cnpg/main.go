@@ -93,5 +93,6 @@ func newPlugin(namespaces []string, endpoints string, log *slog.Logger) (*cnpg.P
 	if err != nil {
 		return nil, err
 	}
-	return &cnpg.Plugin{Namespaces: namespaces, Kube: kube, Dynamic: dyn}, nil
+	return &cnpg.Plugin{Namespaces: namespaces, Kube: kube, Dynamic: dyn,
+		Node: os.Getenv("NODE_NAME"), NodeIP: os.Getenv("NODE_IP")}, nil
 }

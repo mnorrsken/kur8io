@@ -19,8 +19,17 @@
 {{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
+{{/*
+Kuratio's rules about itself (rules/kuratio) find its pods by this label. It
+is in no selector: those cannot change on an upgrade.
+*/}}
+{{- define "kur8io.partOf" -}}
+app.kubernetes.io/part-of: kuratio
+{{- end }}
+
 {{- define "kur8io.labels" -}}
 helm.sh/chart: {{ include "kur8io.chart" . }}
+{{ include "kur8io.partOf" . }}
 {{ include "kur8io.selectorLabels" . }}
 app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
@@ -48,6 +57,7 @@ app.kubernetes.io/component: agent
 
 {{- define "kur8io.agentLabels" -}}
 helm.sh/chart: {{ include "kur8io.chart" . }}
+{{ include "kur8io.partOf" . }}
 {{ include "kur8io.agentSelectorLabels" . }}
 app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}

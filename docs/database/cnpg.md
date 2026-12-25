@@ -33,8 +33,8 @@ spec:
 
 - The plugin runs next to the controller, on the control-plane nodes.
 - It reads the Cluster objects, the instances' pods and logs, and each instance's status
-  page on port 8000. If you have NetworkPolicies, let the control-plane nodes in on that
-  port. It does not check the certificate of that page, because the CA is in a Secret and
+  page on port 8000. If you have NetworkPolicies, [let the control-plane nodes in](#the-plugin-gets-no-answer)
+  on that port. It does not check the certificate of that page, because the CA is in a Secret and
   the plugin cannot read Secrets. It has no database password.
 - It can delete a replica's pod, and set one annotation on it. An admission policy in the
   API server refuses everything else, and every change to a primary.
@@ -59,7 +59,8 @@ The evidence `reason` says why its data is of no use, if the log proves it:
 Hibernated clusters, and those with reconciliation turned off, are left out.
 
 If the primary gives no answer, nobody can say whether its replicas are fine. Then
-`database-cnpg-replica-broken` shows `Error`, and opens and closes nothing.
+`database-cnpg-replica-broken` shows `Error`, and opens and closes nothing. After 15 minutes
+`kuratio-check-no-answer` reports it, [with the reason](#the-plugin-gets-no-answer).
 
 ## What is repaired
 
@@ -112,12 +113,38 @@ kubectl cnpg status <cluster> -n <namespace>     # needs the kubectl plugin
 | `state: crashing`, `reason: unknown` | The `detail` has PostgreSQL's last words: memory, settings, a full disk |
 | `state: starting` | It replays WAL after a crash, or waits for WAL. Look at its log |
 | `state: not-started` | The pod has no node, no volume or no image, or the copy of the primary fails |
-| `state: unreachable` | Its node is down, or a NetworkPolicy blocks port 8000 |
+| `state: unreachable` | Its node is down, or a NetworkPolicy blocks port 8000. The `detail` names the policies |
 | A restart did not help | If the primary is fine: `kubectl cnpg destroy <cluster> <number>` |
 | `no-primary` | Find out why the primary is down before you delete anything. A replica's volume may be the last good copy |
 | `blocked`, not enough disk space | Grow `spec.storage.size`. Often the cause is `archiving-failing`: WAL piles up until it is archived |
 | `archiving-failing` | The store's address, credentials and room. `Expected empty archive`: the path belongs to an older cluster. Backups wait until this works |
 | `instances-missing` | Pods that wait for a node, or a copy that never ends |
+
+### The plugin gets no answer
+
+The incident `kuratio-check-no-answer` about `database-cnpg-replica-broken` says which
+instance was asked, from which node, and which NetworkPolicies limit who may connect to it:
+
+```text
+asking instance pg-1 from node cp-1 (192.0.2.18): ... i/o timeout; NetworkPolicies that
+limit who may connect to it: ingress; none allows this node on port 8000
+```
+
+Kuratio does not change a policy. Let all control-plane nodes in, because the controller can
+move to another one:
+
+```yaml
+  ingress:
+    - from:
+        - ipBlock: {cidr: 192.0.2.18/32}    # each control-plane node
+      ports:
+        - {port: 8000, protocol: TCP}
+```
+
+"They seem to allow this node" means that the policy looks right and the connection still
+fails. Some networks do not apply addresses to nodes. Cilium does so only with the setting
+`policy-cidr-match-mode: nodes`; without it you need Cilium's own kind of policy. Kuratio reads only the NetworkPolicies of Kubernetes, so with
+"no NetworkPolicy limits" also look at other policies and firewalls.
 
 To stop outdated replicas from happening, set up WAL archiving, or raise `wal_keep_size`.
 

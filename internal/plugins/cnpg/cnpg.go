@@ -146,6 +146,9 @@ type Plugin struct {
 	Namespaces []string
 	Kube       kubernetes.Interface
 	Dynamic    dynamic.Interface
+	// Node and NodeIP are where the plugin runs, to say from where an
+	// instance does not answer.
+	Node, NodeIP string
 
 	// For tests; nil and zero mean the real ones.
 	Now       func() time.Time
@@ -171,7 +174,7 @@ func (p *Plugin) SDK(v string) *sdk.Plugin {
 				"target each: the instance's Pod. Values: cluster, broken, state, reason (damaged, outdated, " +
 				"diverged or empty: why the data is of no use), detail, safe (the primary and the cluster allow a " +
 				"repair), unsafeReason, waiting (other broken replicas of the cluster whose repair has to wait). " +
-				"Without broken nobody can say, or its repair has to wait.",
+				"Without broken there is unknown (why nobody can say) or later (what its repair waits for).",
 			Run: p.replicas,
 		},
 		{
@@ -291,10 +294,15 @@ func (v *view) primaryProblem() string {
 	return ""
 }
 
+// later is an error that passes by itself, or that another check reports: the
+// replica is not judged now, on purpose.
+type later struct{ error }
+
 // primary asks the primary, and fails unless it is one and works.
 func (p *Plugin) primary(ctx context.Context, v *view) (*pgStatus, error) {
 	if why := v.primaryProblem(); why != "" {
-		return nil, errors.New(why)
+		// The probe Clusters reports it.
+		return nil, later{errors.New(why)}
 	}
 	s, err := p.status(ctx, v.pods[v.Status.CurrentPrimary])
 	switch {
@@ -398,7 +406,7 @@ func (p *Plugin) diagnose(ctx context.Context, v *view, prim *pgStatus, pod *cor
 		case errors.As(err, &down):
 			r.state = stateStarting
 		case err != nil:
-			return replica{state: stateUnreachable, broken: true, detail: text(err.Error())}, nil
+			return replica{state: stateUnreachable, broken: true, detail: short(err.Error(), maxUnknown)}, nil
 		default:
 			if first.IsPrimary {
 				return replica{}, fmt.Errorf("instance %s says it is a primary", pod.Name)
@@ -645,7 +653,7 @@ func inTurn(all []*found) (waiting []string) {
 		}
 		switch {
 		case f.no.later:
-			f.err = fmt.Errorf("its repair waits: %s", f.no.why)
+			f.err = later{fmt.Errorf("its repair waits: %s", f.no.why)}
 			waiting = append(waiting, f.pod.Name)
 		case f.no.why == "":
 			ready = append(ready, f)
@@ -656,7 +664,7 @@ func inTurn(all []*found) (waiting []string) {
 	})
 	for i, f := range ready {
 		if i > 0 {
-			f.err = fmt.Errorf("its repair waits until %s is repaired", ready[0].pod.Name)
+			f.err = later{fmt.Errorf("its repair waits until %s is repaired", ready[0].pod.Name)}
 			waiting = append(waiting, f.pod.Name)
 		}
 	}
@@ -672,11 +680,12 @@ func (p *Plugin) replicas(ctx context.Context, _ sdk.ProbeRequest) (sdk.Result, 
 		return sdk.Result{}, err
 	}
 	var (
-		mu            sync.Mutex
-		wg            sync.WaitGroup
-		slots         = make(chan struct{}, parallel)
-		known, unsure []any
-		broken        []string
+		mu     sync.Mutex
+		wg     sync.WaitGroup
+		slots  = make(chan struct{}, parallel)
+		known  []any
+		unsure []map[string]any
+		broken []string
 	)
 	for _, v := range views {
 		if v.follows() {
@@ -692,7 +701,11 @@ func (p *Plugin) replicas(ctx context.Context, _ sdk.ProbeRequest) (sdk.Result, 
 				t := map[string]any{keyKind: kindPod, keyNamespace: f.pod.Namespace, keyName: f.pod.Name,
 					"node": f.pod.Spec.NodeName, "cluster": v.Name}
 				if f.err != nil {
-					t[keyDetail] = text(f.err.Error())
+					key := sdk.Unknown
+					if errors.As(f.err, new(later)) {
+						key = sdk.Later
+					}
+					t[key] = short(f.err.Error(), maxUnknown)
 					unsure = append(unsure, t)
 					continue
 				}
@@ -705,7 +718,18 @@ func (p *Plugin) replicas(ctx context.Context, _ sdk.ProbeRequest) (sdk.Result, 
 	}
 	wg.Wait()
 	// Those known to be broken first: the controller takes a limited number.
-	res := sdk.Result{OK: len(broken) == 0, Values: map[string]any{keyTargets: append(append([]any{}, known...), unsure...)}}
+	targets := append([]any{}, known...)
+	slices.SortFunc(unsure, func(a, b map[string]any) int {
+		return cmp.Or(cmp.Compare(a[keyNamespace].(string), b[keyNamespace].(string)),
+			cmp.Compare(a[keyName].(string), b[keyName].(string)))
+	})
+	for i, t := range unsure {
+		if why, _ := t[sdk.Unknown].(string); i >= maxExplained && why != "" {
+			t[sdk.Unknown] = short(why, maxUnexplained)
+		}
+		targets = append(targets, t)
+	}
+	res := sdk.Result{OK: len(broken) == 0, Values: map[string]any{keyTargets: targets}}
 	if !res.OK {
 		slices.Sort(broken)
 		res.Error = "broken: " + strings.Join(broken[:min(len(broken), 10)], ", ")

@@ -33,6 +33,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -190,7 +191,10 @@ type env struct {
 	plugin  *Plugin
 	kube    *fake.Clientset
 	cluster map[string]any
-	pods    map[string]*corev1.Pod
+	// policies are in the pods' namespace; closed is the pods' port.
+	policies []networkingv1.NetworkPolicy
+	closed   bool
+	pods     map[string]*corev1.Pod
 
 	mu sync.Mutex
 	// status is each instance's answer; a string is a server that is down,
@@ -286,6 +290,12 @@ func (e *env) start(t *testing.T) *Plugin {
 	for _, p := range e.pods {
 		objs = append(objs, p)
 	}
+	for i := range e.policies {
+		objs = append(objs, &e.policies[i])
+	}
+	if e.closed {
+		srv.Close()
+	}
 	e.kube = fake.NewClientset(objs...)
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 		map[schema.GroupVersionResource]string{clusters: "ClusterList"}, &unstructured.Unstructured{Object: e.cluster})
@@ -351,6 +361,8 @@ func TestReplicas(t *testing.T) {
 		// "?" when nobody can say.
 		want           string
 		unsafe, detail string
+		// later is true when nobody is to blame that it is not judged.
+		later bool
 	}{
 		{name: "streaming", setup: func(e *env) { e.status[pg1] = []any{primaryStatus(pg2, pg3)} }},
 		{name: "stuck", want: stuckUnknown},
@@ -416,7 +428,7 @@ func TestReplicas(t *testing.T) {
 			e.set(diverged(pg2), "status", "divergedInstances")
 		}, want: "diverged/diverged"},
 		{name: "the primary gives no answer", setup: func(e *env) { e.status[pg1] = []any{nil} }, want: "?"},
-		{name: "a failover", setup: func(e *env) { e.set(pg3, "status", "targetPrimary") }, want: "?"},
+		{name: "a failover", setup: func(e *env) { e.set(pg3, "status", "targetPrimary") }, want: "?", later: true},
 		{name: hibernated, setup: func(e *env) { e.set("on", "metadata", "annotations", "cnpg.io/hibernation") }},
 		{name: "a replica cluster", setup: func(e *env) { e.set(map[string]any{"enabled": true, "source": "x"}, "spec", "replica") }},
 		{name: "old CloudNativePG", setup: func(e *env) {
@@ -443,6 +455,9 @@ func TestReplicas(t *testing.T) {
 			switch {
 			case got != nil && got["broken"] == nil:
 				state = "?"
+				if later, unknown := got[sdk.Later] != nil, got[sdk.Unknown] != nil; later != c.later || unknown == c.later {
+					t.Errorf("later %v, unknown %v", got[sdk.Later], got[sdk.Unknown])
+				}
 			case got != nil:
 				state = fmt.Sprintf("%s/%s", got["state"], got["reason"])
 				if why := got["unsafeReason"].(string); (why == "") != (c.unsafe == "") || !strings.Contains(why, c.unsafe) {
@@ -514,7 +529,7 @@ func TestReplicasInTurn(t *testing.T) {
 	e.status[pg1] = []any{primaryStatus()}
 	got := e.targets(t, e.start(t).replicas)
 	if len(got) != 2 || got[0][keyName] != pg2 || got[0]["broken"] != true || got[0]["waiting"] != pg3 ||
-		got[1][keyName] != pg3 || got[1]["broken"] != nil {
+		got[1][keyName] != pg3 || got[1]["broken"] != nil || got[1][sdk.Later] == nil {
 		t.Errorf("got %+v", got)
 	}
 
@@ -522,6 +537,87 @@ func TestReplicasInTurn(t *testing.T) {
 	e.set("Failing over", "status", "phase")
 	if got := e.targets(t, e.start(t).replicas); len(got) != 1 || got[0]["broken"] != nil {
 		t.Errorf("in a failover: %+v", got)
+	}
+}
+
+// TestBlocked: nothing answers on the instances' port. The plugin says from
+// where it asked and which NetworkPolicies may be the reason.
+func TestBlocked(t *testing.T) {
+	policy := func(name string, change func(*networkingv1.NetworkPolicy)) networkingv1.NetworkPolicy {
+		p := networkingv1.NetworkPolicy{Namespace: ns, Name: name, Spec: networkingv1.NetworkPolicySpec{
+			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}}}
+		if change != nil {
+			change(&p)
+		}
+		return p
+	}
+	from := func(cidr string) func(*networkingv1.NetworkPolicy) {
+		return func(p *networkingv1.NetworkPolicy) {
+			p.Spec.Ingress = []networkingv1.NetworkPolicyIngressRule{{From: []networkingv1.NetworkPolicyPeer{
+				{IPBlock: &networkingv1.IPBlock{CIDR: cidr}}}}}
+		}
+	}
+	const nonePolicy = "no NetworkPolicy limits"
+	many := make([]networkingv1.NetworkPolicy, 0, maxPolicies+2)
+	for i := range maxPolicies + 2 {
+		many = append(many, policy(fmt.Sprintf("p%d", i), nil))
+	}
+	for _, c := range []struct {
+		name     string
+		policies []networkingv1.NetworkPolicy
+		want     string
+	}{
+		{"no policy", nil, nonePolicy + " who may connect to it"},
+		{"one that blocks", []networkingv1.NetworkPolicy{policy("ingress", nil)}, "connect to it: ingress; none allows this node on port 8000"},
+		{"one for other nodes", []networkingv1.NetworkPolicy{policy("ingress", from("192.0.2.0/28"))}, "ingress; none allows this node"},
+		{"one that allows the node", []networkingv1.NetworkPolicy{policy("ingress", from("192.0.2.18/32"))}, "ingress; they seem to allow this node"},
+		{"one for other pods", []networkingv1.NetworkPolicy{policy("web", func(p *networkingv1.NetworkPolicy) {
+			p.Spec.PodSelector.MatchLabels = map[string]string{"app": "web"}
+		})}, nonePolicy},
+		{"one in another namespace", []networkingv1.NetworkPolicy{policy("ingress", func(p *networkingv1.NetworkPolicy) {
+			p.Namespace = other
+		})}, nonePolicy},
+		{"only for what goes out", []networkingv1.NetworkPolicy{policy("egress", func(p *networkingv1.NetworkPolicy) {
+			p.Spec.PolicyTypes = []networkingv1.PolicyType{networkingv1.PolicyTypeEgress}
+		})}, nonePolicy},
+		{"many", many, "p0, p1, p2, p3, p4 and 2 more; none allows"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.policies, e.closed = c.policies, true
+			p := e.start(t)
+			p.Node, p.NodeIP = "cp-1", "192.0.2.18"
+			got := e.targets(t, p.replicas)
+			if len(got) != 2 {
+				t.Fatalf("got %+v", got)
+			}
+			for _, x := range got {
+				why, _ := x[sdk.Unknown].(string)
+				if !strings.Contains(why, "asking instance pg-1 from node cp-1 (192.0.2.18)") || !strings.Contains(why, c.want) {
+					t.Errorf("%v: %q, want %q", x[keyName], why, c.want)
+				}
+			}
+		})
+	}
+}
+
+// TestManyUnknown: the reasons must fit in one answer of a plugin.
+func TestManyUnknown(t *testing.T) {
+	e := newEnv(t)
+	e.closed = true
+	for i := range 200 {
+		name := fmt.Sprintf("pg-%d", 10+i)
+		e.pods[name] = instance(name)
+	}
+	p := e.start(t)
+	p.Node = strings.Repeat("n", 253)
+	got, size := e.targets(t, p.replicas), 0
+	for _, x := range got {
+		b, _ := json.Marshal(x)
+		size += len(b)
+	}
+	if len(got) != 202 || size > 64<<10 {
+		t.Errorf("%d targets, %d bytes", len(got), size)
 	}
 }
 

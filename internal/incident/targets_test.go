@@ -17,11 +17,13 @@ limitations under the License.
 package incident
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"testing"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+	"github.com/mnorrsken/kur8io/pkg/plugin/sdk"
 )
 
 const (
@@ -65,6 +67,31 @@ func TestTargets(t *testing.T) {
 	} {
 		if _, _, err := Targets(with(bad), whole, "plugin store"); err == nil {
 			t.Errorf("%s: no error", name)
+		}
+	}
+}
+
+func TestUnjudged(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		result map[string]any
+		want   string
+		later  bool
+	}{
+		{name: "judged", result: map[string]any{"up": true}},
+		{name: "empty", result: map[string]any{sdk.Unknown: "", sdk.Later: ""}},
+		{name: "a field of another kind", result: map[string]any{sdk.Unknown: true, sdk.Later: 3.0}},
+		{name: "unknown", result: map[string]any{sdk.Unknown: "no answer"}, want: "no answer"},
+		{name: "later", result: map[string]any{sdk.Later: "a copy runs"}, want: "not judged now: a copy runs", later: true},
+		{name: "a password", result: map[string]any{sdk.Unknown: "password=hunter2 refused"}, want: "password=[REDACTED] refused"},
+	} {
+		err := Unjudged(c.result)
+		got := ""
+		if err != nil {
+			got = err.Error()
+		}
+		if got != c.want || errors.Is(err, ErrLater) != c.later {
+			t.Errorf("%s: got %q, later %v", c.name, got, errors.Is(err, ErrLater))
 		}
 	}
 }

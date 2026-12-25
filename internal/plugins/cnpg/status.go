@@ -24,14 +24,18 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+
+	"github.com/mnorrsken/kur8io/internal/netpol"
 )
 
 const (
@@ -40,6 +44,8 @@ const (
 	// statusTimeout bounds one request to it, and maxStatus its answer.
 	statusTimeout = 5 * time.Second
 	maxStatus     = 4 << 20
+	// maxPolicies caps how many NetworkPolicies an error names.
+	maxPolicies = 5
 )
 
 // cluster is what the plugin reads of a CloudNativePG Cluster.
@@ -208,7 +214,7 @@ func (p *Plugin) status(ctx context.Context, pod *corev1.Pod) (*pgStatus, error)
 	}
 	resp, err := statusClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("asking instance %s: %w", pod.Name, err)
+		return nil, fmt.Errorf("asking instance %s from %s: %w; %s", pod.Name, p.here(), err, p.policies(ctx, pod))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxStatus))
@@ -227,6 +233,48 @@ func (p *Plugin) status(ctx context.Context, pod *corev1.Pod) (*pgStatus, error)
 		return nil, fmt.Errorf("reading the status of instance %s: %w", pod.Name, err)
 	}
 	return s, nil
+}
+
+// here names the node the plugin asks from.
+func (p *Plugin) here() string {
+	switch {
+	case p.Node == "":
+		return "this node"
+	case p.NodeIP == "":
+		return "node " + p.Node
+	}
+	return "node " + p.Node + " (" + p.NodeIP + ")"
+}
+
+// policies says whether NetworkPolicies may be what keeps the plugin from an
+// instance's status page. It only names them: other kinds of policies and
+// firewalls can do the same, and networks differ in how they see a node.
+func (p *Plugin) policies(ctx context.Context, pod *corev1.Pod) string {
+	list, err := p.Kube.NetworkingV1().NetworkPolicies(pod.Namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return "the NetworkPolicies cannot be read: " + err.Error()
+	}
+	by := netpol.Isolating(list.Items, pod, networkingv1.PolicyTypeIngress)
+	if len(by) == 0 {
+		return "no NetworkPolicy limits who may connect to it"
+	}
+	names := make([]string, 0, maxPolicies)
+	for _, x := range by[:min(len(by), maxPolicies)] {
+		names = append(names, x.Name)
+	}
+	named := strings.Join(names, ", ")
+	if more := len(by) - len(names); more > 0 {
+		named += fmt.Sprintf(" and %d more", more)
+	}
+	from := netpol.Peer{}
+	if ip, err := netip.ParseAddr(p.NodeIP); err == nil {
+		from.IPs = []netip.Addr{ip}
+	}
+	if netpol.IngressAllowed(by, pod, from, netpol.Port{Protocol: corev1.ProtocolTCP, Numbers: []int32{statusPort}}) {
+		return fmt.Sprintf("NetworkPolicies that limit who may connect to it: %s; they seem to allow this node, but some "+
+			"networks do not apply addresses to nodes", named)
+	}
+	return fmt.Sprintf("NetworkPolicies that limit who may connect to it: %s; none allows this node on port %d", named, statusPort)
 }
 
 // lsn parses a place in the WAL, such as 0/6000060.
