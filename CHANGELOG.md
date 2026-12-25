@@ -2,7 +2,11 @@
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-25
+
 > **Apply the CRDs before the upgrade**: a new rule uses a new node probe.
+>
+> The new fault tests pass on kind, with some waiting times shortened. The older CloudNativePG fault tests passed on a build from shortly before the release. The other fault-injection suites were **not run** for this release.
 >
 > The domain `kuratio` is new: a Policy that does not name it gives it its `defaultMode`.
 
