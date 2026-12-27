@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+> **Apply the CRDs before the upgrade**: there is a new kind, `IncidentGroup`. Without its CRD Kuratio runs, but groups nothing.
+>
+> **Alertmanager:** alerts have a new label `group`. One that already fires during the upgrade stays without it.
+
+### Added
+- **Incident groups** — incidents whose faults began within 5 minutes of each other are listed in one `IncidentGroup`, the one seen first at the top: `kubectl get incidentgroups`. Kuratio only looks at the time, so seen first does not mean that it is the cause. It changes nothing about what Kuratio does. See [See what belongs together](README.md#see-what-belongs-together).
+- **`group` in notices** — in the webhook's JSON and as a label of the alert, so that Alertmanager can put them in one message (`group_by`). Every incident keeps its own notice. The first notice of a fault without a `for` waits up to 10 seconds for its group.
+- **`status.faultStartTime` on incidents** — when a node agent saw a fault that it could only report later, because the API was away. The check's `for` still counts from the report.
+
 ## [0.16.0] - 2026-12-25
 
 > **Apply the CRDs before the upgrade**: the built-in checks use the new field `severity`.

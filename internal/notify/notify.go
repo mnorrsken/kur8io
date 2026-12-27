@@ -63,6 +63,8 @@ type Notice struct {
 	Remediation string
 	Reason      string
 	Message     string
+	// Group is the incident's group, if known.
+	Group string
 }
 
 // Sender delivers notices over HTTP.
@@ -80,6 +82,7 @@ type Payload struct {
 	Severity    kur8iov1alpha1.Severity        `json:"severity"`
 	Target      kur8iov1alpha1.Target          `json:"target"`
 	NodeName    string                         `json:"nodeName,omitempty"`
+	Group       string                         `json:"group,omitempty"`
 	Phase       string                         `json:"phase"`
 	Reason      string                         `json:"reason,omitempty"`
 	Message     string                         `json:"message,omitempty"`
@@ -104,6 +107,7 @@ func NewPayload(n Notice) Payload {
 		Severity:    st.Severity.OrDefault(),
 		Target:      inc.Spec.Target,
 		NodeName:    inc.Spec.NodeName,
+		Group:       n.Group,
 		Phase:       string(st.Phase),
 		Reason:      string(st.UndiagnosedReason),
 		Message:     lastMessage(inc),
@@ -176,6 +180,9 @@ func (s *Sender) Alert(ctx context.Context, baseURL string, n Notice, endsAt tim
 	}
 	if inc.Spec.NodeName != "" {
 		labels["node"] = inc.Spec.NodeName
+	}
+	if n.Group != "" {
+		labels["group"] = n.Group
 	}
 	if r := inc.Status.UndiagnosedReason; r != "" && n.Remediation == "" {
 		labels["reason"] = string(r)

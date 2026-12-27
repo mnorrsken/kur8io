@@ -85,6 +85,9 @@ type Runner struct {
 	last    map[string]time.Time
 	running map[string]bool
 	fault   map[string]bool
+	// since is when each fault that a check still sees began, by check and
+	// target.
+	since map[string]map[kur8iov1alpha1.Target]time.Time
 	// failed are the checks whose last run had no answer.
 	failed map[string]noAnswer
 	sync   syncState
@@ -164,6 +167,7 @@ func (r *Runner) tick(ctx context.Context) {
 	}
 	// Nobody waits for the answer of a check that is gone.
 	maps.DeleteFunc(r.failed, func(name string, _ noAnswer) bool { return !here[name] })
+	maps.DeleteFunc(r.since, func(name string, _ map[kur8iov1alpha1.Target]time.Time) bool { return !here[name] })
 	r.mu.Unlock()
 
 	for _, c := range due {
@@ -267,6 +271,7 @@ func (r *Runner) RunCheck(ctx context.Context, c *kur8iov1alpha1.Check, node *co
 		r.checkError(log, c.Name, err)
 		return
 	}
+	r.trackSince(c.Name, obs)
 	result := kur8iov1alpha1.CheckPass
 	if fault {
 		result = kur8iov1alpha1.CheckFault
@@ -376,6 +381,29 @@ func (r *Runner) judge(ctx context.Context, c *kur8iov1alpha1.Check, items []inc
 		obs = append(obs, o)
 	}
 	return obs, fault, unknown, nil
+}
+
+// trackSince sets on each fault in obs, a run's observations, when it began.
+// A target that could not be judged keeps its time; one that is not in obs
+// loses it.
+func (r *Runner) trackSince(check string, obs []incident.Observation) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	was, is := r.since[check], map[kur8iov1alpha1.Target]time.Time{}
+	for i := range obs {
+		o := &obs[i]
+		t, known := was[o.Target]
+		if o.Fault && !known {
+			t, known = r.Clock.Now(), true
+		}
+		if known && (o.Fault || o.Err != nil) {
+			is[o.Target], o.Since = t, t
+		}
+	}
+	if r.since == nil {
+		r.since = map[string]map[kur8iov1alpha1.Target]time.Time{}
+	}
+	r.since[check] = is
 }
 
 // noAnswer is a check whose runs cannot say whether there is a fault.

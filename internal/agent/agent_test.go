@@ -179,7 +179,8 @@ func TestRunCheck(t *testing.T) {
 		t.Fatalf("journal = %v", got)
 	}
 
-	// with the API, the incident is written
+	// with the API, the incident is written, and says since when
+	clk.SetTime(t0.Add(3 * time.Minute))
 	c := newClient(t)
 	r.SetClient(c)
 	r.RunCheck(ctx, &chk, nil)
@@ -195,10 +196,13 @@ func TestRunCheck(t *testing.T) {
 	if !inc.Status.FaultPresent || !strings.Contains(inc.Status.Evidence[0].Value, "status 503") {
 		t.Fatalf("status = %+v", inc.Status)
 	}
+	if st := inc.Status; !st.FaultSince.Time.Equal(t0.Add(3*time.Minute)) || !st.FaultStartTime.Time.Equal(t0) {
+		t.Fatalf("faultSince %v, faultStartTime %v", st.FaultSince, st.FaultStartTime)
+	}
 
 	// the fault clears
 	healthy = true
-	clk.SetTime(t0.Add(time.Minute))
+	clk.SetTime(t0.Add(4 * time.Minute))
 	r.RunCheck(ctx, &chk, nil)
 	if err := c.Get(ctx, client.ObjectKeyFromObject(&inc), &inc); err != nil {
 		t.Fatal(err)
@@ -248,6 +252,31 @@ func TestRunCheck(t *testing.T) {
 		if got := testutil.ToFloat64(m.c); got != m.want {
 			t.Errorf("%v = %v, want %v", m.c, got, m.want)
 		}
+	}
+}
+
+func TestTrackSince(t *testing.T) {
+	clk := clocktesting.NewFakePassiveClock(t0)
+	r := &Runner{Clock: clk}
+	a, b := kur8iov1alpha1.Target{Kind: "Pod", Name: "a"}, kur8iov1alpha1.Target{Kind: "Pod", Name: "b"}
+	minutes := 0
+	run := func(obs ...incident.Observation) []incident.Observation {
+		clk.SetTime(t0.Add(time.Duration(minutes) * time.Minute))
+		minutes++
+		r.trackSince("c", obs)
+		return obs
+	}
+	run(incident.Observation{Target: a, Fault: true}, incident.Observation{Target: b, Fault: true})
+	// No answer about a is no end of its fault; b's is over.
+	run(incident.Observation{Target: a, Err: errors.New("no answer")}, incident.Observation{Target: b})
+	obs := run(incident.Observation{Target: a, Fault: true}, incident.Observation{Target: b, Fault: true})
+	if !obs[0].Since.Equal(t0) || !obs[1].Since.Equal(t0.Add(2*time.Minute)) {
+		t.Fatalf("since %s and %s", obs[0].Since, obs[1].Since)
+	}
+	// A target that is not named any more, such as a pod that left.
+	run(incident.Observation{Target: b, Fault: true})
+	if obs = run(incident.Observation{Target: a, Fault: true}); !obs[0].Since.Equal(t0.Add(4 * time.Minute)) {
+		t.Fatalf("since %s after it was gone", obs[0].Since)
 	}
 }
 

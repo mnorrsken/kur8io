@@ -56,6 +56,9 @@ const (
 	// HeldNotifyAfter is how long the safety gate may hold a remediation
 	// before Kuratio tells a human.
 	HeldNotifyAfter = 30 * time.Minute
+	// GroupWait is how long after a fault began its first notice waits for
+	// the incident's group. Without one it is sent all the same.
+	GroupWait = 10 * time.Second
 )
 
 // Event reasons of the notifier.
@@ -211,6 +214,16 @@ func (r *NotificationReconciler) fire(ctx context.Context, inc *kur8iov1alpha1.I
 	var sent []string
 	var after time.Duration
 
+	// The group must stay the same in all notices: Alertmanager takes an
+	// alert with another label for another alert.
+	if ns.WebhookSentTime == nil && ns.AlertSentTime == nil {
+		var wait time.Duration
+		if ns.Group, wait = groupOf(&inc.Status, now); wait > 0 && (cfg.WebhookURL != nil || cfg.AlertmanagerURL != "") {
+			return wait
+		}
+	}
+	n.Group = ns.Group
+
 	if cfg.WebhookURL != nil && ns.WebhookSentTime == nil {
 		err := r.webhook(ctx, cfg.WebhookURL, n)
 		if err == nil {
@@ -244,6 +257,18 @@ func (r *NotificationReconciler) fire(ctx context.Context, inc *kur8iov1alpha1.I
 	return r.settle(inc, errs, sent, after)
 }
 
+// groupOf returns the name of the incident's group. While the fault is too
+// new to have one, it returns how long to wait for it.
+func groupOf(st *kur8iov1alpha1.IncidentStatus, now time.Time) (string, time.Duration) {
+	switch {
+	case st.Group != nil && (st.FaultSince == nil || st.Group.FaultSince.Equal(st.FaultSince)):
+		return st.Group.Name, 0
+	case st.FaultSince == nil:
+		return "", 0
+	}
+	return "", max(0, st.FaultSince.Add(GroupWait).Sub(now))
+}
+
 // resolved sends the notices that the incident is no longer Undiagnosed, or
 // the remediation no longer held, to the channels that got the first one,
 // then clears the notification.
@@ -266,7 +291,8 @@ func (r *NotificationReconciler) resolved(ctx context.Context, inc *kur8iov1alph
 		r.forget(inc.UID)
 		return 0
 	}
-	n := notify.Notice{Status: notify.StatusResolved, Incident: inc, Since: ns.Since.Time, Remediation: ns.Remediation}
+	n := notify.Notice{Status: notify.StatusResolved, Incident: inc, Since: ns.Since.Time, Remediation: ns.Remediation,
+		Group: ns.Group}
 	var errs []error
 	if ns.WebhookSentTime != nil && cfg.WebhookURL != nil {
 		if err := r.webhook(ctx, cfg.WebhookURL, n); err != nil {

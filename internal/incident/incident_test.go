@@ -363,3 +363,30 @@ func TestApplyOnNode(t *testing.T) {
 		t.Fatalf("node incident %+v", inc)
 	}
 }
+
+// TestApplySince: the agent knows since when it sees a fault that it could
+// not write before. The check's for still counts from the write.
+func TestApplySince(t *testing.T) {
+	ctx := context.Background()
+	c := newClient(t)
+	run := func(at time.Time, fault bool, since time.Time) *kur8iov1alpha1.IncidentStatus {
+		t.Helper()
+		err := Apply(ctx, c, at, check(), []Observation{
+			{Target: target(worker1), NodeName: worker1, Fault: fault, Since: since}}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &get(t, c, worker1).Status
+	}
+	began := t0.Add(-20 * time.Minute)
+	if st := run(t0, true, began); !st.FaultSince.Time.Equal(t0) || st.FaultStartTime == nil || !st.FaultStartTime.Time.Equal(began) {
+		t.Fatalf("faultSince %v, faultStartTime %v", st.FaultSince, st.FaultStartTime)
+	}
+	if st := run(t0.Add(time.Minute), false, time.Time{}); st.FaultStartTime != nil {
+		t.Fatalf("faultStartTime %v after the fault", st.FaultStartTime)
+	}
+	// The time one run takes is no delay.
+	if st := run(t0.Add(time.Hour), true, t0.Add(time.Hour-time.Second)); st.FaultStartTime != nil {
+		t.Fatalf("faultStartTime %v for a fault written at once", st.FaultStartTime)
+	}
+}

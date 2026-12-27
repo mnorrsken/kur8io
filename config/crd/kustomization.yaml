@@ -5,6 +5,7 @@ resources:
 - bases/kur8io.nlforge.se_checks.yaml
 - bases/kur8io.nlforge.se_runbooks.yaml
 - bases/kur8io.nlforge.se_incidents.yaml
+- bases/kur8io.nlforge.se_incidentgroups.yaml
 - bases/kur8io.nlforge.se_remediations.yaml
 - bases/kur8io.nlforge.se_policies.yaml
 # +kubebuilder:scaffold:crdkustomizeresource

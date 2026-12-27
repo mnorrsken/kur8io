@@ -17,6 +17,7 @@ limitations under the License.
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -197,6 +198,31 @@ func TestAlertSeverity(t *testing.T) {
 				t.Errorf("webhook severity = %q, want %q", p.Severity, tt.label)
 			}
 		})
+	}
+}
+
+func TestGroup(t *testing.T) {
+	const name = "g-1"
+	rec := &recorder{}
+	srv := httptest.NewServer(rec)
+	defer srv.Close()
+	n := Notice{Status: StatusUndiagnosed, Incident: testIncident(), Since: since}
+	if p := NewPayload(n); p.Group != "" {
+		t.Fatalf("group %q without one", p.Group)
+	}
+	s := &Sender{Client: srv.Client()}
+	for _, group := range []string{"", name} {
+		n.Group = group
+		if err := s.Alert(context.Background(), srv.URL, n, since); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var without, with []alert
+	if err := errors.Join(json.Unmarshal(rec.bodies[0], &without), json.Unmarshal(rec.bodies[1], &with)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := without[0].Labels["group"]; ok || with[0].Labels["group"] != name || NewPayload(n).Group != name {
+		t.Fatalf("labels %v and %v", without[0].Labels, with[0].Labels)
 	}
 }
 

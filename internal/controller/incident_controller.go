@@ -132,16 +132,9 @@ func (r *IncidentReconciler) expire(ctx context.Context, inc *kur8iov1alpha1.Inc
 		!inc.DeletionTimestamp.IsZero() {
 		return ctrl.Result{}, nil
 	}
-	policy, err := getPolicy(ctx, r.Client)
-	if err != nil {
+	keep, err := incidentRetention(ctx, r.Client)
+	if err != nil || keep <= 0 {
 		return ctrl.Result{}, err
-	}
-	keep := DefaultIncidentRetention
-	if policy != nil && policy.Spec.IncidentRetention != nil {
-		keep = policy.Spec.IncidentRetention.Duration
-	}
-	if keep <= 0 {
-		return ctrl.Result{}, nil
 	}
 	since := lastChange(st)
 	if t := st.LastSeenTime; t != nil && t.After(since) {
@@ -161,6 +154,19 @@ func (r *IncidentReconciler) expire(ctx context.Context, inc *kur8iov1alpha1.Inc
 	}
 	logf.FromContext(ctx).Info("deleted a resolved incident past its retention", "resolvedSince", since)
 	return ctrl.Result{}, nil
+}
+
+// incidentRetention is how long resolved incidents, and groups of them, are
+// kept; 0 keeps all.
+func incidentRetention(ctx context.Context, c client.Reader) (time.Duration, error) {
+	policy, err := getPolicy(ctx, c)
+	if err != nil {
+		return 0, err
+	}
+	if policy != nil && policy.Spec.IncidentRetention != nil {
+		return policy.Spec.IncidentRetention.Duration, nil
+	}
+	return DefaultIncidentRetention, nil
 }
 
 // step computes the next status. It may create a Remediation.

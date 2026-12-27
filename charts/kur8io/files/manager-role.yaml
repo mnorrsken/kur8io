@@ -234,6 +234,7 @@ rules:
   - kur8io.nlforge.se
   resources:
   - checks/status
+  - incidentgroups/status
   - incidents/status
   - policies/status
   - remediations/status
@@ -245,6 +246,7 @@ rules:
 - apiGroups:
   - kur8io.nlforge.se
   resources:
+  - incidentgroups
   - incidents
   - remediations
   verbs:

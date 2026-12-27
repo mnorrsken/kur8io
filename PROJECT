@@ -49,4 +49,12 @@ resources:
   kind: Policy
   path: github.com/mnorrsken/kur8io/api/v1alpha1
   version: v1alpha1
+- api:
+    crdVersion: v1
+  controller: true
+  domain: nlforge.se
+  group: kur8io
+  kind: IncidentGroup
+  path: github.com/mnorrsken/kur8io/api/v1alpha1
+  version: v1alpha1
 version: "3"

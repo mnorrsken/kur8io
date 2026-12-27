@@ -160,6 +160,25 @@ type BundleEvent struct {
 	Source string `json:"source,omitempty"`
 }
 
+// IncidentGroupRef places one episode of a fault in a group.
+type IncidentGroupRef struct {
+	// name of the IncidentGroup. The object exists once the group has a
+	// second incident.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	Name string `json:"name"`
+
+	// faultSince is the episode this is about: the incident's faultSince
+	// then. A fault that comes back gets a new place.
+	// +required
+	FaultSince metav1.Time `json:"faultSince"`
+
+	// startTime is when the fault began, as far as Kuratio can tell.
+	// +required
+	StartTime metav1.Time `json:"startTime"`
+}
+
 // NotificationStatus records the notices sent for one Undiagnosed episode.
 type NotificationStatus struct {
 	// since is when the Undiagnosed episode began, or when the held
@@ -173,6 +192,12 @@ type NotificationStatus struct {
 	// +optional
 	// +kubebuilder:validation:MaxLength=253
 	Remediation string `json:"remediation,omitempty"`
+
+	// group is the name of the incident's group when the first notice was
+	// sent. All later ones carry the same.
+	// +optional
+	// +kubebuilder:validation:MaxLength=253
+	Group string `json:"group,omitempty"`
 
 	// endTime is when Kuratio first saw that the reason for the notice was
 	// over. Kuratio stops trying to send the resolved notice an hour later.
@@ -276,6 +301,17 @@ type IncidentStatus struct {
 	// +optional
 	FaultSince *metav1.Time `json:"faultSince,omitempty"`
 
+	// faultStartTime is set when the node agent saw the fault before
+	// faultSince: the API was away, or the node was in maintenance. The
+	// check's `for` does not count from here.
+	// +optional
+	FaultStartTime *metav1.Time `json:"faultStartTime,omitempty"`
+
+	// group is the place of the latest episode of the fault among the faults
+	// that began at about the same time. For humans only.
+	// +optional
+	Group *IncidentGroupRef `json:"group,omitempty"`
+
 	// lastSeenTime is when the check last saw the fault.
 	// +optional
 	LastSeenTime *metav1.Time `json:"lastSeenTime,omitempty"`
@@ -323,6 +359,7 @@ type IncidentStatus struct {
 // +kubebuilder:printcolumn:name="Fault",type=boolean,JSONPath=`.status.faultPresent`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="Diagnosis",type=string,JSONPath=`.status.diagnosis.name`
+// +kubebuilder:printcolumn:name="Group",type=string,JSONPath=`.status.group.name`,priority=1
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // Incident is one detected fault: evidence, diagnosis and state history.

@@ -39,6 +39,10 @@ spec:
     - jsonPath: .status.diagnosis.name
       name: Diagnosis
       type: string
+    - jsonPath: .status.group.name
+      name: Group
+      priority: 1
+      type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -307,10 +311,45 @@ spec:
                   counts from here.
                 format: date-time
                 type: string
+              faultStartTime:
+                description: |-
+                  faultStartTime is set when the node agent saw the fault before
+                  faultSince: the API was away, or the node was in maintenance. The
+                  check's `for` does not count from here.
+                format: date-time
+                type: string
               firstSeenTime:
                 description: firstSeenTime is when the fault was first detected.
                 format: date-time
                 type: string
+              group:
+                description: |-
+                  group is the place of the latest episode of the fault among the faults
+                  that began at about the same time. For humans only.
+                properties:
+                  faultSince:
+                    description: |-
+                      faultSince is the episode this is about: the incident's faultSince
+                      then. A fault that comes back gets a new place.
+                    format: date-time
+                    type: string
+                  name:
+                    description: |-
+                      name of the IncidentGroup. The object exists once the group has a
+                      second incident.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  startTime:
+                    description: startTime is when the fault began, as far as Kuratio
+                      can tell.
+                    format: date-time
+                    type: string
+                required:
+                - faultSince
+                - name
+                - startTime
+                type: object
               history:
                 description: history of phase changes, newest last. Older entries
                   are dropped.
@@ -368,6 +407,12 @@ spec:
                       endTime is when Kuratio first saw that the reason for the notice was
                       over. Kuratio stops trying to send the resolved notice an hour later.
                     format: date-time
+                    type: string
+                  group:
+                    description: |-
+                      group is the name of the incident's group when the first notice was
+                      sent. All later ones carry the same.
+                    maxLength: 253
                     type: string
                   lastError:
                     description: lastError is the last delivery error, empty after

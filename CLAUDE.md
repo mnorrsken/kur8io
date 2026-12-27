@@ -91,7 +91,7 @@ bounded, redacted evidence bundle and a notification; then a human acts.
 
 ## Decisions (2026-12-14 to 20; the full list is on wiki `Kuratio`)
 
-- All five kinds are cluster-scoped. No `RunJob`: a Job runs any command.
+- All six kinds are cluster-scoped. No `RunJob`: a Job runs any command.
 - No admission webhooks: CRD CEL validation, CEL compiled by the controller
   with errors in status. A ValidatingAdmissionPolicy is not a webhook.
 - Controller and agent talk only through API objects. API down (5 min): the
@@ -126,6 +126,10 @@ bounded, redacted evidence bundle and a notification; then a human acts.
   `AgentChecks`), the plugin says why. A NetworkPolicy is only named, never changed. Only a hung plugin pod is restarted, low risk.
 - Severity (2026-12-25): `critical`, `warning` or `info` on each Check (built-in ones always say it), copied to the
   incident and its notices. For humans only: the gate, modes, approvals and limits never read it.
+- Milestone 5 order (2026-12-26): group related incidents (no LLM), explain them, draft rules for a pull request, and only then
+  let a model propose a runbook. Rules a model wrote are never created or turned on in a cluster by themselves.
+- Incident groups (2026-12-26, kind `IncidentGroup`): by time only (5 min), for humans only: nothing in Kuratio reads them to decide,
+  and they never hide a notice. "Seen first" is not "the cause".
 
 ## Open questions (do not decide these in code)
 

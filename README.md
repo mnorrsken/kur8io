@@ -87,7 +87,7 @@ A fault goes through these stages:
 4. **Verify.** The check must pass again. If it does not, a last-resort runbook
    may follow (such as a reboot), or a human is told.
 
-The five kinds, all cluster-scoped:
+The six kinds, all cluster-scoped:
 
 | Kind | Purpose | Who writes it |
 | --- | --- | --- |
@@ -95,6 +95,7 @@ The five kinds, all cluster-scoped:
 | `Runbook` | The actions for one diagnosis, with risk, verification and cooldown | The chart, or you |
 | `Policy` | What Kuratio may do. There is one, named `cluster` | You, or a [policy pack](#policy-packs) |
 | `Incident` | One fault: evidence, diagnosis, history | Kuratio |
+| `IncidentGroup` | Incidents that [began together](#see-what-belongs-together) | Kuratio |
 | `Remediation` | One run of a runbook, and your approval | Kuratio; you approve |
 
 Examples are in [`config/samples`](config/samples).
@@ -276,7 +277,7 @@ kubectl get policy.kur8io.nlforge.se cluster -o jsonpath='{.status.domains}'
 | `soakPeriod` | `168h` | Time in `suggest` before `enforce` counts; `0s` turns it off |
 | `autoApprove` | none | High-risk runbooks that run without approval in a domain in `enforce`; `"*"` means all of them, except that a human always confirms that a [lost node](docs/node/fencing.md) is off |
 | `settlePeriod` | `5m` | How long a node counts as in maintenance after it is Ready again |
-| `incidentRetention` | `720h` | How long a [resolved incident](#read-an-incident) is kept; `0s` keeps all, else at least `168h` |
+| `incidentRetention` | `720h` | How long a [resolved incident](#read-an-incident), and a group of them, is kept; `0s` keeps all, else at least `168h` |
 | `paused` | `false` | Stops all actions; incidents are still recorded |
 | `rateLimits.maxActionsPerHour` | `6` | Repairs started per hour in the whole cluster (at most 100) |
 | `rateLimits.backoffBase`, `backoffMax` | `1m`, `1h` | Wait after a failed repair on a target; doubles each time |
@@ -394,6 +395,29 @@ resolved or the fault was last seen (`incidentRetention` in the
 [Policy](#all-settings)). Open and `Undiagnosed` incidents are never deleted. If
 the fault comes back later, a new incident is opened.
 
+### See what belongs together
+
+One event, such as a node that dies, can open many incidents. Those whose faults
+began within 5 minutes of each other are put in one group:
+
+```sh
+kubectl get incidentgroups.kur8io.nlforge.se
+kubectl get incidentgroup.kur8io.nlforge.se <name> -o yaml   # the incidents, first seen at the top
+kubectl get incidents.kur8io.nlforge.se -o wide              # GROUP of each incident
+```
+
+- **Seen first does not mean that it is the cause.** Kuratio only looks at the time, so
+  a group can also hold faults that have nothing to do with each other.
+- Short faults count too, also when they were gone before the check's `for`.
+- A single incident has a group name but no `IncidentGroup`. A group takes new incidents for
+  30 minutes and lists at most 100; `incidentCount` counts more.
+- A fault that a new check finds stays alone, because it may be older than the check.
+- When a fault that a node agent sees could not be reported, because the API was away, the time is the
+  one at which the agent saw it (`status.faultStartTime`).
+- Groups are for you. They change nothing about what Kuratio does, and every incident keeps its
+  own notice.
+- A group is deleted 30 days after its last fault ended (`incidentRetention`).
+
 ### Approve a repair
 
 ```sh
@@ -453,6 +477,9 @@ spec:
 
 - The webhook gets a JSON body with the incident, its evidence and the `kubectl`
   command to look at it. `status` is `undiagnosed`, `held` or `resolved`.
+- `group` in the JSON and as a label of the alert is the [group](#see-what-belongs-together) of
+  the incident. Add `group` to the `group_by` of the route in Alertmanager to get one message for
+  faults that began together.
 - The alerts are named `KuratioUndiagnosed` and `KuratioRemediationHeld`, and have the
   incident's `severity` as a label. For `critical` and `info` the name ends in `Critical`
   or `Info`. With one name, the usual inhibition rules of Alertmanager would mute all

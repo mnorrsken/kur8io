@@ -176,7 +176,8 @@ type PolicySpec struct {
 	// when it was resolved or the fault was last seen, whichever is later.
 	// Then it is deleted with its remediations. Open and Undiagnosed incidents
 	// are never deleted. 0s keeps all. The least is 168h, the longest cooldown
-	// and backoff: both are counted from the remediations.
+	// and backoff: both are counted from the remediations. An IncidentGroup is
+	// kept as long after its last fault ended.
 	// +optional
 	// +kubebuilder:default="720h"
 	// +kubebuilder:validation:XValidation:rule="duration(self) == duration('0s') || duration(self) >= duration('168h')",message="incidentRetention must be 0s or at least 168h"

@@ -99,7 +99,14 @@ type Observation struct {
 	// Err is set when faultWhen could not be evaluated. The target counts as
 	// seen, but its incident is left as it is: an error is not an answer.
 	Err error
+	// Since is when the observer first saw the fault that it still sees, if
+	// it keeps track: the node agent does, also while the API is away.
+	Since time.Time
 }
+
+// startSlack is how much earlier than faultSince a fault must have been seen
+// for the incident to say so. Less is only the time a run takes.
+const startSlack = 10 * time.Second
 
 // Apply writes one check run's observations to Incidents.
 //
@@ -184,14 +191,14 @@ func apply(ctx context.Context, c client.Client, now time.Time, check *kur8iov1a
 		if inc == nil {
 			continue
 		}
-		if err := observe(ctx, c, now, inc, check, o.Fault, o.Evidence); err != nil {
+		if err := observe(ctx, c, now, inc, check, o); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	if complete {
 		for fp, inc := range byFP {
 			if !seen[fp] {
-				if err := observe(ctx, c, now, inc, check, false, nil); err != nil {
+				if err := observe(ctx, c, now, inc, check, Observation{}); err != nil {
 					errs = append(errs, err)
 				}
 			}
@@ -270,8 +277,8 @@ func create(ctx context.Context, c client.Client, check *kur8iov1alpha1.Check, o
 
 // observe records one observation on an incident's status.
 func observe(ctx context.Context, c client.Client, now time.Time, inc *kur8iov1alpha1.Incident,
-	check *kur8iov1alpha1.Check, fault bool, evidence []kur8iov1alpha1.EvidenceEntry) error {
-	st := &inc.Status
+	check *kur8iov1alpha1.Check, o Observation) error {
+	st, fault := &inc.Status, o.Fault
 	if !fault && !st.FaultPresent && st.Phase == kur8iov1alpha1.IncidentResolved {
 		return nil
 	}
@@ -280,7 +287,7 @@ func observe(ctx context.Context, c client.Client, now time.Time, inc *kur8iov1a
 	st.FaultPresent = fault
 	st.LastCheckedTime = &t
 	if !fault {
-		st.FaultSince = nil
+		st.FaultSince, st.FaultStartTime = nil, nil
 	}
 	if fault {
 		st.LastSeenTime = &t
@@ -289,8 +296,12 @@ func observe(ctx context.Context, c client.Client, now time.Time, inc *kur8iov1a
 		}
 		if st.FaultSince == nil {
 			st.FaultSince = &t
+			if !o.Since.IsZero() && now.Sub(o.Since) >= startSlack {
+				since := metav1.NewTime(o.Since)
+				st.FaultStartTime = &since
+			}
 		}
-		st.Evidence = evidence
+		st.Evidence = o.Evidence
 		st.Severity = check.Spec.Severity.OrDefault()
 		if st.Phase == "" {
 			SetPhase(st, now, kur8iov1alpha1.IncidentDetected, "fault detected")

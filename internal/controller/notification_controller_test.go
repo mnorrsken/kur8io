@@ -284,6 +284,53 @@ var _ = Describe("Notification Controller", func() {
 		Expect(am.got()[1]).To(ContainSubstring(`"endsAt":"` + end.UTC().Format(time.RFC3339)))
 	})
 
+	It("sends the same group in all notices of an incident", func() {
+		withChannels()
+		inc := undiagnosedIncident("notify-group", testT0)
+		inc.Status.FaultSince = &metav1.Time{Time: testT0}
+		Expect(k8sClient.Status().Update(ctx, inc)).To(Succeed())
+
+		By("giving the group a few seconds")
+		clk.SetTime(testT0.Add(time.Second))
+		Expect(reconcileOnce(inc)).To(Equal(GroupWait - time.Second))
+		Expect(hook.got()).To(BeEmpty())
+		Expect(inc.Status.Bundle).NotTo(BeNil(), "only the sending waits")
+
+		ref := func(name string, at time.Time) *kur8iov1alpha1.IncidentGroupRef {
+			return &kur8iov1alpha1.IncidentGroupRef{Name: name, FaultSince: metav1.NewTime(at), StartTime: metav1.NewTime(at)}
+		}
+		inc.Status.Group = ref("group-1", testT0)
+		Expect(k8sClient.Status().Update(ctx, inc)).To(Succeed())
+		reconcileOnce(inc)
+		Expect(hook.got()).To(HaveLen(1))
+		Expect(hook.got()[0]).To(ContainSubstring(`"group":"group-1"`))
+		Expect(am.got()[0]).To(ContainSubstring(`"group":"group-1"`))
+
+		By("keeping it when the incident moves to another group")
+		inc.Status.Group = ref("group-2", testT0.Add(time.Minute))
+		Expect(k8sClient.Status().Update(ctx, inc)).To(Succeed())
+		setPhase(inc, kur8iov1alpha1.IncidentResolved, testT0.Add(2*time.Minute))
+		clk.SetTime(testT0.Add(2 * time.Minute))
+		reconcileOnce(inc)
+		Expect(am.got()).To(HaveLen(2))
+		Expect(am.got()[1]).To(ContainSubstring(`"group":"group-1"`))
+	})
+
+	It("sends the first notice without a group when none comes", func() {
+		withChannels()
+		inc := undiagnosedIncident("notify-no-group", testT0)
+		// The group of an older fault says nothing about this one.
+		inc.Status.FaultSince = &metav1.Time{Time: testT0}
+		old := metav1.NewTime(testT0.Add(-time.Hour))
+		inc.Status.Group = &kur8iov1alpha1.IncidentGroupRef{Name: "group-before", FaultSince: old, StartTime: old}
+		Expect(k8sClient.Status().Update(ctx, inc)).To(Succeed())
+		clk.SetTime(testT0.Add(GroupWait))
+		reconcileOnce(inc)
+		Expect(hook.got()).To(HaveLen(1))
+		Expect(hook.got()[0]).NotTo(ContainSubstring(`"group"`))
+		Expect(am.got()).To(HaveLen(1))
+	})
+
 	It("retries a failed delivery and records the error", func() {
 		withChannels()
 		hook.setFail(true)
