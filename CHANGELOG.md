@@ -2,7 +2,13 @@
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-28
+
 > **Apply the CRDs before the upgrade**: there is a new kind, `NodeCheckReport`. Without its CRD Kuratio runs as before, but shows no results of the nodes.
+>
+> The new fault test and two older ones pass on kind. The other fault-injection suites were **not run** for this release.
+>
+> **Own RBAC:** the agent and the controller have new rights on `nodecheckreports`. The chart sets them.
 
 ### Added
 - **Results of the checks on each node** — a new kind, `NodeCheckReport`, one per node: `Pass`, `Fault` or `Error` for each check that the node agent runs, since when, and why there is no answer. The agent writes it when a result changes, and else every 5 minutes. A report older than 15 minutes says nothing about the node now. See [See what the checks see](README.md#see-what-the-checks-see).
