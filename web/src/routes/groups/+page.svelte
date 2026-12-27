@@ -41,7 +41,7 @@
 		<FilterBar rows={f.data} {facets} shown={rows.length} />
 	{/if}
 	<div class="card">
-		<GroupTable {rows} empty={f.data?.length ? 'No groups match.' : 'No groups. Kuratio v0.16.0 and older do not make them.'} />
+		<GroupTable {rows} empty={f.data?.length ? 'No groups match.' : 'No groups. Kuratio makes them from v0.17.0 on.'} />
 	</div>
 </Loading>
 

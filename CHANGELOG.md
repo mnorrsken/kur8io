@@ -5,6 +5,13 @@ All notable changes to this project are documented here. Headings use
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-27
+
+### Changed
+
+- Kuratio's own rules and the catalog are those of v0.17.0, the first version with incident
+  groups.
+
 ## [0.8.0] - 2026-12-26
 
 ### Added

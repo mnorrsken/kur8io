@@ -5,36 +5,8 @@ import (
 	"slices"
 	"time"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-
 	kv1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 )
-
-// IncidentGroup is what the UI reads of Kuratio's kind of that name. No release
-// of Kuratio has it yet; use kv1.IncidentGroup once go.mod has one that does.
-type IncidentGroup struct {
-	metav1.ObjectMeta `json:"metadata"`
-	Status            struct {
-		StartTime     *metav1.Time      `json:"startTime"`
-		EndTime       *metav1.Time      `json:"endTime"`
-		Severity      string            `json:"severity"`
-		IncidentCount int32             `json:"incidentCount"`
-		Incidents     []GroupedIncident `json:"incidents"`
-	} `json:"status"`
-}
-
-// GroupedIncident is one incident of an IncidentGroup, as it was in this group.
-type GroupedIncident struct {
-	Name      string       `json:"name"`
-	CheckRef  string       `json:"checkRef"`
-	Domain    string       `json:"domain"`
-	Target    kv1.Target   `json:"target"`
-	NodeName  string       `json:"nodeName"`
-	Severity  string       `json:"severity"`
-	StartTime metav1.Time  `json:"startTime"`
-	EndTime   *metav1.Time `json:"endTime"`
-}
 
 // GroupRow is one group of incidents that began at about the same time.
 type GroupRow struct {
@@ -56,10 +28,10 @@ type GroupRow struct {
 }
 
 // GroupRow builds the row of a group.
-func (s *Snapshot) GroupRow(o *Object[IncidentGroup]) GroupRow {
+func (s *Snapshot) GroupRow(o *Object[kv1.IncidentGroup]) GroupRow {
 	st := &o.Typed.Status
 	r := GroupRow{
-		Name: o.Typed.Name, Severity: st.Severity, Count: max(int(st.IncidentCount), len(st.Incidents)), Listed: len(st.Incidents),
+		Name: o.Typed.Name, Severity: string(st.Severity), Count: max(int(st.IncidentCount), len(st.Incidents)), Listed: len(st.Incidents),
 		Domains: []string{}, Created: o.Typed.CreationTimestamp.Time, Start: ptime(st.StartTime), End: ptime(st.EndTime),
 	}
 	for i := range st.Incidents {
@@ -70,8 +42,8 @@ func (s *Snapshot) GroupRow(o *Object[IncidentGroup]) GroupRow {
 		if g.EndTime.IsZero() {
 			r.Ongoing++
 		}
-		if !slices.Contains(r.Domains, g.Domain) {
-			r.Domains = append(r.Domains, g.Domain)
+		if !slices.Contains(r.Domains, string(g.Domain)) {
+			r.Domains = append(r.Domains, string(g.Domain))
 		}
 	}
 	return r
@@ -114,12 +86,12 @@ type GroupMember struct {
 
 // GroupMembers returns the incidents of a group, the one seen first at the
 // top, as Kuratio lists them.
-func (s *Snapshot) GroupMembers(g *IncidentGroup) []GroupMember {
+func (s *Snapshot) GroupMembers(g *kv1.IncidentGroup) []GroupMember {
 	out := make([]GroupMember, 0, len(g.Status.Incidents))
 	for _, m := range g.Status.Incidents {
 		row := GroupMember{
-			Name: m.Name, Check: m.CheckRef, Domain: m.Domain, Target: m.Target, Node: m.NodeName,
-			Severity: m.Severity, Start: m.StartTime.Time, End: ptime(m.EndTime),
+			Name: m.Name, Check: m.CheckRef, Domain: string(m.Domain), Target: m.Target, Node: m.NodeName,
+			Severity: string(m.Severity), Start: m.StartTime.Time, End: ptime(m.EndTime),
 		}
 		if inc, ok := s.Incidents[m.Name]; ok {
 			row.Exists = true
@@ -144,6 +116,8 @@ func (s *Snapshot) GroupOf(inc *Object[kv1.Incident]) *GroupRow {
 }
 
 func groupName(inc *Object[kv1.Incident]) string {
-	name, _, _ := unstructured.NestedString(inc.Raw, "status", "group", "name")
-	return name
+	if inc.Typed.Status.Group == nil {
+		return ""
+	}
+	return inc.Typed.Status.Group.Name
 }
