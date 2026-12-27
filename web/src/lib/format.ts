@@ -2,27 +2,28 @@ import type { Action, Target } from './types';
 
 const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
 
-/** "3 minutes ago", "in 2 hours". */
+/** "<1m ago", "3 minutes ago", "in 2 hours". */
 export function ago(iso?: string, now = Date.now()): string {
 	if (!iso) return '';
 	const t = new Date(iso).getTime();
 	if (!t || t < 0) return '';
 	const s = (t - now) / 1000;
 	const abs = Math.abs(s);
-	if (abs < 60) return rtf.format(Math.round(s), 'second');
+	// A few seconds ahead is a clock that differs, not the future.
+	if (abs < 60) return s > 5 ? 'in <1m' : '<1m ago';
 	if (abs < 3600) return rtf.format(Math.round(s / 60), 'minute');
 	if (abs < 86400) return rtf.format(Math.round(s / 3600), 'hour');
 	return rtf.format(Math.round(s / 86400), 'day');
 }
 
-/** The time since, as short as it gets: "56s", "3m", "2h", "5d". For narrow table columns. */
+/** The time since, as short as it gets: "<1m", "3m", "2h", "5d". For narrow table columns. */
 export function age(iso?: string, now = Date.now()): string {
 	if (!iso) return '';
 	const t = new Date(iso).getTime();
 	if (!t || t < 0) return '';
-	// A clock that is a bit ahead gives a time in the future: that is "0s".
+	// A clock that is a bit ahead gives a time in the future: that is "<1m".
 	const s = Math.max(0, Math.floor((now - t) / 1000));
-	if (s < 60) return `${s}s`;
+	if (s < 60) return '<1m';
 	if (s < 3600) return `${Math.floor(s / 60)}m`;
 	if (s < 86400) return `${Math.floor(s / 3600)}h`;
 	return `${Math.floor(s / 86400)}d`;

@@ -5,6 +5,11 @@ All notable changes to this project are documented here. Headings use
 
 ## [Unreleased]
 
+### Changed
+
+- Times under a minute are shown as "<1m" and no longer count up. They change when
+  something new comes from the cluster.
+
 ## [0.8.1] - 2026-12-27
 
 ### Changed

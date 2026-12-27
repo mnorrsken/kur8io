@@ -22,13 +22,13 @@ describe('duration', () => {
 describe('age', () => {
 	const now = Date.parse('2026-01-10T12:00:00Z');
 	it.each([
-		['2026-01-10T11:59:54Z', '6s'],
-		['2026-01-10T11:59:00.200Z', '59s'],
+		['2026-01-10T11:59:54Z', '<1m'],
+		['2026-01-10T11:59:00.200Z', '<1m'],
 		['2026-01-10T11:59:00Z', '1m'],
 		['2026-01-10T11:00:01Z', '59m'],
 		['2026-01-10T11:00:00Z', '1h'],
 		['2026-01-09T12:00:00Z', '1d'],
-		['2026-01-10T12:00:03Z', '0s'],
+		['2026-01-10T12:00:03Z', '<1m'],
 		['', '']
 	])('%s is %s', (iso, want) => expect(age(iso, now)).toBe(want));
 });
@@ -37,6 +37,9 @@ describe('ago', () => {
 	it('is relative to now', () => {
 		const now = Date.parse('2026-01-01T12:00:00Z');
 		expect(ago('2026-01-01T11:55:00Z', now)).toMatch(/5 minutes ago/);
+		expect(ago('2026-01-01T11:59:01Z', now)).toBe('<1m ago');
+		expect(ago('2026-01-01T12:00:02Z', now)).toBe('<1m ago');
+		expect(ago('2026-01-01T12:00:40Z', now)).toBe('in <1m');
 		expect(ago('', now)).toBe('');
 	});
 });
