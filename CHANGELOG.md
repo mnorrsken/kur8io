@@ -2,7 +2,11 @@
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-27
+
 > **Apply the CRDs before the upgrade**: there is a new kind, `IncidentGroup`. Without its CRD Kuratio runs, but groups nothing.
+>
+> The new fault test and two older ones of the kubelet pass on kind. The other fault-injection suites were **not run** for this release, and the new label was not tried with a real Alertmanager.
 >
 > **Alertmanager:** alerts have a new label `group`. One that already fires during the upgrade stays without it.
 
