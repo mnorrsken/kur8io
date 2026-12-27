@@ -91,7 +91,7 @@ bounded, redacted evidence bundle and a notification; then a human acts.
 
 ## Decisions (2026-12-14 to 20; the full list is on wiki `Kuratio`)
 
-- All six kinds are cluster-scoped. No `RunJob`: a Job runs any command.
+- All seven kinds are cluster-scoped. No `RunJob`: a Job runs any command.
 - No admission webhooks: CRD CEL validation, CEL compiled by the controller
   with errors in status. A ValidatingAdmissionPolicy is not a webhook.
 - Controller and agent talk only through API objects. API down (5 min): the
@@ -130,6 +130,8 @@ bounded, redacted evidence bundle and a notification; then a human acts.
   let a model propose a runbook. Rules a model wrote are never created or turned on in a cluster by themselves.
 - Incident groups (2026-12-26, kind `IncidentGroup`): by time only (5 min), for humans only: nothing in Kuratio reads them to decide,
   and they never hide a notice. "Seen first" is not "the cause".
+- Results on the nodes (2026-12-28, kind `NodeCheckReport`, one per node): the agent writes it when a result changes and else every
+  5 min, never per run, and never into the Check (all agents watch those). For humans only; older than 15 min = unknown.
 
 ## Open questions (do not decide these in code)
 

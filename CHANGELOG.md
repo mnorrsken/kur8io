@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+> **Apply the CRDs before the upgrade**: there is a new kind, `NodeCheckReport`. Without its CRD Kuratio runs as before, but shows no results of the nodes.
+
+### Added
+- **Results of the checks on each node** — a new kind, `NodeCheckReport`, one per node: `Pass`, `Fault` or `Error` for each check that the node agent runs, since when, and why there is no answer. The agent writes it when a result changes, and else every 5 minutes. A report older than 15 minutes says nothing about the node now. See [See what the checks see](README.md#see-what-the-checks-see).
+
+### Changed
+- **`RESULT` of the checks that the node agents run** is no longer empty: it is the worst of all nodes.
+
 ## [0.17.0] - 2026-12-27
 
 > **Apply the CRDs before the upgrade**: there is a new kind, `IncidentGroup`. Without its CRD Kuratio runs, but groups nothing.

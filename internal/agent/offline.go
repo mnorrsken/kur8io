@@ -310,7 +310,7 @@ func (r *Runner) reportOffline(ctx context.Context, cl client.Client) {
 			Action:              "OfflineRemediation",
 			Reason:              "OfflineRemediation",
 			Type:                typ,
-			Regarding:           corev1.ObjectReference{APIVersion: "v1", Kind: "Node", Name: r.NodeName},
+			Regarding:           corev1.ObjectReference{APIVersion: "v1", Kind: kindNode, Name: r.NodeName},
 			Note:                fmt.Sprintf("check %s: %s", rep.Check, rep.Message),
 		}
 		if len(ev.Note) > 1024 {

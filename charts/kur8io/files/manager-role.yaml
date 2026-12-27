@@ -262,6 +262,13 @@ rules:
   verbs:
   - update
 - apiGroups:
+  - kur8io.nlforge.se
+  resources:
+  - nodecheckreports
+  verbs:
+  - get
+  - list
+- apiGroups:
   - metallb.io
   resources:
   - configurationstates

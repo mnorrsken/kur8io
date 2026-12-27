@@ -75,6 +75,20 @@ rules:
 - apiGroups:
   - kur8io.nlforge.se
   resources:
+  - nodecheckreports
+  verbs:
+  - create
+  - get
+- apiGroups:
+  - kur8io.nlforge.se
+  resources:
+  - nodecheckreports/status
+  verbs:
+  - get
+  - update
+- apiGroups:
+  - kur8io.nlforge.se
+  resources:
   - policies/status
   verbs:
   - get

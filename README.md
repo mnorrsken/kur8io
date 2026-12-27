@@ -87,7 +87,7 @@ A fault goes through these stages:
 4. **Verify.** The check must pass again. If it does not, a last-resort runbook
    may follow (such as a reboot), or a human is told.
 
-The six kinds, all cluster-scoped:
+The seven kinds, all cluster-scoped:
 
 | Kind | Purpose | Who writes it |
 | --- | --- | --- |
@@ -97,6 +97,7 @@ The six kinds, all cluster-scoped:
 | `Incident` | One fault: evidence, diagnosis, history | Kuratio |
 | `IncidentGroup` | Incidents that [began together](#see-what-belongs-together) | Kuratio |
 | `Remediation` | One run of a runbook, and your approval | Kuratio; you approve |
+| `NodeCheckReport` | What the checks [last saw on each node](#see-what-the-checks-see) | Kuratio |
 
 Examples are in [`config/samples`](config/samples).
 
@@ -417,6 +418,27 @@ kubectl get incidents.kur8io.nlforge.se -o wide              # GROUP of each inc
 - Groups are for you. They change nothing about what Kuratio does, and every incident keeps its
   own notice.
 - A group is deleted 30 days after its last fault ended (`incidentRetention`).
+
+### See what the checks see
+
+```sh
+kubectl get checks.kur8io.nlforge.se                      # RESULT of the last run
+kubectl get nodecheckreports.kur8io.nlforge.se            # one per node: its checks, faults and errors
+kubectl get nodecheckreport.kur8io.nlforge.se <node> -o yaml
+```
+
+| Result | Meaning |
+| --- | --- |
+| `Pass` | No fault |
+| `Fault` | The last run saw a fault, also when it does not last as long as the check's `for` yet |
+| `Error` | The run could not tell; `message` says why |
+
+- Many checks run on each node, in the node agent. Their `RESULT` is the worst of all nodes, a minute or
+  two late, and the report of a node has its own results and since when they are so.
+- An agent writes its report when a result changes, and else every 5 minutes. **A report older than
+  15 minutes says nothing about the node now**, and does not count for `RESULT`.
+- A check that does not run on a node is not in its report.
+- Kuratio decides nothing by the reports: that is what incidents are for.
 
 ### Approve a repair
 

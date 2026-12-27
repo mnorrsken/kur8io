@@ -36,6 +36,7 @@ resources:
 - incident_editor_role.yaml
 - incident_viewer_role.yaml
 - incidentgroup_viewer_role.yaml
+- nodecheckreport_viewer_role.yaml
 - runbook_admin_role.yaml
 - runbook_editor_role.yaml
 - runbook_viewer_role.yaml

@@ -852,14 +852,18 @@ spec:
               lastResult:
                 description: |-
                   lastResult is the outcome of the last run, summed over all targets:
-                  Fault if any target is faulty.
+                  Fault if any target is faulty. For a check that the node agents run it
+                  is summed over the nodes, a minute or two late, and empty while no node
+                  has reported a result in the last 15 minutes.
                 enum:
                 - Pass
                 - Fault
                 - Error
                 type: string
               lastRunTime:
-                description: lastRunTime is when the check last ran.
+                description: |-
+                  lastRunTime is when the check last ran. Empty for a check that the node
+                  agents run: see the NodeCheckReport of each node.
                 format: date-time
                 type: string
               observedGeneration:

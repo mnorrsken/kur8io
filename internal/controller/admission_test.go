@@ -163,5 +163,20 @@ var _ = Describe("Agent admission policy", func() {
 		Expect(ac.Delete(ctx, leader)).To(MatchError(ContainSubstring("may only write the Lease of its own node")))
 		Expect(agentClient("").Update(ctx, mine)).To(MatchError(ContainSubstring("names no node")))
 		Expect(ac.Delete(ctx, mine)).To(Succeed())
+
+		By("it writes the report of its own node only")
+		report := func(name string) *kur8iov1alpha1.NodeCheckReport { return &kur8iov1alpha1.NodeCheckReport{Name: name} }
+		Eventually(func() error {
+			return ac.Create(ctx, report("worker-9"), client.DryRunAll)
+		}).WithTimeout(30 * time.Second).Should(MatchError(ContainSubstring("may only write the report of its own node")))
+		others := report("worker-9")
+		create(ctx, others)
+		Expect(ac.Status().Update(ctx, others)).To(MatchError(ContainSubstring("may only write the report of its own node")))
+		Expect(agentClient("").Create(ctx, report(testNode))).To(MatchError(ContainSubstring("names no node")))
+		reported := report(testNode)
+		Expect(ac.Create(ctx, reported)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, reported)
+		reported.Status.FaultCount = 1
+		Expect(ac.Status().Update(ctx, reported)).To(Succeed())
 	})
 })

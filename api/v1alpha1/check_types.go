@@ -671,12 +671,15 @@ type CheckStatus struct {
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 
-	// lastRunTime is when the check last ran.
+	// lastRunTime is when the check last ran. Empty for a check that the node
+	// agents run: see the NodeCheckReport of each node.
 	// +optional
 	LastRunTime *metav1.Time `json:"lastRunTime,omitempty"`
 
 	// lastResult is the outcome of the last run, summed over all targets:
-	// Fault if any target is faulty.
+	// Fault if any target is faulty. For a check that the node agents run it
+	// is summed over the nodes, a minute or two late, and empty while no node
+	// has reported a result in the last 15 minutes.
 	// +optional
 	LastResult CheckResult `json:"lastResult,omitempty"`
 

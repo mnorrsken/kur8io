@@ -1,0 +1,125 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  name: nodecheckreports.kur8io.nlforge.se
+spec:
+  group: kur8io.nlforge.se
+  names:
+    kind: NodeCheckReport
+    listKind: NodeCheckReportList
+    plural: nodecheckreports
+    singular: nodecheckreport
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.checkCount
+      name: Checks
+      type: integer
+    - jsonPath: .status.faultCount
+      name: Faults
+      type: integer
+    - jsonPath: .status.errorCount
+      name: Errors
+      type: integer
+    - jsonPath: .status.reportTime
+      name: Reported
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          NodeCheckReport says what the checks that a node agent runs last saw on its
+          node. It has the name of the node and is deleted with it. It is a record
+          for humans: Kuratio decides nothing by it, that is what Incidents are for.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          status:
+            description: 'status is the report. There is no spec: nobody asks for
+              a report.'
+            properties:
+              checkCount:
+                description: checkCount is how many checks have a result on the node.
+                format: int32
+                type: integer
+              checks:
+                description: |-
+                  checks that run on the node, by name. One that does not run there, or
+                  has not run yet, is not listed.
+                items:
+                  description: NodeCheckResult is what one check last saw on the node.
+                  properties:
+                    lastTransitionTime:
+                      description: lastTransitionTime is when the result last changed.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is why the run, or one of its targets, had no answer. It can
+                        be a few minutes old.
+                      maxLength: 256
+                      type: string
+                    name:
+                      description: name of the Check.
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    result:
+                      description: |-
+                        result of the last run: Fault if any target on the node has the fault,
+                        also before the check's `for` has passed; Error if the run could not
+                        tell.
+                      enum:
+                      - Pass
+                      - Fault
+                      - Error
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - name
+                  - result
+                  type: object
+                maxItems: 500
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              errorCount:
+                description: errorCount is how many of them have no answer.
+                format: int32
+                type: integer
+              faultCount:
+                description: faultCount is how many of them see a fault.
+                format: int32
+                type: integer
+              reportTime:
+                description: |-
+                  reportTime is when the agent wrote the report. It does so when a result
+                  changes, and else every 5 minutes. A report older than 15 minutes says
+                  nothing about the node now.
+                format: date-time
+                type: string
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

@@ -228,9 +228,10 @@ no changes to objects that GitOps or an operator manages.
    ```
 
 2. **See that it is quiet.** Leave the domain in `observe` for a while. A check that opens
-   incidents in a healthy cluster is too strict. `RESULT` shows the last run of a check that the
-   controller runs. It stays empty for one that the agents run (source `Node`, and `Plugin`
-   with scope `Node`), as each node has its own result.
+   incidents in a healthy cluster is too strict. `RESULT` shows the last run. For a check that
+   the agents run (source `Node`, and `Plugin` with scope `Node`) it is the worst of all nodes,
+   a minute or two late; `kubectl get nodecheckreport.kur8io.nlforge.se <node> -o yaml` has the
+   result on one node.
 3. **Break something on purpose**, in a cluster where that does no harm. Look at the incident:
    is the target the right one, does the evidence say enough?
 4. **Set the domain to `suggest`** and break it again. Kuratio now makes a remediation and
@@ -241,7 +242,7 @@ no changes to objects that GitOps or an operator manages.
 | What you see | Look at |
 | --- | --- |
 | `READY` is `False` | The condition's message: a mistake in an expression, or a kind that the cluster does not have |
-| `RESULT` is `Error` | An expression that reads a field that is not there, or a missing right to read. The condition `Answering` of the check says which |
+| `RESULT` is `Error` | An expression that reads a field that is not there, or a missing right to read. The condition `Answering` of the check says which, or `message` in the `NodeCheckReport` of the node |
 | A check of source `Node` finds nothing | The incident `kuratio-agent-no-answer`, and the agent's log on that node. `agent.enabled` must not be `false` |
 | An incident, but no remediation | The domain's mode, the runbook's `when`, or two runbooks that fit |
 

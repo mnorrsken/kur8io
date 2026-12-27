@@ -166,3 +166,50 @@ spec:
   policyName: {{ include "kur8io.fullname" . }}-agent-own-lease
   validationActions: [Deny]
 {{- end }}
+{{- if and .Values.agent.enabled .Values.agent.ownNodeOnly }}
+---
+# Each node agent may write only the NodeCheckReport of its own node, which has
+# the node's name.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "kur8io.fullname" . }}-agent-own-report
+  labels:
+    {{- include "kur8io.agentLabels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["kur8io.nlforge.se"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["nodecheckreports", "nodecheckreports/status"]
+  matchConditions:
+    - name: node-agent
+      expression: >-
+        request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:{{ include "kur8io.fullname" . }}-agent'
+  variables:
+    - name: node
+      expression: >-
+        has(request.userInfo.extra) &&
+        'authentication.kubernetes.io/node-name' in request.userInfo.extra &&
+        size(request.userInfo.extra['authentication.kubernetes.io/node-name']) > 0 ?
+        request.userInfo.extra['authentication.kubernetes.io/node-name'][0] : ''
+  validations:
+    - expression: "variables.node != '' && object.metadata.name == variables.node"
+      reason: Forbidden
+      messageExpression: >-
+        variables.node == '' ?
+        'the node agent token names no node; Kuratio needs a bound service account token' :
+        'the node agent on ' + variables.node + ' may only write the report of its own node, not ' + object.metadata.name
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "kur8io.fullname" . }}-agent-own-report
+  labels:
+    {{- include "kur8io.agentLabels" . | nindent 4 }}
+spec:
+  policyName: {{ include "kur8io.fullname" . }}-agent-own-report
+  validationActions: [Deny]
+{{- end }}

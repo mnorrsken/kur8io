@@ -161,6 +161,14 @@ func (a *Agent) newManager() (manager.Manager, error) {
 		return nil, err
 	}
 
+	err = mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
+		(&reporter{node: a.NodeName, runner: a.Runner, client: mgr.GetClient(), reader: mgr.GetAPIReader()}).run(ctx)
+		return nil
+	}))
+	if err != nil {
+		return nil, err
+	}
+
 	// After the caches have synced, the runner may write to the API.
 	err = mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
 		if a.Services != nil {

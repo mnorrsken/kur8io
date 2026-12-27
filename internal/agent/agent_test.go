@@ -82,7 +82,7 @@ func newClient(t *testing.T, objs ...client.Object) client.Client {
 		t.Fatal(err)
 	}
 	return fake.NewClientBuilder().WithScheme(s).
-		WithStatusSubresource(&kur8iov1alpha1.Incident{}, &kur8iov1alpha1.Remediation{}).
+		WithStatusSubresource(&kur8iov1alpha1.Incident{}, &kur8iov1alpha1.Remediation{}, &kur8iov1alpha1.NodeCheckReport{}).
 		WithObjects(objs...).Build()
 }
 
@@ -190,7 +190,7 @@ func TestRunCheck(t *testing.T) {
 	}
 	inc := list.Items[0]
 	if inc.Labels[incident.LabelNode] != nodeName || inc.Spec.NodeName != nodeName ||
-		inc.Spec.Target != (kur8iov1alpha1.Target{Kind: "Node", Name: nodeName}) {
+		inc.Spec.Target != (kur8iov1alpha1.Target{Kind: kindNode, Name: nodeName}) {
 		t.Fatalf("incident = %+v", inc)
 	}
 	if !inc.Status.FaultPresent || !strings.Contains(inc.Status.Evidence[0].Value, "status 503") {
@@ -913,7 +913,7 @@ func TestRunPluginCheck(t *testing.T) {
 		t.Fatalf("incidents = %v, %v", list.Items, err)
 	}
 	inc := list.Items[0]
-	if inc.Spec.Target != (kur8iov1alpha1.Target{Kind: "Node", Name: nodeName}) || !inc.Status.FaultPresent ||
+	if inc.Spec.Target != (kur8iov1alpha1.Target{Kind: kindNode, Name: nodeName}) || !inc.Status.FaultPresent ||
 		inc.Status.Evidence[0].Value != "agent down" {
 		t.Fatalf("incident = %+v", inc)
 	}
@@ -1014,9 +1014,17 @@ func TestUnanswered(t *testing.T) {
 		}
 		return strings.Join(out, "; ")
 	}
+	// result is what the node's report says about a check.
+	result := func(check string) string {
+		n := r.results[check]
+		return strings.TrimSpace(string(n.result) + " " + n.message)
+	}
 
 	targets = []any{item("a", fUp, false), item("b", fUp, false)}
 	run(&units, 0)
+	if got := result("units"); got != "Fault" {
+		t.Errorf("result %q", got)
+	}
 	if got := present(); got != "a b" || unanswered() != "" {
 		t.Fatalf("incidents %q, unanswered %q", got, unanswered())
 	}
@@ -1031,6 +1039,9 @@ func TestUnanswered(t *testing.T) {
 	if got := unanswered(); got != "units 120 Unit a: no socket" {
 		t.Errorf("one unknown: %q", got)
 	}
+	if got := result("units"); got != "Fault Unit a: no socket" {
+		t.Errorf("one unknown: result %q", got)
+	}
 
 	// no target has an answer: the journal does not say that the fault is
 	// gone, and a target that is gone is still resolved
@@ -1041,6 +1052,10 @@ func TestUnanswered(t *testing.T) {
 	}
 	if got := strings.Join(readKinds(t, jdir), ","); got != "fault,synced,probe-error" {
 		t.Errorf("all unknown: journal %s", got)
+	}
+
+	if got := result("units"); got != "Error Unit a: no socket" {
+		t.Errorf("all unknown: result %q", got)
 	}
 
 	// on purpose is an answer
@@ -1061,9 +1076,15 @@ func TestUnanswered(t *testing.T) {
 	if got := unanswered(); !strings.HasPrefix(got, "bad 120 ") || strings.Contains(got, "gone") {
 		t.Errorf("a bad expression: %q", got)
 	}
+	if b, g := result("bad"), result("plugin-gone"); !strings.HasPrefix(b, "Error ") || !strings.HasPrefix(g, "Error ") {
+		t.Errorf("results %q and %q", b, g)
+	}
 	// nobody waits for a check that is gone
 	r.tick(ctx)
 	if got := unanswered(); got != "" {
 		t.Errorf("after the check is gone: %q", got)
+	}
+	if len(r.results) != 0 {
+		t.Errorf("after the checks are gone: results %v", r.results)
 	}
 }

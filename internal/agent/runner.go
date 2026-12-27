@@ -58,6 +58,9 @@ const (
 	syncFailed
 )
 
+// kindNode is the kind of a target that is a node.
+const kindNode = "Node"
+
 // defaultInterval applies when a check sets none.
 const defaultInterval = 30 * time.Second
 
@@ -90,8 +93,10 @@ type Runner struct {
 	since map[string]map[kur8iov1alpha1.Target]time.Time
 	// failed are the checks whose last run had no answer.
 	failed map[string]noAnswer
-	sync   syncState
-	beat   time.Time
+	// results are what the checks last saw, for the NodeCheckReport.
+	results map[string]nodeResult
+	sync    syncState
+	beat    time.Time
 
 	off offlineState
 }
@@ -167,6 +172,7 @@ func (r *Runner) tick(ctx context.Context) {
 	}
 	// Nobody waits for the answer of a check that is gone.
 	maps.DeleteFunc(r.failed, func(name string, _ noAnswer) bool { return !here[name] })
+	maps.DeleteFunc(r.results, func(name string, _ nodeResult) bool { return !here[name] })
 	maps.DeleteFunc(r.since, func(name string, _ map[kur8iov1alpha1.Target]time.Time) bool { return !here[name] })
 	r.mu.Unlock()
 
@@ -231,7 +237,7 @@ func (r *Runner) RunCheck(ctx context.Context, c *kur8iov1alpha1.Check, node *co
 		// A plugin that is missing or fails says nothing about the node
 		// either.
 		if r.Plugins == nil {
-			r.checkError(log, c.Name, fmt.Errorf("this agent calls no plugins"))
+			r.noResult(log, c.Name, fmt.Errorf("this agent calls no plugins"))
 			return
 		}
 		out, err := r.Plugins.Probe(ctx, r.Store.Get().Policy, src.Plugin)
@@ -240,12 +246,12 @@ func (r *Runner) RunCheck(ctx context.Context, c *kur8iov1alpha1.Check, node *co
 			return
 		}
 		if err != nil {
-			r.checkError(log, c.Name, err)
+			r.noResult(log, c.Name, err)
 			return
 		}
 		res = probe.Result(out)
 	case src.Node != nil && !probe.Known(src.Node.Probe):
-		r.checkError(log, c.Name, fmt.Errorf("unknown probe %q: the agent is older than the check", src.Node.Probe))
+		r.noResult(log, c.Name, fmt.Errorf("unknown probe %q: the agent is older than the check", src.Node.Probe))
 		return
 	case src.Node != nil:
 		res = probe.Run(probe.WithCheck(ctx, c.Name), r.Env, src.Node)
@@ -260,15 +266,15 @@ func (r *Runner) RunCheck(ctx context.Context, c *kur8iov1alpha1.Check, node *co
 	}
 	// A probe may name targets on the node, such as its claims: each is
 	// judged on its own. Otherwise the node is the target.
-	nodeTarget := kur8iov1alpha1.Target{Kind: "Node", Name: r.NodeName}
+	nodeTarget := kur8iov1alpha1.Target{Kind: kindNode, Name: r.NodeName}
 	items, complete, err := incident.Targets(res, nodeTarget, "check "+c.Name)
 	if err != nil {
-		r.checkError(log, c.Name, err)
+		r.noResult(log, c.Name, err)
 		return
 	}
 	obs, fault, unknown, err := r.judge(ctx, c, items, res, nodeVar)
 	if err != nil {
-		r.checkError(log, c.Name, err)
+		r.noResult(log, c.Name, err)
 		return
 	}
 	r.trackSince(c.Name, obs)
@@ -287,6 +293,14 @@ func (r *Runner) RunCheck(ctx context.Context, c *kur8iov1alpha1.Check, node *co
 	// Without an answer for every target there is no telling that the fault
 	// is gone.
 	certain := fault || !slices.ContainsFunc(obs, func(o incident.Observation) bool { return o.Err != nil })
+	switch {
+	case certain:
+		r.setResult(c.Name, result, unknown)
+	case unknown != nil:
+		r.setResult(c.Name, kur8iov1alpha1.CheckError, unknown)
+	default:
+		r.setWaiting(c.Name)
+	}
 
 	// The journal records changes, not every run.
 	kind := journal.KindClear
@@ -444,6 +458,12 @@ func (r *Runner) checkError(log logr.Logger, check string, err error) {
 		journal.Entry{Kind: journal.KindProbeError, Check: check, Error: err.Error()})
 	log.Error(err, "Check could not be evaluated")
 	metrics.AgentCheckRuns.WithLabelValues(check, string(kur8iov1alpha1.CheckError)).Inc()
+}
+
+// noResult is checkError for a run that says nothing about any target.
+func (r *Runner) noResult(log logr.Logger, check string, err error) {
+	r.setResult(check, kur8iov1alpha1.CheckError, err)
+	r.checkError(log, check, err)
 }
 
 // note appends e to the journal when changed reports a change. changed runs

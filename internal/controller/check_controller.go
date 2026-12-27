@@ -148,9 +148,7 @@ func (r *CheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	var result ctrl.Result
 	var runErr error
 	// Node and Plugin sources run in the node agents, except cluster plugins.
-	controllerRun := chk.Spec.Source.Type != kur8iov1alpha1.SourceNode &&
-		(chk.Spec.Source.Type != kur8iov1alpha1.SourcePlugin || clusterPlugin(&chk.Spec.Source))
-	if len(problems) == 0 && controllerRun {
+	if len(problems) == 0 && !runByAgents(&chk.Spec.Source) {
 		now := r.Clock.Now()
 		interval := chk.Spec.Interval.Duration
 		if interval <= 0 {

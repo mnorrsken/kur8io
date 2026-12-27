@@ -316,6 +316,14 @@ func main() {
 		setupLog.Error(err, "Failed to create controller", "controller", "incidentgroup")
 		os.Exit(1)
 	}
+	if err := mgr.Add(&controller.NodeResults{
+		Client:    mgr.GetClient(),
+		APIReader: mgr.GetAPIReader(),
+		Clock:     clk,
+	}); err != nil {
+		setupLog.Error(err, "Failed to add the results of the nodes")
+		os.Exit(1)
+	}
 	if err := (&controller.PolicyReconciler{
 		Client:   mgr.GetClient(),
 		Scheme:   mgr.GetScheme(),
