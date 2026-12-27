@@ -1,7 +1,7 @@
 // Tones for status pills. Every pill shows its text too; the tone only adds
 // a colored dot.
 
-import type { ApprovedBy, Blocked, IncidentObject, PolicyObject } from './types';
+import type { ApprovedBy, Blocked, IncidentObject, NodeRow, NodeSummary, PolicyObject } from './types';
 
 export type Tone = 'bad' | 'high' | 'warn' | 'info' | 'ok' | 'none';
 
@@ -43,6 +43,23 @@ export function tone(kind: keyof typeof tones, value?: string): Tone {
  */
 export function finished(phase?: string): boolean {
 	return ['Resolved', 'Succeeded', 'Rejected', 'Skipped'].includes(phase ?? '');
+}
+
+/** How a node is, by its last report. */
+export function nodeState(n: Pick<NodeRow, 'faults' | 'errors' | 'stale'>): { text: string; tone: Tone } {
+	if (n.stale) return { text: 'no report', tone: 'bad' };
+	if (n.faults) return { text: 'faults', tone: 'warn' };
+	if (n.errors) return { text: 'no answer', tone: 'bad' };
+	return { text: 'ok', tone: 'ok' };
+}
+
+/** On how many nodes a check has its worst result: "on 2 of 6 nodes", or "on 6 nodes" when all pass. */
+export function nodesText(s: NodeSummary): string {
+	const nodes = s.total === 1 ? 'node' : 'nodes';
+	const bad = s.faults || s.errors;
+	const text = bad ? `on ${bad} of ${s.total} ${nodes}` : s.stale === s.total ? '' : `on ${s.total - s.stale} ${nodes}`;
+	const stale = s.stale ? `${s.stale} without a report` : '';
+	return [text, stale].filter(Boolean).join(', ');
 }
 
 /** Says in a few words what a mode lets Kuratio do. */

@@ -16,7 +16,8 @@
 		{ href: '/', label: 'Overview', exact: true },
 		{ href: '/incidents', label: 'Incidents' },
 		{ href: '/groups', label: 'Incident groups' },
-		{ href: '/remediations', label: 'Remediations' }
+		{ href: '/remediations', label: 'Remediations' },
+		{ href: '/nodes', label: 'Nodes' }
 	];
 	const ruleNav = [
 		{ href: '/checks', label: 'Checks' },

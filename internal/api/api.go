@@ -64,6 +64,8 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/groups/{name}", s.group)
 	mux.HandleFunc("GET /api/v1/remediations", s.remediations)
 	mux.HandleFunc("GET /api/v1/remediations/{name}", s.remediation)
+	mux.HandleFunc("GET /api/v1/nodes", s.nodes)
+	mux.HandleFunc("GET /api/v1/nodes/{name}", s.node)
 	mux.HandleFunc("GET /api/v1/checks", s.checks)
 	mux.HandleFunc("GET /api/v1/checks/{name}", s.check)
 	mux.HandleFunc("GET /api/v1/runbooks", s.runbooks)
@@ -138,6 +140,28 @@ func (s *Server) group(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, d)
 }
 
+func (s *Server) nodes(w http.ResponseWriter, _ *http.Request) {
+	snap := s.idx.Snapshot()
+	writeJSON(w, model.Rows(snap.Reports, snap.NodeRow, model.CompareNodes))
+}
+
+func (s *Server) node(w http.ResponseWriter, r *http.Request) {
+	snap := s.idx.Snapshot()
+	name := r.PathValue("name")
+	o, ok := snap.Reports[name]
+	if !ok {
+		writeError(w, http.StatusNotFound, "no report of this node")
+		return
+	}
+	d := s.detail(r, o.Raw, string(o.Typed.UID), "")
+	row := snap.NodeRow(o)
+	d.Node, d.Results, d.Maintenance = &row, snap.NodeResults(name, ""), snap.Maintenance(name)
+	for _, inc := range snap.IncidentsWhere(func(i *kv1.Incident) bool { return i.Spec.NodeName == name && model.Open(i) }) {
+		d.Incidents = append(d.Incidents, snap.IncidentRow(inc))
+	}
+	writeJSON(w, d)
+}
+
 func (s *Server) remediations(w http.ResponseWriter, _ *http.Request) {
 	snap := s.idx.Snapshot()
 	writeJSON(w, model.Rows(snap.Remediations, snap.RemediationRow, func(a, b model.RemediationRow) int {
@@ -186,6 +210,10 @@ type Detail struct {
 	// Group is the group itself, or that of the incident.
 	Group   *model.GroupRow     `json:"group,omitempty"`
 	Members []model.GroupMember `json:"members,omitempty"`
+	// Node is the node itself. Results are of its checks, or of one check on
+	// all nodes.
+	Node    *model.NodeRow     `json:"node,omitempty"`
+	Results []model.NodeResult `json:"results,omitempty"`
 }
 
 func (s *Server) detail(r *http.Request, raw map[string]any, uid, domain string) Detail {
@@ -306,6 +334,8 @@ func (s *Server) check(w http.ResponseWriter, r *http.Request) {
 	}
 	c := &o.Typed
 	d := s.detail(r, o.Raw, string(c.UID), string(c.Spec.Domain))
+	row := snap.CheckRow(o)
+	d.Check, d.Results = &row, snap.NodeResults("", c.Name)
 	for _, rb := range snap.RunbooksFor(c.Name) {
 		d.Runbooks = append(d.Runbooks, snap.RunbookRow(rb))
 	}

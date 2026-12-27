@@ -27,10 +27,16 @@ const (
 	Remediations = "remediations"
 	Policies     = "policies"
 	Groups       = "incidentgroups"
+	Reports      = "nodecheckreports"
 )
 
-// Resources are all of Kuratio's resources. Kuratio before v0.17.0 has no groups.
-var Resources = []string{Checks, Runbooks, Incidents, Remediations, Policies, Groups}
+// Resources are all of Kuratio's resources. Kuratio before v0.17.0 has no
+// groups, and before v0.18.0 no reports.
+var Resources = []string{Checks, Runbooks, Incidents, Remediations, Policies, Groups, Reports}
+
+// Optional are those that older Kuratio versions, or roles made for them, do
+// not have. The UI works without them.
+var Optional = []string{Groups, Reports}
 
 // PolicyName is the Policy Kuratio reads.
 const PolicyName = "cluster"
@@ -100,17 +106,28 @@ type Snapshot struct {
 	Remediations map[string]*Object[kv1.Remediation]
 	Policies     map[string]*Object[kv1.Policy]
 	Groups       map[string]*Object[kv1.IncidentGroup]
+	// Reports of the node agents, by node.
+	Reports map[string]*Object[kv1.NodeCheckReport]
+
+	now func() time.Time
 }
 
 // Build reads every object from src.
 func Build(src Source) *Snapshot {
+	now := time.Now
+	// The clock of a made-up cluster can stand still.
+	if c, ok := src.(interface{ Now() time.Time }); ok {
+		now = c.Now
+	}
 	return &Snapshot{
+		now:          now,
 		Checks:       load[kv1.Check](src, Checks),
 		Runbooks:     load[kv1.Runbook](src, Runbooks),
 		Incidents:    load[kv1.Incident](src, Incidents),
 		Remediations: load[kv1.Remediation](src, Remediations),
 		Policies:     load[kv1.Policy](src, Policies),
 		Groups:       load[kv1.IncidentGroup](src, Groups),
+		Reports:      load[kv1.NodeCheckReport](src, Reports),
 	}
 }
 

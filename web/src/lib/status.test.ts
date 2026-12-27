@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { approvalText, blockedText, finished, nextHelp, nodeAgentOff, pluginActionAllowed, undiagnosedText } from './status';
+import {
+	approvalText,
+	blockedText,
+	finished,
+	nextHelp,
+	nodeAgentOff,
+	nodesText,
+	nodeState,
+	pluginActionAllowed,
+	undiagnosedText
+} from './status';
 import type { PolicyObject } from './types';
 
 const policy = (spec: PolicyObject['spec']): PolicyObject => ({ metadata: { name: 'cluster' }, spec });
@@ -23,6 +33,26 @@ describe('nodeAgentOff', () => {
 		expect(nodeAgentOff(policy({}))).toBe('');
 		expect(nodeAgentOff(null)).toBe('');
 	});
+});
+
+describe('nodeState', () => {
+	it.each([
+		[{ faults: 1, errors: 1, stale: true }, 'no report'],
+		[{ faults: 1, errors: 1, stale: false }, 'faults'],
+		[{ faults: 0, errors: 1, stale: false }, 'no answer'],
+		[{ faults: 0, errors: 0, stale: false }, 'ok']
+	])('%o is %s', (n, want) => expect(nodeState(n).text).toBe(want));
+});
+
+describe('nodesText', () => {
+	it.each([
+		[{ total: 6, faults: 0, errors: 0, stale: 0 }, 'on 6 nodes'],
+		[{ total: 1, faults: 0, errors: 0, stale: 0 }, 'on 1 node'],
+		[{ total: 6, faults: 2, errors: 1, stale: 0 }, 'on 2 of 6 nodes'],
+		[{ total: 6, faults: 0, errors: 1, stale: 1 }, 'on 1 of 6 nodes, 1 without a report'],
+		[{ total: 6, faults: 0, errors: 0, stale: 2 }, 'on 4 nodes, 2 without a report'],
+		[{ total: 3, faults: 0, errors: 0, stale: 3 }, '3 without a report']
+	])('%o: %s', (s, want) => expect(nodesText(s)).toBe(want));
 });
 
 describe('nextHelp', () => {

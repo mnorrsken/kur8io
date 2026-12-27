@@ -155,6 +155,8 @@ type CheckRow struct {
 	OpenIncidents int        `json:"openIncidents"`
 	Runbooks      []string   `json:"runbooks"`
 	Mode          string     `json:"mode"`
+	// Nodes sums up a check that the node agents run.
+	Nodes *NodeSummary `json:"nodes,omitempty"`
 }
 
 func dur(d metav1.Duration) string {
@@ -197,6 +199,10 @@ func (s *Snapshot) CheckRow(o *Object[kv1.Check]) CheckRow {
 		Name: c.Name, Domain: string(c.Spec.Domain), Severity: string(c.Spec.Severity), Source: string(c.Spec.Source.Type), Probe: probe(c.Spec.Source),
 		Interval: dur(c.Spec.Interval), For: dur(c.Spec.For), LastResult: string(c.Status.LastResult),
 		LastRun: ptime(c.Status.LastRunTime), Ready: cond(c.Status.Conditions, kv1.ConditionReady), Runbooks: []string{},
+	}
+	if sum, worst := s.nodeSummary(c.Name); sum != nil {
+		// Newer than the check's own status, which the controller sums up later.
+		r.Nodes, r.LastResult = sum, worst
 	}
 	r.Mode, _ = s.Mode(r.Domain)
 	for _, rb := range s.RunbooksFor(c.Name) {

@@ -31,6 +31,7 @@ var Anchor = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 var resources = map[string]string{
 	"Check": model.Checks, "Runbook": model.Runbooks, "Incident": model.Incidents,
 	"Remediation": model.Remediations, "Policy": model.Policies, "IncidentGroup": model.Groups,
+	"NodeCheckReport": model.Reports,
 }
 
 // Source implements the API backend over the fixture objects.
@@ -38,6 +39,7 @@ type Source struct {
 	// OnChange is called after an approval or an edit, if set.
 	OnChange func()
 
+	now      time.Time
 	mu       sync.RWMutex
 	objs     map[string][]map[string]any
 	events   map[string][]model.Event     // by involved object UID
@@ -46,7 +48,7 @@ type Source struct {
 
 // New loads the fixture with its times moved so that Anchor becomes now.
 func New(now time.Time) (*Source, error) {
-	s := &Source{objs: map[string][]map[string]any{}, events: map[string][]model.Event{}, approved: map[string]*model.ApprovedBy{}}
+	s := &Source{now: now, objs: map[string][]map[string]any{}, events: map[string][]model.Event{}, approved: map[string]*model.ApprovedBy{}}
 	shift := now.Sub(Anchor)
 	for i, doc := range regexp.MustCompile(`(?m)^---\s*$`).Split(clusterYAML, -1) {
 		if strings.TrimSpace(doc) == "" {
@@ -110,6 +112,9 @@ func shiftTimes(v any, d time.Duration) any {
 	}
 	return v
 }
+
+// Now is when the fixture was loaded: its reports do not get old.
+func (s *Source) Now() time.Time { return s.now }
 
 // List returns the fixture objects of a resource.
 func (s *Source) List(resource string) []map[string]any {

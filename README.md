@@ -19,13 +19,15 @@ infrastructure.
   what keeps the repair from going on.
 - **Incident groups:** incidents whose faults began at about the same time, the one seen
   first on top, and which faults are still there. Needs Kuratio v0.17.0.
+- **Nodes:** what the checks that run on each node last saw there, and since when. A node that
+  reports no more is shown as unknown. Needs Kuratio v0.18.0.
 - **Remediations:** why one waits or stopped, each runbook step with its
   status, target and node, who approved it, and Approve and Reject buttons when
   you turn them on.
 - **Checks and runbooks:** severity, source, `faultWhen`, evidence rules, steps and
   preconditions, circuit breakers, and the objects they link to. For each
   runbook, what Kuratio does when it matches (records only, waits for approval,
-  runs on its own, ...) and why, by Kuratio's own rules (v0.17.0).
+  runs on its own, ...) and why, by Kuratio's own rules (v0.18.0).
 - **Policy:** the mode asked for and the mode in force per domain, the soak
   period, auto-approved runbooks, maintenance, rate limits, windows,
   exclusions, plugins.
@@ -40,7 +42,7 @@ infrastructure.
 ## How it works
 
 One Go binary serves a JSON API and the embedded Svelte app. It watches the
-six Kuratio kinds (`kur8io.nlforge.se/v1alpha1`) through the API server,
+seven Kuratio kinds (`kur8io.nlforge.se/v1alpha1`) through the API server,
 the same way `kubectl` does: it never talks to Kuratio's controller or
 agents, and Kuratio does not depend on it. Objects reach the browser as the
 API server holds them, so fields newer than this UI still show.
@@ -64,7 +66,7 @@ helm install kur8io-ui oci://ghcr.io/mnorrsken/charts/kur8io-ui -n kur8io-system
 kubectl -n kur8io-system port-forward svc/kur8io-ui 8080:80
 ```
 
-The chart's ClusterRole allows `get`, `list`, `watch` on the six Kuratio
+The chart's ClusterRole allows `get`, `list`, `watch` on the seven Kuratio
 resources and `list` on Events. Nothing else: approvals and edits use the rights of
 the user, see below.
 

@@ -3,7 +3,7 @@
 	import Pill from './Pill.svelte';
 	import Time from './Time.svelte';
 	import { duration, href } from '../format';
-	import { tone } from '../status';
+	import { nodesText, tone } from '../status';
 	import type { CheckRow } from '../types';
 
 	let { rows, empty = 'No checks.' }: { rows: CheckRow[]; empty?: string } = $props();
@@ -35,7 +35,10 @@
 						<td class="num col-md">
 							{duration(r.interval) || '—'}{#if r.for}{' '}<span class="muted">for {duration(r.for)}</span>{/if}
 						</td>
-						<td>{#if r.lastResult}<Pill tone={tone('result', r.lastResult)} text={r.lastResult} />{/if}</td>
+						<td>
+							{#if r.lastResult}<Pill tone={tone('result', r.lastResult)} text={r.lastResult} />{/if}
+							{#if r.nodes}<span class="muted nodes">{nodesText(r.nodes)}</span>{/if}
+						</td>
 						<td class="r num"><Time iso={r.lastRun} short /></td>
 						<td class="r num">{r.openIncidents || ''}</td>
 						<td class="r num col-lg">{r.runbooks.length || ''}</td>
@@ -49,6 +52,9 @@
 {/if}
 
 <style>
+	.nodes {
+		white-space: nowrap;
+	}
 	.empty {
 		padding: 4px 16px 14px;
 	}

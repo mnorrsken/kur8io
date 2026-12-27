@@ -96,6 +96,6 @@ export function qs(params: Record<string, string | number | undefined>): string 
 	return s ? '?' + s : '';
 }
 
-export function href(kind: 'incidents' | 'groups' | 'remediations' | 'checks' | 'runbooks', name: string): string {
+export function href(kind: 'incidents' | 'groups' | 'remediations' | 'checks' | 'runbooks' | 'nodes', name: string): string {
 	return `/${kind}/${encodeURIComponent(name)}`;
 }

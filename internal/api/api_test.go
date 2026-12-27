@@ -75,6 +75,9 @@ func TestStatusCodes(t *testing.T) {
 		{"/api/v1/remediations", 200},
 		{"/api/v1/remediations/etcd-cp-2-c47-1", 200},
 		{"/api/v1/remediations/nope", 404},
+		{"/api/v1/nodes", 200},
+		{"/api/v1/nodes/worker-2", 200},
+		{"/api/v1/nodes/nope", 404},
 		{"/api/v1/checks", 200},
 		{"/api/v1/checks/kubelet-healthz", 200},
 		{"/api/v1/checks/nope", 404},
@@ -133,6 +136,25 @@ func TestGroups(t *testing.T) {
 	get(t, srv, "/api/v1/incidents/etcd-cp-2-c47", &alone)
 	if alone.Group != nil {
 		t.Errorf("incident that is alone: group = %+v", alone.Group)
+	}
+}
+
+func TestNodes(t *testing.T) {
+	srv := newTestServer(t, nil)
+	var rows []model.NodeRow
+	get(t, srv, "/api/v1/nodes", &rows)
+	if len(rows) != 7 || rows[0].Name != "worker-3" || !rows[0].Stale || rows[1].Name != "cp-2" || rows[1].Stale {
+		t.Errorf("nodes = %+v", rows)
+	}
+	var n, c Detail
+	get(t, srv, "/api/v1/nodes/worker-2", &n)
+	if n.Node == nil || n.Node.Faults != 1 || len(n.Results) != 2 || n.Results[0].Check != "kubelet-healthz" ||
+		len(n.Incidents) != 1 || !strings.Contains(n.YAML, "kind: NodeCheckReport") {
+		t.Errorf("node = %+v, results = %+v, incidents = %+v", n.Node, n.Results, n.Incidents)
+	}
+	get(t, srv, "/api/v1/checks/kubelet-healthz", &c)
+	if c.Check == nil || c.Check.Nodes == nil || c.Check.Nodes.Faults != 2 || c.Check.LastResult != "Fault" || len(c.Results) != 7 {
+		t.Errorf("check = %+v, results = %+v", c.Check, c.Results)
 	}
 }
 

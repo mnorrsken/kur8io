@@ -8,7 +8,7 @@ metadata:
 rules:
   # Kuratio's objects, read-only.
   - apiGroups: ["kur8io.nlforge.se"]
-    resources: ["checks", "runbooks", "incidents", "remediations", "policies", "incidentgroups"]
+    resources: ["checks", "runbooks", "incidents", "remediations", "policies", "incidentgroups", "nodecheckreports"]
     verbs: ["get", "list", "watch"]
   # Events about them, read on demand on detail pages.
   - apiGroups: [""]

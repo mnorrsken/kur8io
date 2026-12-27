@@ -70,6 +70,39 @@ export interface GroupMember {
 	phase?: string;
 }
 
+/** A node whose agent reports what its checks see. */
+export interface NodeRow {
+	name: string;
+	checks: number;
+	faults: number;
+	errors: number;
+	openIncidents: number;
+	reported?: string;
+	/** The report is too old to say anything about now. */
+	stale: boolean;
+}
+
+/** What one check last saw on one node. */
+export interface NodeResult {
+	node: string;
+	check: string;
+	domain?: string;
+	severity?: string;
+	result: string;
+	since: string;
+	message?: string;
+	reported?: string;
+	stale: boolean;
+}
+
+/** A check summed up over the nodes that run it. */
+export interface NodeSummary {
+	total: number;
+	faults: number;
+	errors: number;
+	stale: number;
+}
+
 export interface RemediationRow {
 	name: string;
 	incident: string;
@@ -110,6 +143,8 @@ export interface CheckRow {
 	openIncidents: number;
 	runbooks: string[];
 	mode: string;
+	/** Only of a check that the node agents run. */
+	nodes?: NodeSummary;
 }
 
 export interface RunbookRow {
@@ -228,6 +263,9 @@ export interface Detail<O = KObject> {
 	/** The group itself, or that of the incident. */
 	group?: GroupRow;
 	members?: GroupMember[];
+	node?: NodeRow;
+	/** Of the node's checks, or of the check on all nodes. */
+	results?: NodeResult[];
 }
 
 export interface RemediationDetail extends Detail<RemediationObject> {

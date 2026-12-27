@@ -5,10 +5,21 @@ All notable changes to this project are documented here. Headings use
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-28
+
+### Added
+
+- What the checks see on each node: a new page "Nodes", and a table on each check that the
+  node agents run. The list of checks says on how many nodes a check has a fault or no
+  answer. A node without a report for 15 minutes is shown as unknown, not as fine. It needs
+  Kuratio v0.18.0; until then the page is empty. If you do not use the chart's
+  ClusterRole, allow `get`, `list` and `watch` on `nodecheckreports`.
+
 ### Changed
 
 - Times under a minute are shown as "<1m" and no longer count up. They change when
   something new comes from the cluster.
+- Kuratio's own rules and the catalog are those of v0.18.0.
 
 ## [0.8.1] - 2026-12-27
 

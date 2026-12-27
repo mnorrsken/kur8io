@@ -87,8 +87,8 @@ func (c *Cache) Start(ctx context.Context) error {
 	c.mu.RLock()
 	fns := make([]cache.InformerSynced, 0, len(c.informers))
 	for res, inf := range c.informers {
-		// Older roles do not allow reading groups. The UI works without them.
-		if res != model.Groups {
+		// Older roles do not allow reading these. The UI works without them.
+		if !slices.Contains(model.Optional, res) {
 			fns = append(fns, inf.HasSynced)
 		}
 	}

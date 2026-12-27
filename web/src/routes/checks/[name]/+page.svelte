@@ -7,6 +7,7 @@
 	import IncidentTable from '#lib/components/IncidentTable.svelte';
 	import Loading from '#lib/components/Loading.svelte';
 	import Mode from '#lib/components/Mode.svelte';
+	import NodeResultTable from '#lib/components/NodeResultTable.svelte';
 	import Pill from '#lib/components/Pill.svelte';
 	import RunbookTable from '#lib/components/RunbookTable.svelte';
 	import Section from '#lib/components/Section.svelte';
@@ -17,7 +18,7 @@
 	import { Fetcher } from '#lib/fetcher.svelte.ts';
 	import { duration } from '#lib/format.ts';
 	import { live } from '#lib/live.svelte.ts';
-	import { tone } from '#lib/status.ts';
+	import { nodesText, tone } from '#lib/status.ts';
 	import type { CheckObject, Detail } from '#lib/types.ts';
 
 	const name = $derived(page.params.name ?? '');
@@ -51,7 +52,10 @@
 	{#if d && o}
 		<div class="head">
 			{#if spec.severity}<Pill tone={tone('severity', spec.severity)} text={spec.severity} />{/if}
-			{#if st.lastResult}<Pill tone={tone('result', st.lastResult)} text="last result {st.lastResult}" />{/if}
+			{#if d.check?.lastResult}<Pill
+					tone={tone('result', d.check.lastResult)}
+					text="last result {d.check.lastResult}{d.check.nodes ? ' ' + nodesText(d.check.nodes) : ''}"
+				/>{/if}
 			{#if ready}<Pill tone={tone('condition', ready.status)} text={ready.status === 'True' ? 'ready' : 'not ready'} />{/if}
 			<span class="muted">domain</span>
 			{spec.domain}
@@ -77,7 +81,9 @@
 					<dt>Fault for</dt>
 					<dd>{spec.for ? duration(spec.for) + ' before it counts' : 'counts at once'}</dd>
 					<dt>Last run</dt>
-					<dd><Time iso={st.lastRunTime} /></dd>
+					<dd>
+						{#if d.check?.nodes}<span class="muted">see the nodes below</span>{:else}<Time iso={st.lastRunTime} />{/if}
+					</dd>
 					<dt>Generation</dt>
 					<dd class="num">
 						{o.metadata.generation ?? '—'}
@@ -102,6 +108,14 @@
 			{/if}
 		</Section>
 
+		{#if d.check?.nodes}
+			<Section title="On the nodes" count={d.results?.length ?? 0} flush>
+				<p class="muted prose-sm note">
+					What the last run saw on each node. The node agents report a change within seconds, and else every 5 minutes.
+				</p>
+				<NodeResultTable rows={d.results ?? []} by="node" empty="" />
+			</Section>
+		{/if}
 		<Section title="Runbooks that name this check" count={d.runbooks?.length ?? 0} flush>
 			<RunbookTable
 				rows={d.runbooks ?? []}
@@ -125,6 +139,9 @@
 		gap: 8px;
 		margin: 8px 0 18px;
 		font-size: 13.5px;
+	}
+	.note {
+		padding: 4px 16px 8px;
 	}
 	.src {
 		margin-top: 10px;

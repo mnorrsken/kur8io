@@ -125,7 +125,6 @@ spec:
     expression: result.error
 status:
   observedGeneration: 1
-  lastRunTime: "2026-01-01T11:59:40Z"
   lastResult: Fault
   conditions:
   - type: Ready
@@ -158,7 +157,6 @@ spec:
     expression: "string(result.availablePercent) + '%'"
 status:
   observedGeneration: 1
-  lastRunTime: "2026-01-01T11:59:50Z"
   lastResult: Pass
   conditions:
   - type: Ready
@@ -228,7 +226,6 @@ spec:
     expression: result.error
 status:
   observedGeneration: 1
-  lastRunTime: "2026-01-01T11:59:35Z"
   lastResult: Fault
   conditions:
   - type: Ready
@@ -609,6 +606,149 @@ status:
     message: verification passed
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: cp-1
+  uid: rep-cp-1
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T11:57:10Z"
+  checkCount: 3
+  faultCount: 0
+  errorCount: 0
+  checks:
+  - name: etcd-member-health
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+  - name: kubelet-healthz
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+  - name: node-memory
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: cp-2
+  uid: rep-cp-2
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T11:56:40Z"
+  checkCount: 3
+  faultCount: 1
+  errorCount: 0
+  checks:
+  - name: etcd-member-health
+    result: Fault
+    lastTransitionTime: "2026-01-01T11:40:10Z"
+  - name: kubelet-healthz
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+  - name: node-memory
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: cp-3
+  uid: rep-cp-3
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T11:58:20Z"
+  checkCount: 3
+  faultCount: 0
+  errorCount: 0
+  checks:
+  - name: etcd-member-health
+    result: Pass
+    lastTransitionTime: "2026-01-01T09:12:00Z"
+  - name: kubelet-healthz
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+  - name: node-memory
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: worker-1
+  uid: rep-worker-1
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T11:55:50Z"
+  checkCount: 2
+  faultCount: 0
+  errorCount: 1
+  checks:
+  - name: kubelet-healthz
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+  - name: node-memory
+    result: Error
+    lastTransitionTime: "2026-01-01T07:30:00Z"
+    message: "reading /host/proc/meminfo: permission denied"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: worker-2
+  uid: rep-worker-2
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T11:59:10Z"
+  checkCount: 2
+  faultCount: 1
+  errorCount: 0
+  checks:
+  - name: kubelet-healthz
+    result: Fault
+    lastTransitionTime: "2026-01-01T11:55:00Z"
+  - name: node-memory
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: worker-3
+  uid: rep-worker-3
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T10:21:30Z"
+  checkCount: 2
+  faultCount: 0
+  errorCount: 0
+  checks:
+  - name: kubelet-healthz
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+  - name: node-memory
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: worker-4
+  uid: rep-worker-4
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T11:57:30Z"
+  checkCount: 2
+  faultCount: 1
+  errorCount: 0
+  checks:
+  - name: kubelet-healthz
+    result: Fault
+    lastTransitionTime: "2026-01-01T11:57:20Z"
+  - name: node-memory
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
 kind: Incident
 metadata:
   name: pvc-shop-data-0-e55
@@ -807,6 +947,149 @@ status:
     severity: critical
     startTime: "2026-01-01T08:10:00Z"
     endTime: "2026-01-01T08:14:30Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: cp-1
+  uid: rep-cp-1
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T11:57:10Z"
+  checkCount: 3
+  faultCount: 0
+  errorCount: 0
+  checks:
+  - name: etcd-member-health
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+  - name: kubelet-healthz
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+  - name: node-memory
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: cp-2
+  uid: rep-cp-2
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T11:56:40Z"
+  checkCount: 3
+  faultCount: 1
+  errorCount: 0
+  checks:
+  - name: etcd-member-health
+    result: Fault
+    lastTransitionTime: "2026-01-01T11:40:10Z"
+  - name: kubelet-healthz
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+  - name: node-memory
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: cp-3
+  uid: rep-cp-3
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T11:58:20Z"
+  checkCount: 3
+  faultCount: 0
+  errorCount: 0
+  checks:
+  - name: etcd-member-health
+    result: Pass
+    lastTransitionTime: "2026-01-01T09:12:00Z"
+  - name: kubelet-healthz
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+  - name: node-memory
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: worker-1
+  uid: rep-worker-1
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T11:55:50Z"
+  checkCount: 2
+  faultCount: 0
+  errorCount: 1
+  checks:
+  - name: kubelet-healthz
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+  - name: node-memory
+    result: Error
+    lastTransitionTime: "2026-01-01T07:30:00Z"
+    message: "reading /host/proc/meminfo: permission denied"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: worker-2
+  uid: rep-worker-2
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T11:59:10Z"
+  checkCount: 2
+  faultCount: 1
+  errorCount: 0
+  checks:
+  - name: kubelet-healthz
+    result: Fault
+    lastTransitionTime: "2026-01-01T11:55:00Z"
+  - name: node-memory
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: worker-3
+  uid: rep-worker-3
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T10:21:30Z"
+  checkCount: 2
+  faultCount: 0
+  errorCount: 0
+  checks:
+  - name: kubelet-healthz
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+  - name: node-memory
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: worker-4
+  uid: rep-worker-4
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T11:57:30Z"
+  checkCount: 2
+  faultCount: 1
+  errorCount: 0
+  checks:
+  - name: kubelet-healthz
+    result: Fault
+    lastTransitionTime: "2026-01-01T11:57:20Z"
+  - name: node-memory
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
 kind: Remediation

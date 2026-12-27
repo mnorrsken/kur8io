@@ -124,7 +124,8 @@ func TestOverview(t *testing.T) {
 	if len(o.Recent) != 3 || o.Recent[0].Name != "etcd-cp-3-f61-1" {
 		t.Errorf("recent = %+v", o.Recent)
 	}
-	if len(o.ChecksFailing) != 1 || o.ChecksFailing[0].Name != "csi-node-ready" {
+	// node-memory has no answer on one node.
+	if len(o.ChecksFailing) != 2 || o.ChecksFailing[0].Name != "csi-node-ready" || o.ChecksFailing[1].Name != "node-memory" {
 		t.Errorf("checks failing = %+v", o.ChecksFailing)
 	}
 	if len(o.RunbooksFailing) != 1 || o.RunbooksFailing[0].Name != "restart-etcd-member" {
