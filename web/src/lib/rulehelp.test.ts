@@ -97,6 +97,21 @@ describe('suggest', () => {
 		expect(got.filter((o) => o.kind === 'variable').map((o) => o.label)).toEqual([want]);
 		expect(got.map((o) => o.label)).toContain('has');
 	});
+	const own = node + "  variables:\n  - name: a\n    expression: result.ok\n  - name: b\n    expression: '¦'\n  - expression: |-\n      x\n    name: c\n";
+	it.each([
+		['faultWhen', own.replace('¦', '') + '  faultWhen: size(variables.¦)', ['a', 'b', 'c']],
+		['the start of a name', own.replace('¦', '') + '  faultWhen: "!variables.a¦"', ['a', 'b', 'c']],
+		['evidence', own.replace('¦', '') + '  evidence:\n  - name: x\n    expression: variables.¦', ['a', 'b', 'c']],
+		['nodeName', own.replace('¦', '').replace('    type:', '    kubernetes:\n      nodeName: variables.¦\n    type:'), ['a', 'b', 'c']],
+		['a variable: only those before it', own.replace('¦', 'variables.¦'), ['a']],
+		['a variable reads the result too', own.replace('¦', 'result.¦'), ['ok', 'latencyMs']],
+		['where cannot read them', own.replace('¦', '').replace('    type:', '    kubernetes:\n      aggregate:\n        where: variables.¦\n    type:'), undefined],
+		['a field of that name', own.replace('¦', '') + '  faultWhen: object.variables.¦', undefined],
+		['a runbook', 'spec:\n  diagnosis:\n    when: variables.¦', undefined]
+	])("the check's own variables in %s", (_, text, want) => {
+		const got = at(suggest, text.includes('diagnosis') ? 'runbooks' : 'checks', text)?.options.filter((o) => o.kind === 'variable');
+		expect(got?.length ? got.map((o) => o.label) : undefined).toEqual(want);
+	});
 	it('replaces the whole value', () => {
 		const got = at(suggest, 'checks', 'spec:\n  severity: war¦ning # why')!;
 		expect([got.from, got.to]).toEqual([12, 19]);

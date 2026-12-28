@@ -24,10 +24,10 @@ infrastructure.
 - **Remediations:** the incidents one is for (needs Kuratio v0.19.0), why it
   waits or stopped, each runbook step with its status, target and node, who approved
   it, and Approve and Reject buttons when you turn them on.
-- **Checks and runbooks:** severity, source, `faultWhen`, evidence rules, steps and
+- **Checks and runbooks:** severity, source, `faultWhen`, variables, evidence rules, steps and
   preconditions, circuit breakers, and the objects they link to. For each
   runbook, what Kuratio does when it matches (records only, waits for approval,
-  runs on its own, ...) and why, by Kuratio's own rules (v0.19.0).
+  runs on its own, ...) and why, by Kuratio's own rules (v0.20.0).
 - **Policy:** the mode asked for and the mode in force per domain, the soak
   period, auto-approved runbooks, maintenance, rate limits, windows,
   exclusions, plugins.

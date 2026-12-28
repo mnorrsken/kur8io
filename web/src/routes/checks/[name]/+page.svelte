@@ -97,6 +97,15 @@
 
 		<Section title="Fault when">
 			<p><Cel expr={spec.faultWhen} /></p>
+			{#if spec.variables?.length}
+				<h3 class="sub">Variables it uses</h3>
+				<dl class="kv">
+					{#each spec.variables as v (v.name)}
+						<dt class="mono">{v.name}</dt>
+						<dd><Cel expr={v.expression} /></dd>
+					{/each}
+				</dl>
+			{/if}
 			{#if spec.evidence?.length}
 				<h3 class="sub">Evidence it captures</h3>
 				<dl class="kv">

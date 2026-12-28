@@ -151,10 +151,13 @@ spec:
       probe: Memory
   interval: 15s
   for: 2m0s
-  faultWhen: "result.availablePercent < 3.0"
+  variables:
+  - name: available
+    expression: result.availablePercent
+  faultWhen: "variables.available < 3.0"
   evidence:
   - name: available
-    expression: "string(result.availablePercent) + '%'"
+    expression: "string(variables.available) + '%'"
 status:
   observedGeneration: 1
   lastResult: Pass

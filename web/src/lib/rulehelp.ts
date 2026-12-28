@@ -61,6 +61,7 @@ export function typeName(s: Schema): string {
 const pattern = (path: Path) => path.map((p) => (typeof p === 'number' ? '*' : p)).join('.');
 
 const expressions = [
+	'spec.variables.*.expression',
 	'spec.faultWhen',
 	'spec.evidence.*.expression',
 	'spec.source.kubernetes.nodeName',
@@ -79,6 +80,7 @@ const sourceType = ['spec', 'source', 'type'];
 export function variables(ctx: RuleContext, lines: YamlLine[], path: Path): CatalogField[] {
 	const all = ctx.catalog?.expressions ?? [];
 	switch (pattern(path)) {
+		case 'spec.variables.*.expression':
 		case 'spec.faultWhen':
 		case 'spec.evidence.*.expression': {
 			const mine = all.filter((x) => x.sources?.includes(valueAt(lines, sourceType) ?? ''));
@@ -118,6 +120,23 @@ export function resultFields(ctx: RuleContext, lines: YamlLine[]): CatalogField[
 	const type = valueAt(lines, sourceType);
 	const path = type === 'Node' || type === 'Plugin' ? ['spec', 'source', type.toLowerCase(), 'probe'] : sourceType;
 	return catalogEntry(ctx, lines, path)?.results ?? [];
+}
+
+/** The check's own variables that the expression at a path can read: a variable reads only those before it. */
+export function ownVariables(lines: YamlLine[], path: Path): CatalogField[] {
+	const list = ['spec', 'variables'];
+	const where = pattern(path);
+	if (path[1] !== 'variables' && !['spec.faultWhen', 'spec.evidence.*.expression', 'spec.source.kubernetes.nodeName'].includes(where)) return [];
+	const before = path[1] === 'variables' ? Number(path[2]) : Infinity;
+	return children(lines, list)
+		.map((e) => e.path.at(-1))
+		.filter((i) => typeof i === 'number' && i < before)
+		.map((i) => ({
+			name: valueAt(lines, [...list, i!, 'name']) ?? '',
+			type: '',
+			description: valueAt(lines, [...list, i!, 'expression']) ?? ''
+		}))
+		.filter((v) => v.name);
 }
 
 const unique = (names: string[]) => [...new Set(names)].sort();
@@ -210,6 +229,7 @@ function inExpression(ctx: RuleContext, lines: YamlLine[], path: Path, before: s
 	const vars = (list: CatalogField[]): Suggestion[] =>
 		list.map((v) => ({ label: v.name, detail: v.type, info: v.description, kind: 'variable' }));
 	if (/(^|[^\w.])result\.\w*$/.test(before)) return vars(resultFields(ctx, lines));
+	if (/(^|[^\w.])variables\.\w*$/.test(before)) return vars(ownVariables(lines, path));
 	if (/[\w)\]]\.\w*$/.test(before)) return calls(methods);
 	return [...vars(variables(ctx, lines, path)), ...calls(functions)];
 }

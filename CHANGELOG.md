@@ -5,6 +5,18 @@ All notable changes to this project are documented here. Headings use
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-28
+
+### Added
+
+- A check shows its variables, new in Kuratio v0.20.0: values that `faultWhen` and the
+  evidence share. The editor suggests their names after `variables.` and helps in their
+  expressions.
+
+### Changed
+
+- Kuratio's own rules and the catalog are those of v0.20.0.
+
 ## [0.10.0] - 2026-12-28
 
 ### Added

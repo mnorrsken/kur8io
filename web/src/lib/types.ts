@@ -344,6 +344,7 @@ export type CheckObject = KObject<
 		source?: { type?: string; [k: string]: unknown };
 		interval?: string;
 		for?: string;
+		variables?: { name: string; expression: string }[];
 		faultWhen?: string;
 		evidence?: { name: string; expression: string }[];
 	},
