@@ -12,3 +12,11 @@
 # Re-include Go module files
 !go.mod
 !go.sum
+
+# The web UI and the files that cmd/ui embeds
+!web/**
+web/node_modules
+web/.svelte-kit
+!internal/ui/fixture/*.json
+!internal/ui/fixture/*.yaml
+!internal/ui/web/dist/.gitkeep

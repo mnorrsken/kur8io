@@ -1,7 +1,7 @@
 # Kuratio documentation
 
 Install, Policy, safety rules and daily use are in the [main README](../README.md).
-This folder describes the rules, one folder per domain.
+This folder describes the rules, one folder per domain, and the [web UI](ui.md).
 
 To add your own, see [Write your own checks and runbooks](write-rules.md). The reference
 lists what they can use: [check sources and variables](reference/sources.md),

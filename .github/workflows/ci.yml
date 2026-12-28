@@ -118,6 +118,30 @@ jobs:
       - name: govulncheck
         run: make vuln
 
+  ui:
+    name: UI
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Tests and type check
+        run: make ui-test
+
   lint:
     name: Lint
     runs-on: ubuntu-latest
@@ -141,6 +165,9 @@ jobs:
   scan-source:
     name: Trivy source
     runs-on: ubuntu-latest
+    env:
+      # The web UI's packages are all dev dependencies, but its build contains them.
+      TRIVY_INCLUDE_DEV_DEPS: 'true'
     steps:
       - name: Checkout
         uses: actions/checkout@v7

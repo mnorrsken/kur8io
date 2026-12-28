@@ -126,6 +126,7 @@ Values that most installs look at (all of them, with comments, are in
 | `apiServer.extraEndpoints` | `[]` | Control-plane addresses or a VIP, so kubeadm workers find the API on the very first start |
 | `plugins.<name>.enabled` | `false` | `flannel`, `cilium`, `ovn`, `ceph` or `cnpg`, see [Plugins](#plugins) |
 | `agent.watchdog.enabled` | `false` | To reboot nodes that hang completely, see [Memory and watchdog](docs/node/memory.md#the-watchdog) |
+| `ui.enabled` | `false` | For the [web UI](docs/ui.md). Without `ui.auth.oidc` it has no login |
 | `agent.fencing.enabled` | `false` | To move the pods and volumes of a lost node by itself, see [Lost nodes](docs/node/fencing.md). Needs the watchdog and 3 nodes |
 | `metrics.enabled` | `false` | To scrape the controller, see [Metrics](#metrics) |
 | `agent.enabled`, `manager.hostNetwork` | `true` | `false` to run [without access to the nodes](#without-access-to-the-nodes) |
@@ -189,7 +190,7 @@ by hand first, from the chart of the new version:
 helm pull oci://ghcr.io/mnorrsken/charts/kur8io --version <version> --untar
 kubectl apply --server-side --force-conflicts -f kur8io/crds/
 helm upgrade kur8io oci://ghcr.io/mnorrsken/charts/kur8io --version <version> \
-  --namespace kur8io-system --reuse-values
+  --namespace kur8io-system --reset-then-reuse-values
 ```
 
 ### Uninstall
@@ -354,6 +355,9 @@ incident. Faults that were already open stay open. The nodes are listed under
 `status.maintenance` of the Policy.
 
 ## Daily use
+
+The commands below use `kubectl`. The [web UI](docs/ui.md) shows the same, and can approve
+repairs and edit rules when you allow it.
 
 ### Read an incident
 
@@ -668,9 +672,10 @@ With no runbook for it, this check only reports.
 make test     # unit and API tests against envtest
 make verify   # test, lint, govulncheck, chart lint, build: run before a commit
 make run      # run the manager against the current kube context
+make ui-dev   # run the web UI with a made-up cluster, see docs/ui.md
 ```
 
-Requires Go, Helm and Docker. Generated files (`config/crd/bases`,
+Requires Go, Helm, Docker, and Node 24 for the web UI. Generated files (`config/crd/bases`,
 `config/rbac/role.yaml`, and their copies in the chart via `make helm-sync`) are
 never edited by hand.
 

@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+> **If you use the chart `kur8io-ui`, uninstall it before you upgrade** and move its values under `ui`: see [Move from the chart `kur8io-ui`](docs/ui.md#move-from-the-chart-kur8io-ui). Kuratio's chart does not install while the old one is there and `ui.enabled` is on.
+
+### Added
+- **The web UI is part of Kuratio** — in this repository, image and chart, with the same version. Turn it on with `ui.enabled=true`; it is off by default. See [Web UI](docs/ui.md). It was the project `kur8io-ui` until v0.11.0, whose changes are in [its own changelog](https://github.com/mnorrsken/kur8io-ui/blob/main/CHANGELOG.md). The Linux binaries for outside the cluster are on the GitHub release of Kuratio now.
+- **The check `kuratio-pod-failing` also covers the pod of the UI.**
+
+### Changed
+- **The upgrade command uses `--reset-then-reuse-values`** instead of `--reuse-values` (Helm 3.14 or newer), so that new values such as `ui` get their defaults.
+
 ## [0.20.0] - 2026-12-28
 
 > **Apply the CRDs before the upgrade**: a `Check` has the new field `spec.variables`, and seven built-in checks use it. Without it these checks are not `Ready` and see nothing.

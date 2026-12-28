@@ -55,6 +55,31 @@ Metrics are served over HTTPS on port {{ .Values.metrics.port }} of service
 {{ include "kur8io.fullname" . }}-metrics-reader ClusterRole.
 {{- end }}
 
+{{- $ui := .Values.ui | default dict }}
+{{- if $ui.enabled }}
+
+The web UI:
+{{- if $ui.ingress.enabled }}
+{{ range $ui.ingress.hosts }}
+  http{{ if $ui.ingress.tls }}s{{ end }}://{{ .host }}/
+{{- end }}
+{{- else }}
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "kur8io.fullname" . }}-ui 8080:{{ $ui.service.port }}
+
+Then open http://localhost:8080/
+{{- end }}
+{{- if not $ui.auth.oidc.enabled }}
+
+It has no login: everyone who can reach it can read the incidents and their
+evidence. Turn on ui.auth.oidc or put an authenticating proxy in front.
+{{- else if or $ui.auth.oidc.approvals $ui.auth.oidc.editing }}
+
+A signed-in user can approve or edit only when the API server trusts the OIDC
+issuer with "{{ $ui.auth.oidc.clientID }}" as an audience, and RBAC allows it.
+{{- end }}
+{{- end }}
+
 CRDs are installed from the chart's crds/ folder on first install only. Helm
 does not upgrade or delete them; apply them by hand after an upgrade that
 changes them.

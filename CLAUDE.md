@@ -13,6 +13,8 @@ Read the page for the area you touch first. Wiki skills hold cross-repo rules.
 ## Build and test
 
 - `make test` (envtest) first; `make verify` adds lint, vuln, chart and build.
+- Web UI (`cmd/ui`, `internal/ui`, `web/`, `docs/ui.md`): `make ui-test`, `make ui-dev`. Same module, image, chart (`ui:`)
+  and version as the rest. Its made-up cluster gets the CRD schemas from `make helm-sync`.
 - Kubebuilder v4 layout, but the manager is `cmd/manager`, not `cmd/main.go`.
 - A new or changed rule also changes its page in `docs/<domain>/`.
 - Always, in the same change: a source, probe, action or plugin that is added, changed or removed (its
@@ -25,7 +27,7 @@ Read the page for the area you touch first. Wiki skills hold cross-repo rules.
 - CI (`ci.yml`: main, PRs) builds the image once; all tests and scans use it.
   `make scan`: Trivy, local.
 - Release: a `v*` tag runs `release.yml`: it waits for a green CI run of that commit
-  on main and publishes its image (kept 30 days), then the chart. The commit needs
+  on main and publishes its image (kept 30 days), then the chart and the UI's Linux binaries out of the image. The commit needs
   the CHANGELOG heading `## [X.Y.Z] - YYYY-MM-DD`: the image takes its version from it.
 - For now (2026-12-22) releases are semi-internal builds and do not wait for the
   fault suites (`make test-fault*`, or `gh workflow run ci.yml`); the CHANGELOG says so.
@@ -53,6 +55,17 @@ Read the page for the area you touch first. Wiki skills hold cross-repo rules.
 - Distribution adapters hide how components run (kubeadm, k3s, OpenShift).
 - API outage: the agent on control-plane nodes acts from runbooks cached on
   disk, writes a local journal, and syncs incidents when the API returns.
+
+## Web UI
+
+- It talks only to the API server, never to the controller, agents or plugins, and nothing depends on it. Its
+  ServiceAccount is read-only: a write uses the signed-in user's token, and Kubernetes RBAC decides.
+- Never copy Kuratio's rules into it: what happens next comes from `pkg/decision`, what rules are built from out of
+  `pkg/catalog`. Objects go to the browser raw; a field without a view shows through the component `Value`.
+- Never put details of a real cluster in it (made-up names only): `make leakcheck` before a commit.
+- Web imports use `#lib/<file>.ts` from routes, relative ones inside `src/lib`. Filters live in the URL. Status colors come
+  from the tokens in `web/src/app.css`, always next to a text (`Pill`).
+- `kur8io-ui` stays as the name in approvals (field manager), cookies and the browser's storage.
 
 ## Safety rules (never relax these)
 
@@ -136,6 +149,8 @@ bounded, redacted evidence bundle and a notification; then a human acts.
   Remediation; each is verified by its own check. Never by incident group (time only), and joining never makes anything run.
 - `variables` in a Check (2026-12-28): for what `faultWhen` and evidence of one check share. `aggregate.where` comes first. No code
   shared between checks: a rule must be readable in one place. `faultWhen` never reads evidence (cut and redacted).
+- The UI is part of this repository (2026-12-28): one Go module, one image (`/ui`), one chart (`ui.enabled`, off by
+  default), one version. The old repository `kur8io-ui` ends at v0.11.0.
 
 ## Open questions (do not decide these in code)
 

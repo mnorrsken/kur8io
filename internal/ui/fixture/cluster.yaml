@@ -1,0 +1,1441 @@
+# A made-up cluster for fixture mode and tests. All names are invented;
+# never paste real cluster data here. Times are written as if "now" were
+# 2026-01-01T12:00:00Z and are moved to the real now when loaded.
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Policy
+metadata:
+  name: cluster
+  uid: pol-1
+  generation: 4
+  creationTimestamp: "2025-12-01T09:00:00Z"
+spec:
+  defaultMode: observe
+  domains:
+  - name: node
+    mode: enforce
+  - name: dns
+    mode: enforce
+  - name: etcd
+    mode: suggest
+  - name: storage
+    mode: observe
+  soakPeriod: 168h0m0s
+  autoApprove:
+  - reboot-hung-node
+  plugins:
+  - name: cilium
+    actions: [RestartAgent]
+  - name: ceph
+  rateLimits:
+    maxActionsPerHour: 10
+    backoffBase: 1m0s
+    backoffMax: 1h0m0s
+    circuitBreakerFailures: 3
+  volumeExpansion:
+    maxSize: 100Gi
+  infraNamespaces:
+  - rook-ceph
+  - ingress-nginx
+  maintenanceWindows:
+  - name: weekly-patching
+    schedule: "0 2 * * 6"
+    duration: 2h0m0s
+  exclusions:
+    namespaces:
+    - batch-jobs
+  notification:
+    alertmanagerURL: http://alertmanager.monitoring.svc:9093
+status:
+  observedGeneration: 4
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Valid
+    message: policy is valid
+    lastTransitionTime: "2025-12-20T09:00:00Z"
+  - type: NodeAgent
+    status: "True"
+    reason: Installed
+    message: the node agent is installed
+    lastTransitionTime: "2025-12-20T09:00:00Z"
+  domains:
+  - name: node
+    mode: enforce
+    sinceTime: "2025-12-10T09:00:00Z"
+    enforceTime: "2025-12-17T09:00:00Z"
+  - name: dns
+    mode: enforce
+    sinceTime: "2025-12-05T09:00:00Z"
+    enforceTime: "2025-12-12T09:00:00Z"
+  - name: etcd
+    mode: suggest
+    sinceTime: "2025-12-29T09:00:00Z"
+    lastProblemTime: "2025-12-30T15:00:00Z"
+    lastProblem: remediation etcd-cp-3-8k2 was rejected
+  - name: storage
+    mode: observe
+    sinceTime: "2025-12-01T09:00:00Z"
+  maintenance:
+  - node: worker-3
+    reason: Cordoned
+  - node: worker-4
+    reason: Settling
+    untilTime: "2026-01-01T12:03:00Z"
+  plugins:
+  - name: cilium
+    node: worker-1
+    scope: Node
+    version: 0.2.0
+    apiVersion: v1
+    probes: [AgentHealth, NodeConnectivity]
+    actions:
+    - name: RestartAgent
+      risk: low
+      dryRun: true
+  - name: ceph
+    node: cp-1
+    scope: Cluster
+    version: 0.1.0
+    apiVersion: v1
+    probes: [Health]
+    actions:
+    - name: RestartDaemon
+      risk: low
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: kubelet-healthz
+  uid: chk-kubelet
+  generation: 1
+  creationTimestamp: "2025-12-01T09:00:00Z"
+spec:
+  domain: node
+  severity: critical
+  source:
+    type: Node
+    node:
+      probe: KubeletHealthz
+      timeout: 5s
+  interval: 30s
+  for: 1m0s
+  faultWhen: "!result.ok"
+  evidence:
+  - name: error
+    expression: result.error
+status:
+  observedGeneration: 1
+  lastResult: Fault
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Compiled
+    message: all expressions compile
+    lastTransitionTime: "2025-12-01T09:00:05Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: node-memory
+  uid: chk-memory
+  annotations:
+    argocd.argoproj.io/tracking-id: demo-rules:kur8io.nlforge.se/Check:/node-memory
+  generation: 1
+  creationTimestamp: "2025-12-01T09:00:00Z"
+spec:
+  domain: node
+  severity: warning
+  source:
+    type: Node
+    node:
+      probe: Memory
+  interval: 15s
+  for: 2m0s
+  variables:
+  - name: available
+    expression: result.availablePercent
+  faultWhen: "variables.available < 3.0"
+  evidence:
+  - name: available
+    expression: "string(variables.available) + '%'"
+status:
+  observedGeneration: 1
+  lastResult: Pass
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Compiled
+    message: all expressions compile
+    lastTransitionTime: "2025-12-01T09:00:05Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: coredns-pods
+  uid: chk-coredns
+  generation: 2
+  creationTimestamp: "2025-12-01T09:00:00Z"
+spec:
+  domain: dns
+  severity: critical
+  source:
+    type: Endpoints
+    endpoints:
+      namespace: kube-system
+      name: kube-dns
+      port: dns-tcp
+      probe: DNS
+      dnsNames: [kubernetes.default.svc.cluster.local]
+      timeout: 2s
+  interval: 30s
+  for: 1m0s
+  faultWhen: "result.tcpConnected && !result.answered"
+  evidence:
+  - name: pod
+    expression: target.name
+status:
+  observedGeneration: 2
+  lastRunTime: "2026-01-01T11:59:45Z"
+  lastResult: Pass
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Compiled
+    message: all expressions compile
+    lastTransitionTime: "2025-12-01T09:00:05Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: etcd-member-health
+  uid: chk-etcd
+  generation: 1
+  creationTimestamp: "2025-12-01T09:00:00Z"
+spec:
+  domain: etcd
+  severity: critical
+  source:
+    type: Node
+    node:
+      probe: Etcd
+      nodeSelector:
+        matchLabels:
+          node-role.kubernetes.io/control-plane: ""
+  interval: 30s
+  for: 2m0s
+  faultWhen: "!result.healthy"
+  evidence:
+  - name: error
+    expression: result.error
+status:
+  observedGeneration: 1
+  lastResult: Fault
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Compiled
+    message: all expressions compile
+    lastTransitionTime: "2025-12-01T09:00:05Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: etcd-no-leader
+  uid: chk-etcd-leader
+  generation: 1
+  creationTimestamp: "2025-12-01T09:00:00Z"
+spec:
+  domain: etcd
+  severity: critical
+  source:
+    type: Node
+    node:
+      probe: Etcd
+      nodeSelector:
+        matchLabels:
+          node-role.kubernetes.io/control-plane: ""
+  interval: 30s
+  for: 1m0s
+  faultWhen: "!result.leader"
+  evidence:
+  - name: error
+    expression: result.error
+status:
+  observedGeneration: 1
+  lastResult: Fault
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Compiled
+    message: all expressions compile
+    lastTransitionTime: "2025-12-01T09:00:05Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: csi-node-ready
+  uid: chk-csi
+  generation: 3
+  creationTimestamp: "2025-12-20T09:00:00Z"
+spec:
+  domain: storage
+  severity: warning
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Pod
+      namespace: storage-system
+      labelSelector:
+        matchLabels:
+          app: demo-csi-node
+  interval: 1m0s
+  faultWhen: "!object.status.containerStatuses.all(c, c.ready"
+status:
+  observedGeneration: 3
+  lastRunTime: "2026-01-01T11:59:00Z"
+  lastResult: Error
+  conditions:
+  - type: Ready
+    status: "False"
+    reason: CompileError
+    message: "faultWhen: Syntax error: missing ')' at '<EOF>'"
+    lastTransitionTime: "2025-12-31T10:00:00Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: pvc-pending
+  uid: chk-pvc
+  annotations:
+    meta.helm.sh/release-name: demo-rules
+  generation: 1
+  creationTimestamp: "2025-12-20T09:00:00Z"
+spec:
+  domain: storage
+  severity: warning
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+  interval: 1m0s
+  for: 10m0s
+  faultWhen: "object.status.phase == 'Pending'"
+status:
+  observedGeneration: 1
+  lastRunTime: "2026-01-01T11:59:10Z"
+  lastResult: Fault
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Compiled
+    message: all expressions compile
+    lastTransitionTime: "2025-12-20T09:00:05Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: restart-kubelet
+  uid: rb-kubelet
+  generation: 1
+  creationTimestamp: "2025-12-01T09:00:00Z"
+spec:
+  domain: node
+  diagnosis:
+    name: kubelet-unresponsive
+    checks: [kubelet-healthz]
+  risk: low
+  offline: true
+  steps:
+  - name: restart-kubelet
+    action:
+      type: RestartSystemdUnit
+      restartSystemdUnit:
+        unit: kubelet.service
+    preconditions:
+    - "targetObject.spec.unschedulable != true"
+    timeout: 2m0s
+  verification:
+    delay: 30s
+    retries: 3
+  cooldown: 30m0s
+status:
+  observedGeneration: 1
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Compiled
+    message: all expressions compile
+    lastTransitionTime: "2025-12-01T09:00:05Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: free-memory
+  uid: rb-free-memory
+  generation: 1
+  creationTimestamp: "2025-12-01T09:00:00Z"
+spec:
+  domain: node
+  diagnosis:
+    name: memory-exhausted
+    checks: [node-memory]
+  risk: low
+  offline: true
+  steps:
+  - name: free-memory
+    action:
+      type: FreeMemory
+      freeMemory:
+        maxPods: 2
+  verification:
+    delay: 1m0s
+    retries: 2
+  cooldown: 15m0s
+status:
+  observedGeneration: 1
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Compiled
+    message: all expressions compile
+    lastTransitionTime: "2025-12-01T09:00:05Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: reboot-hung-node
+  uid: rb-reboot
+  generation: 1
+  creationTimestamp: "2025-12-01T09:00:00Z"
+spec:
+  domain: node
+  diagnosis:
+    name: memory-exhausted-reboot
+    checks: [node-memory]
+    when: "incident.status.reopenCount > 0"
+  risk: high
+  offline: true
+  lastResort: true
+  steps:
+  - name: reboot
+    action:
+      type: RebootNode
+    preconditions:
+    - "size(nodeIncidents.filter(i, i.domain == 'etcd')) == 0"
+  verification:
+    delay: 5m0s
+    retries: 3
+  cooldown: 6h0m0s
+status:
+  observedGeneration: 1
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Compiled
+    message: all expressions compile
+    lastTransitionTime: "2025-12-01T09:00:05Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: restart-silent-coredns
+  uid: rb-coredns
+  generation: 1
+  creationTimestamp: "2025-12-01T09:00:00Z"
+spec:
+  domain: dns
+  diagnosis:
+    name: coredns-silent
+    checks: [coredns-pods]
+  risk: low
+  steps:
+  - name: delete-pod
+    action:
+      type: RestartPod
+      restartPod:
+        namespace: kube-system
+        labelSelector:
+          matchLabels:
+            k8s-app: kube-dns
+        targetOnly: true
+  verification:
+    delay: 30s
+    retries: 3
+  cooldown: 10m0s
+status:
+  observedGeneration: 1
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Compiled
+    message: all expressions compile
+    lastTransitionTime: "2025-12-01T09:00:05Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: restart-etcd-member
+  uid: rb-etcd
+  generation: 2
+  creationTimestamp: "2025-12-01T09:00:00Z"
+spec:
+  domain: etcd
+  diagnosis:
+    name: etcd-member-down
+    checks: [etcd-member-health]
+  risk: high
+  steps:
+  - name: restart-etcd
+    action:
+      type: RestartStaticPod
+      restartStaticPod:
+        component: etcd
+    timeout: 3m0s
+  verification:
+    delay: 1m0s
+    retries: 3
+  cooldown: 1h0m0s
+status:
+  observedGeneration: 2
+  breakers:
+  - target: Node//cp-3
+    failures: 3
+    open: true
+    lastFailureTime: "2025-12-30T14:00:00Z"
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Compiled
+    message: all expressions compile
+    lastTransitionTime: "2025-12-01T09:00:05Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: restart-etcd-no-leader
+  uid: rb-etcd-leader
+  generation: 1
+  creationTimestamp: "2025-12-01T09:00:00Z"
+spec:
+  domain: etcd
+  diagnosis:
+    name: etcd-no-leader
+    checks: [etcd-no-leader]
+  risk: high
+  steps:
+  - name: restart-etcd
+    action:
+      type: RestartStaticPod
+      restartStaticPod:
+        component: etcd
+    timeout: 3m0s
+  verification:
+    delay: 1m0s
+    retries: 3
+  cooldown: 1h0m0s
+status:
+  observedGeneration: 1
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Compiled
+    message: all expressions compile
+    lastTransitionTime: "2025-12-01T09:00:05Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Incident
+metadata:
+  name: kubelet-worker-2-a91
+  uid: inc-kubelet
+  creationTimestamp: "2026-01-01T11:55:00Z"
+spec:
+  fingerprint: a91c03f2b7d4e5f6
+  checkRef: kubelet-healthz
+  domain: node
+  target:
+    kind: Node
+    name: worker-2
+  nodeName: worker-2
+status:
+  phase: Remediating
+  severity: critical
+  faultPresent: true
+  lastCheckedTime: "2026-01-01T11:59:40Z"
+  diagnosis:
+    name: kubelet-unresponsive
+    runbookRef: restart-kubelet
+  remediationRef: kubelet-worker-2-a91-1
+  group:
+    name: 20260101-115500-a91c03f2
+    faultSince: "2026-01-01T11:55:00Z"
+    startTime: "2026-01-01T11:55:00Z"
+  evidence:
+  - name: error
+    value: "Get \"https://127.0.0.1:10250/healthz\": dial tcp 127.0.0.1:10250: connect: connection refused"
+  firstSeenTime: "2026-01-01T11:55:00Z"
+  faultSince: "2026-01-01T11:55:00Z"
+  lastSeenTime: "2026-01-01T11:59:40Z"
+  history:
+  - time: "2026-01-01T11:55:00Z"
+    phase: Detected
+    message: kubelet-healthz saw the fault on Node worker-2
+  - time: "2026-01-01T11:56:00Z"
+    phase: Diagnosed
+    message: diagnosis kubelet-unresponsive (runbook restart-kubelet)
+  - time: "2026-01-01T11:56:01Z"
+    phase: Remediating
+    message: remediation kubelet-worker-2-a91-1 created
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Incident
+metadata:
+  name: etcd-cp-2-c47
+  uid: inc-etcd
+  creationTimestamp: "2026-01-01T11:20:00Z"
+spec:
+  fingerprint: c47e19a0b3d2f1e0
+  checkRef: etcd-member-health
+  domain: etcd
+  target:
+    kind: Node
+    name: cp-2
+  nodeName: cp-2
+status:
+  phase: Diagnosed
+  severity: critical
+  faultPresent: true
+  lastCheckedTime: "2026-01-01T11:59:35Z"
+  diagnosis:
+    name: etcd-member-down
+    runbookRef: restart-etcd-member
+  remediationRef: etcd-cp-2-c47-1
+  group:
+    name: 20260101-112000-c47e19a0
+    faultSince: "2026-01-01T11:20:00Z"
+    startTime: "2026-01-01T11:20:00Z"
+  evidence:
+  - name: error
+    value: "context deadline exceeded"
+  firstSeenTime: "2026-01-01T11:20:00Z"
+  faultSince: "2026-01-01T11:20:00Z"
+  lastSeenTime: "2026-01-01T11:59:35Z"
+  history:
+  - time: "2026-01-01T11:20:00Z"
+    phase: Detected
+    message: etcd-member-health saw the fault on Node cp-2
+  - time: "2026-01-01T11:22:00Z"
+    phase: Diagnosed
+    message: diagnosis etcd-member-down (runbook restart-etcd-member)
+  notification:
+    since: "2026-01-01T11:22:00Z"
+    remediation: etcd-cp-2-c47-1
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Incident
+metadata:
+  name: etcd-no-leader-cp-2-9d2
+  uid: inc-etcd-leader
+  creationTimestamp: "2026-01-01T11:20:00Z"
+spec:
+  fingerprint: 9d2b7c10e4f5a6b8
+  checkRef: etcd-no-leader
+  domain: etcd
+  target:
+    kind: Node
+    name: cp-2
+  nodeName: cp-2
+status:
+  phase: Diagnosed
+  severity: critical
+  faultPresent: true
+  lastCheckedTime: "2026-01-01T11:59:35Z"
+  diagnosis:
+    name: etcd-no-leader
+    runbookRef: restart-etcd-no-leader
+  remediationRef: etcd-cp-2-c47-1
+  group:
+    name: 20260101-112000-c47e19a0
+    faultSince: "2026-01-01T11:20:00Z"
+    startTime: "2026-01-01T11:20:00Z"
+  evidence:
+  - name: error
+    value: "etcdserver: no leader"
+  firstSeenTime: "2026-01-01T11:20:00Z"
+  faultSince: "2026-01-01T11:20:00Z"
+  lastSeenTime: "2026-01-01T11:59:35Z"
+  history:
+  - time: "2026-01-01T11:20:00Z"
+    phase: Detected
+    message: etcd-no-leader saw the fault on Node cp-2
+  - time: "2026-01-01T11:22:00Z"
+    phase: Diagnosed
+    message: diagnosis etcd-no-leader (runbook restart-etcd-no-leader)
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Incident
+metadata:
+  name: coredns-5d8f-x2-b13
+  uid: inc-coredns
+  creationTimestamp: "2026-01-01T08:10:00Z"
+spec:
+  fingerprint: b13f00aa11bb22cc
+  checkRef: coredns-pods
+  domain: dns
+  target:
+    kind: Pod
+    namespace: kube-system
+    name: coredns-5d8f-x2
+status:
+  phase: Resolved
+  faultPresent: false
+  lastCheckedTime: "2026-01-01T11:59:45Z"
+  diagnosis:
+    name: coredns-silent
+    runbookRef: restart-silent-coredns
+  remediationRef: coredns-5d8f-x2-b13-1
+  group:
+    name: 20260101-080800-a40c91d2
+    faultSince: "2026-01-01T08:10:00Z"
+    startTime: "2026-01-01T08:10:00Z"
+  firstSeenTime: "2026-01-01T08:10:00Z"
+  lastSeenTime: "2026-01-01T08:12:00Z"
+  resolvedTime: "2026-01-01T08:14:30Z"
+  history:
+  - time: "2026-01-01T08:10:00Z"
+    phase: Detected
+  - time: "2026-01-01T08:11:00Z"
+    phase: Diagnosed
+  - time: "2026-01-01T08:11:01Z"
+    phase: Remediating
+  - time: "2026-01-01T08:11:10Z"
+    phase: Verifying
+  - time: "2026-01-01T08:14:30Z"
+    phase: Resolved
+    message: verification passed
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: cp-1
+  uid: rep-cp-1
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T11:57:10Z"
+  checkCount: 3
+  faultCount: 0
+  errorCount: 0
+  checks:
+  - name: etcd-member-health
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+  - name: kubelet-healthz
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+  - name: node-memory
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: cp-2
+  uid: rep-cp-2
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T11:56:40Z"
+  checkCount: 3
+  faultCount: 1
+  errorCount: 0
+  checks:
+  - name: etcd-member-health
+    result: Fault
+    lastTransitionTime: "2026-01-01T11:40:10Z"
+  - name: kubelet-healthz
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+  - name: node-memory
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: cp-3
+  uid: rep-cp-3
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T11:58:20Z"
+  checkCount: 3
+  faultCount: 0
+  errorCount: 0
+  checks:
+  - name: etcd-member-health
+    result: Pass
+    lastTransitionTime: "2026-01-01T09:12:00Z"
+  - name: kubelet-healthz
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+  - name: node-memory
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: worker-1
+  uid: rep-worker-1
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T11:55:50Z"
+  checkCount: 2
+  faultCount: 0
+  errorCount: 1
+  checks:
+  - name: kubelet-healthz
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+  - name: node-memory
+    result: Error
+    lastTransitionTime: "2026-01-01T07:30:00Z"
+    message: "reading /host/proc/meminfo: permission denied"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: worker-2
+  uid: rep-worker-2
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T11:59:10Z"
+  checkCount: 2
+  faultCount: 1
+  errorCount: 0
+  checks:
+  - name: kubelet-healthz
+    result: Fault
+    lastTransitionTime: "2026-01-01T11:55:00Z"
+  - name: node-memory
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: worker-3
+  uid: rep-worker-3
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T10:21:30Z"
+  checkCount: 2
+  faultCount: 0
+  errorCount: 0
+  checks:
+  - name: kubelet-healthz
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+  - name: node-memory
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: worker-4
+  uid: rep-worker-4
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T11:57:30Z"
+  checkCount: 2
+  faultCount: 1
+  errorCount: 0
+  checks:
+  - name: kubelet-healthz
+    result: Fault
+    lastTransitionTime: "2026-01-01T11:57:20Z"
+  - name: node-memory
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Incident
+metadata:
+  name: pvc-shop-data-0-e55
+  uid: inc-pvc
+  creationTimestamp: "2026-01-01T10:30:00Z"
+spec:
+  fingerprint: e55d0c1b2a39f8e7
+  checkRef: pvc-pending
+  domain: storage
+  target:
+    kind: PersistentVolumeClaim
+    namespace: shop
+    name: data-0
+status:
+  phase: Undiagnosed
+  severity: warning
+  undiagnosedReason: NoMatch
+  faultPresent: true
+  lastCheckedTime: "2026-01-01T11:59:10Z"
+  firstSeenTime: "2026-01-01T10:30:00Z"
+  faultSince: "2026-01-01T10:30:00Z"
+  lastSeenTime: "2026-01-01T11:59:10Z"
+  history:
+  - time: "2026-01-01T10:30:00Z"
+    phase: Detected
+  - time: "2026-01-01T10:40:00Z"
+    phase: Undiagnosed
+    message: no diagnosis matches the evidence
+  bundle:
+    collectedTime: "2026-01-01T10:40:01Z"
+    target: '{"metadata":{"name":"data-0","namespace":"shop"},"status":{"phase":"Pending"}}'
+    events:
+    - time: "2026-01-01T10:39:00Z"
+      type: Warning
+      reason: ProvisioningFailed
+      message: "storageclass.storage.k8s.io \"fast\" not found"
+      count: 12
+      source: persistentvolume-controller
+    runbooks: []
+  notification:
+    since: "2026-01-01T10:40:00Z"
+    webhookSentTime: "2026-01-01T10:40:02Z"
+    alertSentTime: "2026-01-01T11:59:00Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Incident
+metadata:
+  name: kubelet-worker-4-d08
+  uid: inc-kubelet-held
+  creationTimestamp: "2026-01-01T11:30:00Z"
+spec:
+  fingerprint: d08b51c7e3f9a264
+  checkRef: kubelet-healthz
+  domain: node
+  target:
+    kind: Node
+    name: worker-4
+  nodeName: worker-4
+status:
+  phase: Diagnosed
+  severity: critical
+  faultPresent: true
+  lastCheckedTime: "2026-01-01T11:59:40Z"
+  diagnosis:
+    name: kubelet-unresponsive
+    runbookRef: restart-kubelet
+  remediationRef: kubelet-worker-4-d08-2
+  group:
+    name: 20260101-115500-a91c03f2
+    faultSince: "2026-01-01T11:58:00Z"
+    startTime: "2026-01-01T11:57:20Z"
+  evidence:
+  - name: error
+    value: "Get \"https://127.0.0.1:10250/healthz\": context deadline exceeded"
+  firstSeenTime: "2026-01-01T11:30:00Z"
+  faultSince: "2026-01-01T11:58:00Z"
+  faultStartTime: "2026-01-01T11:57:20Z"
+  lastSeenTime: "2026-01-01T11:59:40Z"
+  history:
+  - time: "2026-01-01T11:58:00Z"
+    phase: Detected
+    message: kubelet-healthz saw the fault on Node worker-4
+  - time: "2026-01-01T11:59:00Z"
+    phase: Diagnosed
+    message: diagnosis kubelet-unresponsive (runbook restart-kubelet)
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Incident
+metadata:
+  name: etcd-cp-3-f61
+  uid: inc-etcd-stopped
+  creationTimestamp: "2026-01-01T09:00:00Z"
+spec:
+  fingerprint: f61d2a97c0b8e435
+  checkRef: etcd-member-health
+  domain: etcd
+  target:
+    kind: Node
+    name: cp-3
+  nodeName: cp-3
+status:
+  phase: Diagnosed
+  severity: critical
+  faultPresent: true
+  lastCheckedTime: "2026-01-01T11:59:35Z"
+  diagnosis:
+    name: etcd-member-down
+    runbookRef: restart-etcd-member
+  remediationRef: etcd-cp-3-f61-1
+  evidence:
+  - name: error
+    value: "context deadline exceeded"
+  firstSeenTime: "2026-01-01T09:00:00Z"
+  faultSince: "2026-01-01T09:00:00Z"
+  lastSeenTime: "2026-01-01T11:59:35Z"
+  history:
+  - time: "2026-01-01T09:00:00Z"
+    phase: Detected
+    message: etcd-member-health saw the fault on Node cp-3
+  - time: "2026-01-01T09:02:00Z"
+    phase: Diagnosed
+    message: diagnosis etcd-member-down (runbook restart-etcd-member)
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: IncidentGroup
+metadata:
+  name: 20260101-115500-a91c03f2
+  uid: grp-kubelet
+  creationTimestamp: "2026-01-01T11:58:01Z"
+status:
+  startTime: "2026-01-01T11:55:00Z"
+  lastStartTime: "2026-01-01T11:57:20Z"
+  severity: critical
+  incidentCount: 3
+  incidents:
+  - name: kubelet-worker-2-a91
+    checkRef: kubelet-healthz
+    domain: node
+    target:
+      kind: Node
+      name: worker-2
+    nodeName: worker-2
+    severity: critical
+    startTime: "2026-01-01T11:55:00Z"
+  - name: coredns-5d8f-q7-c02
+    checkRef: coredns-pods
+    domain: dns
+    target:
+      kind: Pod
+      namespace: kube-system
+      name: coredns-5d8f-q7
+    severity: critical
+    startTime: "2026-01-01T11:55:40Z"
+    endTime: "2026-01-01T11:56:20Z"
+  - name: kubelet-worker-4-d08
+    checkRef: kubelet-healthz
+    domain: node
+    target:
+      kind: Node
+      name: worker-4
+    nodeName: worker-4
+    severity: critical
+    startTime: "2026-01-01T11:57:20Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: IncidentGroup
+metadata:
+  name: 20260101-080800-a40c91d2
+  uid: grp-csi
+  creationTimestamp: "2026-01-01T08:10:01Z"
+status:
+  startTime: "2026-01-01T08:08:00Z"
+  lastStartTime: "2026-01-01T08:10:00Z"
+  endTime: "2026-01-01T08:14:30Z"
+  severity: critical
+  incidentCount: 2
+  incidents:
+  - name: csi-demo-csi-node-7k-a40
+    checkRef: csi-node-ready
+    domain: storage
+    target:
+      kind: Pod
+      namespace: storage-system
+      name: demo-csi-node-7k
+    nodeName: worker-3
+    severity: warning
+    startTime: "2026-01-01T08:08:00Z"
+    endTime: "2026-01-01T08:11:00Z"
+  - name: coredns-5d8f-x2-b13
+    checkRef: coredns-pods
+    domain: dns
+    target:
+      kind: Pod
+      namespace: kube-system
+      name: coredns-5d8f-x2
+    severity: critical
+    startTime: "2026-01-01T08:10:00Z"
+    endTime: "2026-01-01T08:14:30Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: cp-1
+  uid: rep-cp-1
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T11:57:10Z"
+  checkCount: 3
+  faultCount: 0
+  errorCount: 0
+  checks:
+  - name: etcd-member-health
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+  - name: kubelet-healthz
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+  - name: node-memory
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: cp-2
+  uid: rep-cp-2
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T11:56:40Z"
+  checkCount: 3
+  faultCount: 1
+  errorCount: 0
+  checks:
+  - name: etcd-member-health
+    result: Fault
+    lastTransitionTime: "2026-01-01T11:40:10Z"
+  - name: kubelet-healthz
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+  - name: node-memory
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: cp-3
+  uid: rep-cp-3
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T11:58:20Z"
+  checkCount: 3
+  faultCount: 0
+  errorCount: 0
+  checks:
+  - name: etcd-member-health
+    result: Pass
+    lastTransitionTime: "2026-01-01T09:12:00Z"
+  - name: kubelet-healthz
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+  - name: node-memory
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: worker-1
+  uid: rep-worker-1
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T11:55:50Z"
+  checkCount: 2
+  faultCount: 0
+  errorCount: 1
+  checks:
+  - name: kubelet-healthz
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+  - name: node-memory
+    result: Error
+    lastTransitionTime: "2026-01-01T07:30:00Z"
+    message: "reading /host/proc/meminfo: permission denied"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: worker-2
+  uid: rep-worker-2
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T11:59:10Z"
+  checkCount: 2
+  faultCount: 1
+  errorCount: 0
+  checks:
+  - name: kubelet-healthz
+    result: Fault
+    lastTransitionTime: "2026-01-01T11:55:00Z"
+  - name: node-memory
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: worker-3
+  uid: rep-worker-3
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T10:21:30Z"
+  checkCount: 2
+  faultCount: 0
+  errorCount: 0
+  checks:
+  - name: kubelet-healthz
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+  - name: node-memory
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: NodeCheckReport
+metadata:
+  name: worker-4
+  uid: rep-worker-4
+  creationTimestamp: "2025-12-28T09:00:00Z"
+status:
+  reportTime: "2026-01-01T11:57:30Z"
+  checkCount: 2
+  faultCount: 1
+  errorCount: 0
+  checks:
+  - name: kubelet-healthz
+    result: Fault
+    lastTransitionTime: "2026-01-01T11:57:20Z"
+  - name: node-memory
+    result: Pass
+    lastTransitionTime: "2025-12-28T09:00:10Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Remediation
+metadata:
+  name: kubelet-worker-4-d08-2
+  uid: rem-kubelet-held
+  creationTimestamp: "2026-01-01T11:59:00Z"
+spec:
+  incidentRef: kubelet-worker-4-d08
+  runbookRef: restart-kubelet
+  runbookGeneration: 1
+  risk: low
+  target:
+    kind: Node
+    name: worker-4
+  nodeName: worker-4
+status:
+  phase: Pending
+  conditions:
+  - type: Progressing
+    status: "False"
+    reason: Backoff
+    message: 2 failed remediations in a row on this target; a remediation is already running on node worker-2; one node at a time
+    lastTransitionTime: "2026-01-01T11:59:00Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Remediation
+metadata:
+  name: etcd-cp-3-f61-1
+  uid: rem-etcd-stopped
+  creationTimestamp: "2026-01-01T09:02:00Z"
+spec:
+  incidentRef: etcd-cp-3-f61
+  runbookRef: restart-etcd-member
+  runbookGeneration: 2
+  risk: high
+  target:
+    kind: Node
+    name: cp-3
+  nodeName: cp-3
+status:
+  phase: Skipped
+  completionTime: "2026-01-01T09:02:01Z"
+  conditions:
+  - type: Progressing
+    status: "False"
+    reason: CircuitOpen
+    message: runbook restart-etcd-member is disabled for Node//cp-3 after 3 failed verifications
+    lastTransitionTime: "2026-01-01T09:02:01Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Remediation
+metadata:
+  name: kubelet-worker-2-a91-1
+  uid: rem-kubelet
+  creationTimestamp: "2026-01-01T11:56:01Z"
+spec:
+  incidentRef: kubelet-worker-2-a91
+  runbookRef: restart-kubelet
+  runbookGeneration: 1
+  risk: low
+  target:
+    kind: Node
+    name: worker-2
+  nodeName: worker-2
+status:
+  phase: Running
+  startTime: "2026-01-01T11:56:05Z"
+  steps:
+  - name: restart-kubelet
+    phase: Running
+    startTime: "2026-01-01T11:56:05Z"
+  conditions:
+  - type: Progressing
+    status: "True"
+    reason: StepRunning
+    message: step restart-kubelet is running on worker-2
+    lastTransitionTime: "2026-01-01T11:56:05Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Remediation
+metadata:
+  name: etcd-cp-2-c47-1
+  uid: rem-etcd
+  creationTimestamp: "2026-01-01T11:22:00Z"
+spec:
+  incidentRef: etcd-cp-2-c47
+  runbookRef: restart-etcd-member
+  runbookGeneration: 2
+  risk: high
+  target:
+    kind: Node
+    name: cp-2
+  nodeName: cp-2
+status:
+  phase: AwaitingApproval
+  incidents: [etcd-cp-2-c47, etcd-no-leader-cp-2-9d2]
+  conditions:
+  - type: Progressing
+    status: "False"
+    reason: AwaitingApproval
+    message: high-risk runbook waits for a human to approve
+    lastTransitionTime: "2026-01-01T11:22:00Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Remediation
+metadata:
+  name: coredns-5d8f-x2-b13-1
+  uid: rem-coredns
+  creationTimestamp: "2026-01-01T08:11:01Z"
+spec:
+  incidentRef: coredns-5d8f-x2-b13
+  runbookRef: restart-silent-coredns
+  runbookGeneration: 1
+  risk: low
+  target:
+    kind: Pod
+    namespace: kube-system
+    name: coredns-5d8f-x2
+status:
+  phase: Succeeded
+  startTime: "2026-01-01T08:11:02Z"
+  completionTime: "2026-01-01T08:14:30Z"
+  verificationAttempts: 1
+  steps:
+  - name: delete-pod
+    phase: Succeeded
+    startTime: "2026-01-01T08:11:02Z"
+    completionTime: "2026-01-01T08:11:03Z"
+    message: deleted pod kube-system/coredns-5d8f-x2
+  conditions:
+  - type: Progressing
+    status: "False"
+    reason: Succeeded
+    message: verification passed
+    lastTransitionTime: "2026-01-01T08:14:30Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Remediation
+metadata:
+  name: etcd-cp-3-8k2
+  uid: rem-etcd-old
+  creationTimestamp: "2025-12-30T14:30:00Z"
+  managedFields:
+  - manager: kubectl-patch
+    operation: Update
+    apiVersion: kur8io.nlforge.se/v1alpha1
+    time: "2025-12-30T15:00:00Z"
+    fieldsType: FieldsV1
+    fieldsV1:
+      f:spec:
+        f:approval: {}
+spec:
+  incidentRef: etcd-cp-3-8k2
+  runbookRef: restart-etcd-member
+  runbookGeneration: 2
+  risk: high
+  target:
+    kind: Node
+    name: cp-3
+  nodeName: cp-3
+  approval: Rejected
+status:
+  phase: Rejected
+  completionTime: "2025-12-30T15:00:00Z"
+  conditions:
+  - type: Progressing
+    status: "False"
+    reason: Rejected
+    message: rejected by a human
+    lastTransitionTime: "2025-12-30T15:00:00Z"
+---
+apiVersion: v1
+kind: Event
+metadata:
+  name: inc-kubelet.1
+  namespace: default
+involvedObject:
+  kind: Incident
+  name: kubelet-worker-2-a91
+  uid: inc-kubelet
+type: Warning
+reason: Detected
+action: Phase
+message: kubelet-healthz saw the fault on Node worker-2
+count: 1
+lastTimestamp: "2026-01-01T11:55:00Z"
+reportingComponent: kur8io-controller
+---
+apiVersion: v1
+kind: Event
+metadata:
+  name: inc-kubelet.2
+  namespace: default
+involvedObject:
+  kind: Incident
+  name: kubelet-worker-2-a91
+  uid: inc-kubelet
+type: Normal
+reason: Remediating
+action: Phase
+message: remediation kubelet-worker-2-a91-1 created
+count: 1
+lastTimestamp: "2026-01-01T11:56:01Z"
+reportingComponent: kur8io-controller
+---
+apiVersion: v1
+kind: Event
+metadata:
+  name: rem-etcd-old.1
+  namespace: default
+involvedObject:
+  kind: Remediation
+  name: etcd-cp-3-8k2
+  uid: rem-etcd-old
+type: Normal
+reason: Rejected
+action: Approval
+message: "approval Rejected set by user jane@example.com"
+count: 1
+lastTimestamp: "2025-12-30T15:00:00Z"
+reportingComponent: kur8io-controller
+---
+apiVersion: v1
+kind: Event
+metadata:
+  name: chk-csi.1
+  namespace: default
+involvedObject:
+  kind: Check
+  name: csi-node-ready
+  uid: chk-csi
+type: Warning
+reason: EvaluationFailed
+action: Evaluate
+message: "faultWhen: Syntax error: missing ')' at '<EOF>'"
+count: 412
+lastTimestamp: "2026-01-01T11:59:00Z"
+reportingComponent: kur8io-controller

@@ -57,6 +57,12 @@ linters:
           - goconst
           - lll
         path: (pkg/catalog|hack/reference)/
+      # The UI reads objects as raw maps, by the names of their fields.
+      - linters:
+          - goconst
+          - lll
+          - prealloc
+        path: (cmd|internal)/ui/
     paths:
       - third_party$
       - builtin$

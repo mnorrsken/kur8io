@@ -129,6 +129,7 @@ jobs:
     needs: [image, chart]
     permissions:
       contents: write
+      packages: read
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -154,9 +155,30 @@ jobs:
           helm install kur8io oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts/kur8io --version ${VERSION_NO_V} \\
             --namespace kur8io-system --create-namespace
           \`\`\`
+
+          The \`kur8io-ui\` files are the web UI for outside the cluster, with your kubeconfig. In the
+          cluster the chart runs it: \`ui.enabled=true\`. Verify them with \`sha256sum -c checksums.txt\`.
           EOF
+
+      # The UI also runs outside the cluster, with a kubeconfig. Taken from the
+      # published image, so that nothing is built again.
+      - name: UI binaries from the image
+        env:
+          ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          docker login ghcr.io -u "$ACTOR" --password-stdin <<< "$GH_TOKEN"
+          v="${GITHUB_REF_NAME#v}"
+          mkdir dist
+          for arch in amd64 arm64; do
+            docker pull -q --platform "linux/$arch" "$REGISTRY/$IMAGE_NAME:$v"
+            id="$(docker create --platform "linux/$arch" "$REGISTRY/$IMAGE_NAME:$v")"
+            docker cp "$id:/ui" "dist/kur8io-ui_${v}_linux_$arch"
+          done
+          cd dist
+          sha256sum kur8io-ui_* > checksums.txt
 
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "$GITHUB_REF_NAME" --title "Release $GITHUB_REF_NAME" --notes-file notes.md
+        run: gh release create "$GITHUB_REF_NAME" --title "Release $GITHUB_REF_NAME" --notes-file notes.md dist/*

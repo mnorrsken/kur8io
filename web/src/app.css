@@ -1,0 +1,385 @@
+@import 'tailwindcss';
+
+/* Light theme tokens. Dark values are their own steps, not an inversion. */
+:root {
+	color-scheme: light;
+	--page: #f7f7f7;
+	--surface: #ffffff;
+	--surface-2: #f0f0f0;
+	--ink: #111111;
+	--ink-2: #464646;
+	--muted: #636363;
+	--hairline: #e0e0e0;
+	--axis: #bdbdbd;
+	--ring: rgba(0, 0, 0, 0.12);
+	--accent: #12805c;
+	--accent-ink: #0b6347;
+	--accent-wash: #dff2e8;
+	/* The side menu carries the green; the content stays neutral. */
+	--nav: #14402f;
+	--nav-ink: #ffffff;
+	--nav-ink-2: #c9dcd2;
+	--nav-line: rgba(255, 255, 255, 0.16);
+	--nav-on: #5fd3a1;
+	--good: #0ca30c;
+	--good-ink: #006300;
+
+	/* Status steps: bad, high, warn, plus a blue for info and a gray for
+	   none. Always shown with a text label. */
+	--st-bad: #d03b3b;
+	--st-high: #ec835a;
+	--st-warn: #fab219;
+	--st-info: #6da7ec;
+	--st-none: #cfcfcf;
+	--track: #e8e8e8;
+
+	/* Syntax colors of expressions, on --surface-2. */
+	--code-key: #1b5cab;
+	--code-string: #8f4700;
+	--code-literal: #7a3fb0;
+	--code-function: #1b5cab;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root:where(:not([data-theme='light'])) {
+		color-scheme: dark;
+		--page: #101010;
+		--surface: #1a1a1a;
+		--surface-2: #262626;
+		--ink: #f2f2f2;
+		--ink-2: #cacaca;
+		--muted: #a0a0a0;
+		--hairline: #2f2f2f;
+		--axis: #404040;
+		--ring: rgba(255, 255, 255, 0.11);
+		--accent: #2fa67a;
+		--accent-ink: #7fd0ae;
+		--accent-wash: #12301f;
+		--nav: #0f2d21;
+		--good: #0ca30c;
+		--good-ink: #0ca30c;
+		--st-info: #3987e5;
+		--st-none: #626262;
+		--track: #2f2f2f;
+		--code-key: #8dbbf2;
+		--code-string: #eba878;
+		--code-literal: #c9a5ee;
+		--code-function: #8dbbf2;
+	}
+}
+:root[data-theme='dark'] {
+	color-scheme: dark;
+	--page: #101010;
+	--surface: #1a1a1a;
+	--surface-2: #262626;
+	--ink: #f2f2f2;
+	--ink-2: #cacaca;
+	--muted: #a0a0a0;
+	--hairline: #2f2f2f;
+	--axis: #404040;
+	--ring: rgba(255, 255, 255, 0.11);
+	--accent: #2fa67a;
+	--accent-ink: #7fd0ae;
+	--accent-wash: #12301f;
+	--nav: #0f2d21;
+	--good: #0ca30c;
+	--good-ink: #0ca30c;
+	--st-info: #3987e5;
+	--st-none: #626262;
+	--track: #2f2f2f;
+	--code-key: #8dbbf2;
+	--code-string: #eba878;
+	--code-literal: #c9a5ee;
+	--code-function: #8dbbf2;
+}
+
+@theme inline {
+	--color-page: var(--page);
+	--color-surface: var(--surface);
+	--color-surface-2: var(--surface-2);
+	--color-ink: var(--ink);
+	--color-ink-2: var(--ink-2);
+	--color-muted: var(--muted);
+	--color-hairline: var(--hairline);
+	--color-accent: var(--accent);
+	--color-accent-ink: var(--accent-ink);
+	--color-accent-wash: var(--accent-wash);
+	--color-good: var(--good-ink);
+	--color-bad: var(--st-bad);
+	--color-high: var(--st-high);
+	--color-warn: var(--st-warn);
+	--color-info: var(--st-info);
+	--color-none: var(--st-none);
+	--font-sans: system-ui, -apple-system, 'Segoe UI', sans-serif;
+	--font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+
+html,
+body {
+	background: var(--page);
+	color: var(--ink);
+}
+
+body {
+	font-family: var(--font-sans);
+	-webkit-font-smoothing: antialiased;
+}
+
+.card {
+	background: var(--surface);
+	border: 1px solid var(--ring);
+	border-radius: 10px;
+}
+
+.num {
+	font-variant-numeric: tabular-nums;
+}
+
+/* Tables are full of links, so they keep the text color. */
+a.link {
+	text-decoration: underline;
+	text-decoration-color: var(--axis);
+	text-underline-offset: 3px;
+}
+a.link:hover {
+	color: var(--accent-ink);
+	text-decoration-color: currentColor;
+}
+
+:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+/* Data tables */
+.table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 13px;
+}
+.table th {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	background: var(--surface);
+	text-align: left;
+	font-weight: 500;
+	font-size: 12px;
+	color: var(--muted);
+	padding: 8px 10px;
+	border-bottom: 1px solid var(--hairline);
+	white-space: nowrap;
+}
+.table td {
+	padding: 9px 10px;
+	border-bottom: 1px solid var(--hairline);
+	vertical-align: middle;
+}
+.table tr:last-child td {
+	border-bottom: 0;
+}
+.table tbody tr:hover td {
+	background: var(--surface-2);
+}
+/* Finished rows step back until they are pointed at. The text keeps enough contrast to read. */
+.table tr.done:not(:hover, :focus-within) td,
+.table tr.done:not(:hover, :focus-within) .pill {
+	color: var(--muted);
+}
+.table tr.done:not(:hover, :focus-within) .pill {
+	background: none;
+}
+.table tr.done:not(:hover, :focus-within) .dot {
+	opacity: 0.45;
+}
+.table .r {
+	text-align: right;
+}
+.table time {
+	white-space: nowrap;
+}
+/* Long names wrap, so that one of them cannot push the last columns out. */
+.table .target {
+	max-width: 300px;
+	overflow-wrap: break-word;
+}
+/* Columns that go first when the table has less room. The detail page has them. */
+@container (max-width: 1190px) {
+	.table .col-xl {
+		display: none;
+	}
+}
+@container (max-width: 1090px) {
+	.table .col-lg {
+		display: none;
+	}
+}
+@container (max-width: 920px) {
+	.table .col-md {
+		display: none;
+	}
+}
+.mono {
+	font-family: var(--font-mono);
+	font-size: 12.5px;
+}
+.muted {
+	color: var(--muted);
+}
+.ink2 {
+	color: var(--ink-2);
+}
+.trunc {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.pill {
+	display: inline-flex;
+	align-items: center;
+	height: 20px;
+	padding: 0 8px;
+	border-radius: 999px;
+	font-size: 11.5px;
+	background: var(--surface-2);
+	color: var(--ink-2);
+	white-space: nowrap;
+}
+.pill.good {
+	color: var(--good-ink);
+}
+.pill.accent {
+	background: var(--accent-wash);
+	color: var(--accent-ink);
+}
+.btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 32px;
+	padding: 0 12px;
+	border-radius: 7px;
+	border: 1px solid var(--hairline);
+	background: var(--surface);
+	font-size: 13px;
+}
+.btn:hover {
+	background: var(--surface-2);
+}
+.section-title {
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--ink);
+	margin-bottom: 10px;
+}
+.prose-sm {
+	font-size: 13.5px;
+	line-height: 1.6;
+	color: var(--ink-2);
+}
+
+/* Status pills: a colored dot next to the text, so color is never the only
+   signal. */
+.pill .dot {
+	width: 7px;
+	height: 7px;
+	border-radius: 999px;
+	margin-right: 6px;
+	background: var(--st-none);
+	flex: none;
+}
+.pill.bad .dot {
+	background: var(--st-bad);
+}
+.pill.high .dot {
+	background: var(--st-high);
+}
+.pill.warn .dot {
+	background: var(--st-warn);
+}
+.pill.info .dot {
+	background: var(--st-info);
+}
+.pill.ok .dot {
+	background: var(--good);
+}
+.kv {
+	display: grid;
+	grid-template-columns: max-content minmax(0, 1fr);
+	gap: 7px 18px;
+	font-size: 13px;
+}
+.kv dt {
+	color: var(--muted);
+}
+.kv dd {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.code {
+	font-family: var(--font-mono);
+	font-size: 12.5px;
+	background: var(--surface-2);
+	border-radius: 6px;
+	padding: 2px 6px;
+	overflow-wrap: anywhere;
+}
+pre.block {
+	font-family: var(--font-mono);
+	font-size: 12px;
+	line-height: 1.5;
+	background: var(--surface-2);
+	border-radius: 8px;
+	padding: 12px 14px;
+	overflow: auto;
+	max-height: 520px;
+}
+.banner {
+	border-radius: 10px;
+	padding: 10px 14px;
+	font-size: 13.5px;
+	border: 1px solid var(--ring);
+	background: var(--surface);
+}
+.banner.warn {
+	border-left: 4px solid var(--st-warn);
+}
+.banner.bad {
+	border-left: 4px solid var(--st-bad);
+}
+.banner.info {
+	border-left: 4px solid var(--st-info);
+}
+.page-title {
+	font-size: 20px;
+	font-weight: 650;
+	letter-spacing: -0.01em;
+	overflow-wrap: anywhere;
+}
+.crumb {
+	font-size: 12.5px;
+	color: var(--muted);
+}
+.crumb a:hover {
+	color: var(--accent-ink);
+}
+.grid2 {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+	gap: 16px;
+}
+.card.pad {
+	padding: 16px 18px;
+}
+/* The width that the .col-* rules look at. */
+.scroll-x {
+	container-type: inline-size;
+	overflow-x: auto;
+}
+/* Detail pages: blocks stacked in main. */
+main > section.card,
+main > .grid2,
+main > details,
+main > .banner {
+	margin-bottom: 16px;
+}

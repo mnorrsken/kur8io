@@ -5,6 +5,9 @@
 *.so
 *.dylib
 bin/*
+
+# The built web UI, embedded in cmd/ui
+/internal/ui/web/dist/app/
 Dockerfile.cross
 
 # Test binary, built with `go test -c`

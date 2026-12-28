@@ -1,0 +1,232 @@
+{{- /*
+The web UI. Kuratio works without it, and it talks only to the API server.
+Its own rights are read-only: an approval or an edit uses the token of the
+signed-in user.
+*/}}
+{{- $ui := .Values.ui | default dict }}
+{{- if $ui.enabled }}
+{{- $full := printf "%s-ui" (include "kur8io.fullname" .) }}
+{{- $sel := printf "app.kubernetes.io/name: %s\napp.kubernetes.io/instance: %s\napp.kubernetes.io/component: ui" (include "kur8io.name" .) .Release.Name }}
+{{- $labels := printf "helm.sh/chart: %s\n%s\n%s\napp.kubernetes.io/version: %s\napp.kubernetes.io/managed-by: %s" (include "kur8io.chart" .) (include "kur8io.partOf" .) $sel (.Chart.AppVersion | quote) .Release.Service }}
+{{- $oidc := $ui.auth.oidc }}
+{{- $oidcSecret := $oidc.existingSecret | default (printf "%s-oidc" $full) }}
+{{- if and (or $oidc.approvals $oidc.editing) (not $oidc.enabled) }}
+{{- fail "ui.auth.oidc.approvals and ui.auth.oidc.editing need ui.auth.oidc.enabled" }}
+{{- end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: ["kur8io.nlforge.se"]
+    resources: ["checks", "runbooks", "incidents", "remediations", "policies", "incidentgroups", "nodecheckreports"]
+    verbs: ["get", "list", "watch"]
+  # Events about them, read when a page shows them.
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $full }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $full }}
+    namespace: {{ .Release.Namespace }}
+{{- if and $oidc.enabled (not $oidc.existingSecret) }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $oidcSecret }}
+  labels:
+    {{- $labels | nindent 4 }}
+type: Opaque
+stringData:
+  client-secret: {{ $oidc.clientSecret | quote }}
+  {{- with $oidc.sessionKey }}
+  session-key: {{ . | quote }}
+  {{- end }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  replicas: {{ $ui.replicaCount }}
+  selector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        {{- if and $oidc.enabled (not $oidc.existingSecret) }}
+        checksum/oidc: {{ printf "%s/%s" $oidc.clientSecret $oidc.sessionKey | sha256sum }}
+        {{- end }}
+        {{- with $ui.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- $sel | nindent 8 }}
+        {{- include "kur8io.partOf" . | nindent 8 }}
+        {{- with $ui.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ $full }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ui
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/ui"]
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: LISTEN_ADDR
+              value: ":8080"
+            - name: LOG_LEVEL
+              value: {{ $ui.logLevel | quote }}
+            {{- if $oidc.enabled }}
+            - name: OIDC_ISSUER_URL
+              value: {{ required "ui.auth.oidc.issuerURL is required" $oidc.issuerURL | quote }}
+            - name: OIDC_CLIENT_ID
+              value: {{ required "ui.auth.oidc.clientID is required" $oidc.clientID | quote }}
+            - name: OIDC_REDIRECT_URL
+              value: {{ required "ui.auth.oidc.redirectURL is required" $oidc.redirectURL | quote }}
+            - name: OIDC_SCOPES
+              value: {{ $oidc.scopes | quote }}
+            - name: OIDC_GROUPS_CLAIM
+              value: {{ $oidc.groupsClaim | quote }}
+            - name: OIDC_ALLOWED_GROUPS
+              value: {{ join "," $oidc.allowedGroups | quote }}
+            - name: OIDC_ALLOWED_EMAILS
+              value: {{ join "," $oidc.allowedEmails | quote }}
+            - name: OIDC_APPROVALS
+              value: {{ $oidc.approvals | quote }}
+            - name: OIDC_EDITING
+              value: {{ $oidc.editing | quote }}
+            - name: OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $oidcSecret }}
+                  key: client-secret
+            - name: SESSION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $oidcSecret }}
+                  key: session-key
+                  optional: true
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+          resources:
+            {{- toYaml $ui.resources | nindent 12 }}
+      {{- with $ui.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $ui.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $ui.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  type: {{ $ui.service.type }}
+  ports:
+    - name: http
+      port: {{ $ui.service.port }}
+      targetPort: http
+      protocol: TCP
+  selector:
+    {{- $sel | nindent 4 }}
+{{- if $ui.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+  {{- with $ui.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $ui.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with $ui.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- range $ui.ingress.hosts }}
+    - host: {{ .host | quote }}
+      http:
+        paths:
+          {{- range .paths }}
+          - path: {{ .path }}
+            pathType: {{ .pathType }}
+            backend:
+              service:
+                name: {{ $full }}
+                port:
+                  name: http
+          {{- end }}
+    {{- end }}
+{{- end }}
+{{- end }}

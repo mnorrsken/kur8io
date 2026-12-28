@@ -269,6 +269,73 @@ plugins:
     limits:
       memory: 64Mi
 
+# The web UI (docs/ui.md): a Deployment of its own on the pod network, with a
+# ServiceAccount that may only read. Kuratio does not need it.
+ui:
+  enabled: false
+  replicaCount: 1
+  # debug, info, warn or error
+  logLevel: info
+  service:
+    type: ClusterIP
+    port: 80
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+    hosts:
+      - host: kur8io.example.com
+        paths:
+          - path: /
+            pathType: Prefix
+    tls: []
+    #  - secretName: kur8io-ui-tls
+    #    hosts:
+    #      - kur8io.example.com
+  auth:
+    # Login with OpenID Connect. Without it everyone who can reach the UI can
+    # read the incidents and their evidence: keep it off the internet or put an
+    # authenticating proxy in front.
+    oidc:
+      enabled: false
+      issuerURL: ""
+      clientID: ""
+      # External URL of the callback, such as https://kur8io.example.com/auth/callback
+      redirectURL: ""
+      scopes: "openid profile email"
+      groupsClaim: groups
+      # Only these groups or emails may sign in. Empty allows every user the
+      # provider authenticates.
+      allowedGroups: []
+      allowedEmails: []
+      # Let signed-in users approve and reject remediations, with their own
+      # Kubernetes rights: their ID token goes to the API server, which must
+      # trust this issuer with clientID as an audience. Users need "patch" on
+      # remediations.kur8io.nlforge.se.
+      approvals: false
+      # Let signed-in users change checks, runbooks and the Policy as YAML, in
+      # the same way. Users need "get" and "update" on them. The Policy decides
+      # what Kuratio may do on its own, so be careful who gets that.
+      # With both off, the UI is read-only.
+      editing: false
+      # Secret with keys "client-secret" and "session-key" (32+ random bytes;
+      # without it sessions end when the pod restarts).
+      existingSecret: ""
+      # Lab use only: create the secret from these values.
+      clientSecret: ""
+      sessionKey: ""
+  podAnnotations: {}
+  podLabels: {}
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
 # Built-in rules (Checks and Runbooks from the chart's rules/ folder). They
 # act only in domains the Policy moves out of observe. Checks that call a
 # plugin, and Runbooks only for those Checks, are installed only when the

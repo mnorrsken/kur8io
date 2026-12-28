@@ -282,22 +282,23 @@ vuln: ## Check dependencies and stdlib for known vulnerabilities.
 scan: ## Trivy on the source tree and the image, as CI does (Docker).
 	$(CONTAINER_TOOL) build -q -t kur8io:scan . >/dev/null
 	$(CONTAINER_TOOL) run --rm -v $(HOME)/.cache/trivy:/root/.cache/trivy -v $(CURDIR):/src:ro $(TRIVY) fs --quiet \
-		--scanners vuln,secret --ignore-unfixed --exit-code 1 --skip-dirs /src/bin /src
+		--scanners vuln,secret --ignore-unfixed --include-dev-deps --exit-code 1 --skip-dirs /src/bin --skip-dirs /src/web/node_modules /src
 	$(CONTAINER_TOOL) run --rm -v $(HOME)/.cache/trivy:/root/.cache/trivy -v /var/run/docker.sock:/var/run/docker.sock $(TRIVY) \
 		image --quiet --scanners vuln --ignore-unfixed --exit-code 1 kur8io:scan
 
 .PHONY: verify
-verify: test lint vuln helm-lint build ## The full local gate: tests, lint, vulnerabilities, chart, build.
+verify: test ui-test lint vuln helm-lint build ui ## The full local gate: tests, lint, vulnerabilities, chart, build.
 
 CHART ?= charts/kur8io
 
 .PHONY: helm-sync
-helm-sync: manifests ## Copy the generated CRDs and the manager and agent roles into the chart. The generated files are the source of truth.
+helm-sync: manifests ## Copy the generated CRDs and the manager and agent roles into the chart, and the CRDs' schemas into the UI's made-up cluster. The generated files are the source of truth.
 	@mkdir -p $(CHART)/crds $(CHART)/files
 	rm -f $(CHART)/crds/*.yaml
 	cp config/crd/bases/*.yaml $(CHART)/crds/
 	cp config/rbac/role.yaml $(CHART)/files/manager-role.yaml
 	cp config/rbac/agent/role.yaml $(CHART)/files/agent-role.yaml
+	go test ./internal/ui/fixture -run TestSchemas -update
 
 .PHONY: reference
 reference: ## Write docs/reference from pkg/catalog and the built-in rules. A test fails when the pages are old.
@@ -307,6 +308,9 @@ reference: ## Write docs/reference from pkg/catalog and the built-in rules. A te
 helm-lint: helm-sync ## Lint the chart and check that it renders.
 	helm lint $(CHART)
 	helm template kur8io $(CHART) --namespace kur8io-system > /dev/null
+	helm template kur8io $(CHART) --namespace kur8io-system --set ui.enabled=true,ui.ingress.enabled=true \
+		--set ui.auth.oidc.enabled=true,ui.auth.oidc.issuerURL=https://idp.example.com,ui.auth.oidc.clientID=c \
+		--set ui.auth.oidc.redirectURL=https://ui.example.com/auth/callback > /dev/null
 
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint linter
@@ -330,6 +334,55 @@ build: manifests generate fmt vet ## Build the manager and agent binaries.
 .PHONY: run
 run: manifests generate fmt vet ## Run a controller from your host.
 	go run ./cmd/manager
+
+##@ Web UI
+
+# Written by `npm ci`, again when the lock file changes.
+web/node_modules: web/package-lock.json
+	cd web && npm ci
+	@touch web/node_modules
+
+.PHONY: ui-web
+ui-web: web/node_modules ## Build the web app that cmd/ui embeds.
+	cd web && npm run build
+
+.PHONY: ui
+ui: ui-web ## Build the UI with its web app.
+	go build -trimpath -ldflags '$(LDFLAGS)' -o bin/ui ./cmd/ui
+
+.PHONY: ui-test
+ui-test: web/node_modules ## Test the web app, and the UI's Go code with the race detector.
+	go test -race ./cmd/ui ./internal/ui/...
+	cd web && npm run check && npm test
+
+.PHONY: ui-run
+ui-run: ui ## Run the UI on http://localhost:8080 with the current kubeconfig, read-only.
+	./bin/ui
+
+.PHONY: ui-fixture
+ui-fixture: ui ## Run the UI on http://localhost:8080 with a made-up cluster.
+	./bin/ui -fixture
+
+# UI_ARGS= reads the current kubeconfig.
+UI_ARGS ?= -fixture
+.PHONY: ui-dev
+ui-dev: web/node_modules ## Run the UI with hot reload on http://localhost:5173, with a made-up cluster (UI_ARGS= for the current kubeconfig).
+	go build -o bin/ui ./cmd/ui
+	@trap 'kill 0' EXIT; ./bin/ui -listen 127.0.0.1:8080 $(UI_ARGS) & cd web && npm run dev
+
+# Words that must never be in the UI (names of a real cluster). The list is
+# outside the repository on purpose; without it the check is skipped.
+LEAK_DENYLIST ?= $(HOME)/.config/kur8io-ui/leak-denylist
+
+.PHONY: leakcheck
+leakcheck: ## Look for names of a real cluster in the UI, its made-up cluster and its docs.
+	@if [ -s "$(LEAK_DENYLIST)" ]; then \
+		if git ls-files -z -co --exclude-standard -- cmd/ui internal/ui web docs/ui.md | xargs -0 grep -n -i -w -F -f "$(LEAK_DENYLIST)" -- 2>/dev/null; then \
+			echo "leakcheck: names of a real cluster found (see above)"; exit 1; \
+		else echo "leakcheck: ok"; fi; \
+	else echo "leakcheck: no denylist at $(LEAK_DENYLIST), skipped"; fi
+
+##@ Image
 
 # If you wish to build the manager image targeting other platforms you can use the --platform flag.
 # (i.e. docker build --platform linux/arm64). However, you must enable docker buildKit for it.
