@@ -32,6 +32,7 @@
 	const d = $derived(f.data);
 	const o = $derived(d?.object);
 	const st = $derived(o?.status ?? {});
+	const incidents = $derived([...(d?.incident ? [d.incident] : []), ...(d?.incidents ?? [])]);
 	const progressing = $derived(st.conditions?.find((c) => c.type === 'Progressing'));
 
 	// The runbook's steps with their status, in runbook order; steps that
@@ -86,7 +87,9 @@
 			<Section title="What and where">
 				<dl class="kv">
 					<dt>Incident</dt>
-					<dd><a class="link mono" href={href('incidents', o.spec?.incidentRef ?? '')}>{o.spec?.incidentRef}</a></dd>
+					<dd><a class="link mono" href={href('incidents', o.spec?.incidentRef ?? '')}>{o.spec?.incidentRef}</a>
+						{#if d.incidents?.length}<span class="muted">and {d.incidents.length} more</span>{/if}</dd
+					>
 					<dt>Runbook</dt>
 					<dd>
 						<a class="link mono" href={href('runbooks', o.spec?.runbookRef ?? '')}>{o.spec?.runbookRef}</a>
@@ -148,8 +151,16 @@
 			{/if}
 		</Section>
 
-		{#if d.incident}
-			<Section title="Incident" flush><IncidentTable rows={[d.incident]} /></Section>
+		{#if d.incidents?.length}
+			<Section title="Incidents" count={incidents.length} flush>
+				<p class="prose-sm shared">
+					Their runbooks do the same on the same target, so they share this remediation. After it, each one is checked on
+					its own.
+				</p>
+				<IncidentTable rows={incidents} />
+			</Section>
+		{:else if d.incident}
+			<Section title="Incident" flush><IncidentTable rows={incidents} /></Section>
 		{/if}
 		<Section title="Conditions"><Conditions conditions={st.conditions} /></Section>
 		<Section title="Events" count={d.events.length}><Events events={d.events} error={d.eventsError} /></Section>
@@ -185,6 +196,9 @@
 		display: flex;
 		flex-direction: column;
 		gap: 4px;
+	}
+	.shared {
+		padding: 0 16px 10px;
 	}
 	.msg {
 		margin-top: 8px;

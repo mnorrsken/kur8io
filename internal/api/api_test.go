@@ -187,6 +187,9 @@ func TestRemediationDetail(t *testing.T) {
 	if d.Mode != "suggest" {
 		t.Errorf("mode = %s", d.Mode)
 	}
+	if len(d.Incidents) != 1 || d.Incidents[0].Name != "etcd-no-leader-cp-2-9d2" {
+		t.Errorf("incidents that share it = %+v", d.Incidents)
+	}
 }
 
 func TestEventsErrorStillAnswers(t *testing.T) {

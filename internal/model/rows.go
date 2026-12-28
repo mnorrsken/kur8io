@@ -95,8 +95,11 @@ func severityRank(s string) int {
 
 // RemediationRow is one remediation in a list.
 type RemediationRow struct {
-	Name        string     `json:"name"`
+	Name string `json:"name"`
+	// Incident is the one it was made for; Joined are the others that wait
+	// for the same repair.
 	Incident    string     `json:"incident"`
+	Joined      []string   `json:"joined,omitempty"`
 	Runbook     string     `json:"runbook"`
 	Domain      string     `json:"domain,omitempty"`
 	Risk        string     `json:"risk"`
@@ -120,7 +123,7 @@ type RemediationRow struct {
 func (s *Snapshot) RemediationRow(o *Object[kv1.Remediation]) RemediationRow {
 	rem := &o.Typed
 	r := RemediationRow{
-		Name: rem.Name, Incident: rem.Spec.IncidentRef, Runbook: rem.Spec.RunbookRef, Risk: string(rem.Spec.Risk),
+		Name: rem.Name, Incident: rem.Spec.IncidentRef, Joined: joined(rem), Runbook: rem.Spec.RunbookRef, Risk: string(rem.Spec.Risk),
 		Target: rem.Spec.Target, Node: rem.Spec.NodeName, DryRun: rem.Spec.DryRun, Approval: string(rem.Spec.Approval),
 		Phase: string(rem.Status.Phase), Steps: len(rem.Status.Steps), Progressing: cond(rem.Status.Conditions, kv1.ConditionProgressing),
 		Created: rem.CreationTimestamp.Time, Started: ptime(rem.Status.StartTime), Completed: ptime(rem.Status.CompletionTime),

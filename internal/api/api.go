@@ -299,6 +299,11 @@ func (s *Server) remediation(w http.ResponseWriter, r *http.Request) {
 		out.Incident = &row
 		out.Evidence = inc.Typed.Status.Evidence
 	}
+	for _, name := range snap.RemediationRow(o).Joined {
+		if j, ok := snap.Incidents[name]; ok {
+			out.Incidents = append(out.Incidents, snap.IncidentRow(j))
+		}
+	}
 	if rem.Spec.Approval != "" {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
@@ -312,7 +317,8 @@ func (s *Server) remediation(w http.ResponseWriter, r *http.Request) {
 }
 
 // RemediationDetail adds the runbook object, so the page can show each
-// step's action next to its status.
+// step's action next to its status. Incident is the one it was made for, and
+// Incidents are the others that share it.
 type RemediationDetail struct {
 	Detail
 	RunbookObject map[string]any `json:"runbookObject,omitempty"`

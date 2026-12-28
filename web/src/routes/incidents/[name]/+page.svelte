@@ -67,6 +67,12 @@
 		{:else if current && st.phase !== 'Resolved'}
 			<BlockedBanner row={current} />
 		{/if}
+		{#if current && current.incident !== name && st.phase !== 'Resolved'}
+			<p class="banner info">
+				Shares the remediation of <a class="link mono" href={href('incidents', current.incident)}>{current.incident}</a>,
+				which does the same on the same target.
+			</p>
+		{/if}
 
 		<div class="grid2">
 			<Section title="Fault">

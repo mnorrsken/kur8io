@@ -25,6 +25,7 @@
 		applyFilters(f.data ?? [], page.url.searchParams, facets, (r) => [
 			r.name,
 			r.incident,
+			...(r.joined ?? []),
 			r.runbook,
 			targetText(r.target)
 		])

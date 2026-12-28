@@ -89,6 +89,17 @@ func TestLinks(t *testing.T) {
 		t.Errorf("RemediationsFor = %v", rems)
 	}
 
+	// Made for etcd-cp-2-c47, and shared.
+	if rems := s.RemediationsFor("etcd-no-leader-cp-2-9d2"); len(rems) != 1 || rems[0].Typed.Name != "etcd-cp-2-c47-1" {
+		t.Errorf("RemediationsFor a joined incident = %v", rems)
+	}
+	if row := s.RemediationRow(s.Remediations["etcd-cp-2-c47-1"]); len(row.Joined) != 1 || row.Joined[0] != "etcd-no-leader-cp-2-9d2" {
+		t.Errorf("joined = %v", row.Joined)
+	}
+	if row := s.RemediationRow(s.Remediations["kubelet-worker-2-a91-1"]); row.Joined != nil {
+		t.Errorf("joined of one without status.incidents = %v", row.Joined)
+	}
+
 	inc := s.IncidentRow(s.Incidents["kubelet-worker-2-a91"])
 	if inc.Runbook != "restart-kubelet" || inc.RemediationPhase != "Running" || inc.Mode != "enforce" {
 		t.Errorf("incident row = %+v", inc)
@@ -109,7 +120,7 @@ func TestLinks(t *testing.T) {
 
 func TestOverview(t *testing.T) {
 	o := snapshot(t).Overview()
-	if o.Counts.Open != 5 || o.Counts.Critical != 4 || o.Counts.Incidents != 6 {
+	if o.Counts.Open != 6 || o.Counts.Critical != 5 || o.Counts.Incidents != 7 {
 		t.Errorf("counts = %+v", o.Counts)
 	}
 	if o.OpenByPhase["Undiagnosed"] != 1 || o.OpenByPhase["Resolved"] != 0 {

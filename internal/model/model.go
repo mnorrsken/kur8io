@@ -193,11 +193,23 @@ func (s *Snapshot) RunbooksFor(check string) []*Object[kv1.Runbook] {
 	return out
 }
 
-// RemediationsFor returns the remediations of an incident, newest first.
+// joined returns the incidents that share a remediation made for another one.
+func joined(rem *kv1.Remediation) []string {
+	var out []string
+	for _, name := range rem.Status.Incidents {
+		if name != rem.Spec.IncidentRef {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// RemediationsFor returns the remediations of an incident, newest first, also
+// those that were made for another one and that it shares.
 func (s *Snapshot) RemediationsFor(incident string) []*Object[kv1.Remediation] {
 	var out []*Object[kv1.Remediation]
 	for _, r := range s.Remediations {
-		if r.Typed.Spec.IncidentRef == incident {
+		if r.Typed.Spec.IncidentRef == incident || slices.Contains(joined(&r.Typed), incident) {
 			out = append(out, r)
 		}
 	}

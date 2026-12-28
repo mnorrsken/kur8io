@@ -5,6 +5,18 @@ All notable changes to this project are documented here. Headings use
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-28
+
+### Added
+
+- A remediation shows all incidents it is for. With Kuratio v0.19.0, incidents whose
+  runbooks do the same on the same target share one remediation: you approve once. The
+  approval lists them, and the page of each incident links to it.
+
+### Changed
+
+- Kuratio's own rules and the catalog are those of v0.19.0.
+
 ## [0.9.0] - 2026-12-28
 
 ### Added

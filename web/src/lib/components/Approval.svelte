@@ -2,7 +2,7 @@
 	// Approve or reject a remediation that waits for a human, as the signed-in
 	// user. What it will do is shown next to the button that says yes.
 	import { api, post } from '../api';
-	import { targetText } from '../format';
+	import { href, targetText } from '../format';
 	import { tone } from '../status';
 	import type { RemediationDetail, UserState } from '../types';
 	import Pill from './Pill.svelte';
@@ -12,6 +12,7 @@
 	const o = $derived(d.object);
 	const name = $derived(o.metadata.name);
 	const path = $derived('me/remediations/' + encodeURIComponent(name) + '/approval');
+	const joined = $derived(d.incidents ?? []);
 	const steps = $derived(d.runbookObject?.spec?.steps ?? []);
 
 	let access = $state<UserState | null>(null);
@@ -55,6 +56,12 @@
 		<dd>{targetText(o.spec?.target)}</dd>
 		{#if o.spec?.nodeName}<dt>Node</dt>
 			<dd class="mono">{o.spec.nodeName}</dd>{/if}
+		{#if joined.length}<dt>For incidents</dt>
+			<dd>
+				{#each [o.spec?.incidentRef ?? '', ...joined.map((i) => i.name)] as n (n)}
+					<div><a class="link mono" href={href('incidents', n)}>{n}</a></div>
+				{/each}
+			</dd>{/if}
 		<dt>Will do</dt>
 		<dd>
 			{#each steps as s, i (s.name)}{i ? ', then ' : ''}<span class="mono">{s.name}</span>
@@ -80,6 +87,7 @@
 				{:else}
 					Reject it? Kuratio will not run this remediation.
 				{/if}
+				{#if joined.length}The answer counts for all {joined.length + 1} incidents.{/if}
 				The answer cannot be changed.
 			</p>
 			<div class="row">

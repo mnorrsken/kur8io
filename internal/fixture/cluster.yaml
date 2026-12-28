@@ -237,6 +237,39 @@ status:
 apiVersion: kur8io.nlforge.se/v1alpha1
 kind: Check
 metadata:
+  name: etcd-no-leader
+  uid: chk-etcd-leader
+  generation: 1
+  creationTimestamp: "2025-12-01T09:00:00Z"
+spec:
+  domain: etcd
+  severity: critical
+  source:
+    type: Node
+    node:
+      probe: Etcd
+      nodeSelector:
+        matchLabels:
+          node-role.kubernetes.io/control-plane: ""
+  interval: 30s
+  for: 1m0s
+  faultWhen: "!result.leader"
+  evidence:
+  - name: error
+    expression: result.error
+status:
+  observedGeneration: 1
+  lastResult: Fault
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Compiled
+    message: all expressions compile
+    lastTransitionTime: "2025-12-01T09:00:05Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
   name: csi-node-ready
   uid: chk-csi
   generation: 3
@@ -386,6 +419,8 @@ spec:
   - name: reboot
     action:
       type: RebootNode
+    preconditions:
+    - "size(nodeIncidents.filter(i, i.domain == 'etcd')) == 0"
   verification:
     delay: 5m0s
     retries: 3
@@ -454,8 +489,6 @@ spec:
       type: RestartStaticPod
       restartStaticPod:
         component: etcd
-    preconditions:
-    - "size(nodeIncidents.filter(i, i.domain == 'etcd')) == 0"
     timeout: 3m0s
   verification:
     delay: 1m0s
@@ -468,6 +501,39 @@ status:
     failures: 3
     open: true
     lastFailureTime: "2025-12-30T14:00:00Z"
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Compiled
+    message: all expressions compile
+    lastTransitionTime: "2025-12-01T09:00:05Z"
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: restart-etcd-no-leader
+  uid: rb-etcd-leader
+  generation: 1
+  creationTimestamp: "2025-12-01T09:00:00Z"
+spec:
+  domain: etcd
+  diagnosis:
+    name: etcd-no-leader
+    checks: [etcd-no-leader]
+  risk: high
+  steps:
+  - name: restart-etcd
+    action:
+      type: RestartStaticPod
+      restartStaticPod:
+        component: etcd
+    timeout: 3m0s
+  verification:
+    delay: 1m0s
+    retries: 3
+  cooldown: 1h0m0s
+status:
+  observedGeneration: 1
   conditions:
   - type: Ready
     status: "True"
@@ -562,6 +628,47 @@ status:
   notification:
     since: "2026-01-01T11:22:00Z"
     remediation: etcd-cp-2-c47-1
+---
+apiVersion: kur8io.nlforge.se/v1alpha1
+kind: Incident
+metadata:
+  name: etcd-no-leader-cp-2-9d2
+  uid: inc-etcd-leader
+  creationTimestamp: "2026-01-01T11:20:00Z"
+spec:
+  fingerprint: 9d2b7c10e4f5a6b8
+  checkRef: etcd-no-leader
+  domain: etcd
+  target:
+    kind: Node
+    name: cp-2
+  nodeName: cp-2
+status:
+  phase: Diagnosed
+  severity: critical
+  faultPresent: true
+  lastCheckedTime: "2026-01-01T11:59:35Z"
+  diagnosis:
+    name: etcd-no-leader
+    runbookRef: restart-etcd-no-leader
+  remediationRef: etcd-cp-2-c47-1
+  group:
+    name: 20260101-112000-c47e19a0
+    faultSince: "2026-01-01T11:20:00Z"
+    startTime: "2026-01-01T11:20:00Z"
+  evidence:
+  - name: error
+    value: "etcdserver: no leader"
+  firstSeenTime: "2026-01-01T11:20:00Z"
+  faultSince: "2026-01-01T11:20:00Z"
+  lastSeenTime: "2026-01-01T11:59:35Z"
+  history:
+  - time: "2026-01-01T11:20:00Z"
+    phase: Detected
+    message: etcd-no-leader saw the fault on Node cp-2
+  - time: "2026-01-01T11:22:00Z"
+    phase: Diagnosed
+    message: diagnosis etcd-no-leader (runbook restart-etcd-no-leader)
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
 kind: Incident
@@ -1186,6 +1293,7 @@ spec:
   nodeName: cp-2
 status:
   phase: AwaitingApproval
+  incidents: [etcd-cp-2-c47, etcd-no-leader-cp-2-9d2]
   conditions:
   - type: Progressing
     status: "False"

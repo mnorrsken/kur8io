@@ -105,7 +105,10 @@ export interface NodeSummary {
 
 export interface RemediationRow {
 	name: string;
+	/** The incident it was made for. */
 	incident: string;
+	/** The others that wait for the same repair. */
+	joined?: string[];
 	runbook: string;
 	domain?: string;
 	risk: string;
@@ -268,6 +271,7 @@ export interface Detail<O = KObject> {
 	results?: NodeResult[];
 }
 
+/** `incident` is the one it was made for, `incidents` are the others that share it. */
 export interface RemediationDetail extends Detail<RemediationObject> {
 	runbookObject?: RunbookObject;
 	runbookChanged: boolean;

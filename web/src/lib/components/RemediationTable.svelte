@@ -21,7 +21,11 @@
 			<tbody>
 				{#each rows as r (r.name)}
 					<tr class={{ done: finished(r.phase) }}>
-						<td><a class="link mono" href={href('remediations', r.name)}>{r.name}</a></td>
+						<td><a class="link mono" href={href('remediations', r.name)}>{r.name}</a>
+							{#if r.joined?.length}<span class="pill" title={[r.incident, ...r.joined].join('\n')}
+									>for {r.joined.length + 1} incidents</span
+								>{/if}</td
+						>
 						<td>
 							<Pill tone={tone('remediation', r.phase)} text={r.phase || 'New'} />
 							{#if r.dryRun}<span class="pill">dry run</span>{/if}
