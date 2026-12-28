@@ -2,9 +2,13 @@
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-28
+
 > **Apply the CRDs before the upgrade**: a `Remediation` has the new field `status.incidents`. Without it Kuratio shares repairs all the same, but does not show for which incidents.
 >
 > Remediations that already wait during the upgrade stay separate.
+>
+> The fault tests of k3s servers (three in Docker, with a new one for this) and those of the kubelet on kind pass. The other fault-injection suites, also the k3s lab, were **not run** for this release.
 
 ### Added
 - **One approval for the same repair** — incidents whose runbooks do exactly the same on the same target now share one `Remediation`. When k3s stops on a server you approve one restart, not one each for the kubelet and etcd. `status.incidents` lists the incidents it is for. After the repair each one is checked on its own, and one that is still there becomes `Undiagnosed`. A rejection counts for all. See [Approve a repair](README.md#approve-a-repair).
