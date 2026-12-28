@@ -31,6 +31,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	clocktesting "k8s.io/utils/clock/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -810,7 +811,13 @@ var _ = Describe("Built-in rules", func() {
 			}
 			Expect(chk).NotTo(BeNil())
 			Expect(chk.Spec.Source.Kubernetes.Aggregate).NotTo(BeNil())
-			vars := map[string]any{"objects": pods, keyNow: testT0}
+			items := make([]unstructured.Unstructured, 0, len(pods))
+			for _, p := range pods {
+				items = append(items, unstructured.Unstructured{Object: p.(map[string]any)})
+			}
+			kept, err := where(ctx, newEngine(), chk.Spec.Source.Kubernetes.Aggregate, items, testT0, map[string]any{})
+			Expect(err).NotTo(HaveOccurred())
+			vars := map[string]any{"objects": kept, keyNow: testT0}
 			got, err := newEngine().EvalBool(ctx, engine.KindCheckAggregate, string(chk.Spec.FaultWhen), vars)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got).To(Equal(want))

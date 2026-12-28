@@ -100,18 +100,22 @@ spec:
         apiVersion: v1
         kind: Namespace
         name: metallb-system
-  # up is the list of routers that some node has a session to.
-  faultWhen: >-
-    [objects.filter(o, has(o.status) && has(o.status.bgpStatus) && o.status.bgpStatus == 'Established')
-    .map(o, o.status.peer)].exists(up, objects.exists(s, has(s.status) && has(s.status.bgpStatus) &&
-    s.status.bgpStatus != 'Established' && !(s.status.peer in up)))
+  variables:
+    # The routers that some node has a session to.
+    - name: up
+      expression: >-
+        objects.filter(o, has(o.status) && has(o.status.bgpStatus) && o.status.bgpStatus == 'Established')
+        .map(o, o.status.peer)
+    # The sessions to the others.
+    - name: down
+      expression: >-
+        objects.filter(s, has(s.status) && has(s.status.bgpStatus) && s.status.bgpStatus != 'Established' &&
+        !(s.status.peer in variables.up))
+  faultWhen: size(variables.down) > 0
   evidence:
     - name: sessions-down
       expression: >-
-        [objects.filter(o, has(o.status) && has(o.status.bgpStatus) && o.status.bgpStatus == 'Established')
-        .map(o, o.status.peer)].map(up, objects.filter(s, has(s.status) && has(s.status.bgpStatus) &&
-        s.status.bgpStatus != 'Established' && !(s.status.peer in up))
-        .map(s, s.status.peer + ' from ' + s.status.node + ' ' + s.status.bgpStatus).join(', ')).join('')
+        variables.down.map(s, s.status.peer + ' from ' + s.status.node + ' ' + s.status.bgpStatus).join(', ')
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
 kind: Check

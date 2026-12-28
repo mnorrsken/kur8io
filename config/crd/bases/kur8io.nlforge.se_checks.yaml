@@ -779,6 +779,38 @@ spec:
                     : self.type == ''Admission'' ? has(self.admission) : self.type
                     == ''NetworkPolicy'' ? has(self.networkPolicy) : self.type ==
                     ''Webhooks'' ? has(self.webhooks) : has(self.plugin))'
+              variables:
+                description: |-
+                  variables are values that faultWhen, nodeName and evidence share, read
+                  as variables.<name>. One is worked out when an expression first reads
+                  it, and once per target and run. An error in it is an error in the
+                  expression that reads it.
+                items:
+                  description: CheckVariable gives a name to a value that the check's
+                    expressions share.
+                  properties:
+                    expression:
+                      description: |-
+                        expression returns the value, of any type. It sees what the check's
+                        faultWhen sees, and the variables before it in the list.
+                      maxLength: 2048
+                      minLength: 1
+                      type: string
+                    name:
+                      description: 'name of the variable: another expression reads
+                        it as variables.<name>.'
+                      maxLength: 63
+                      pattern: ^[a-zA-Z][a-zA-Z0-9]*$
+                      type: string
+                  required:
+                  - expression
+                  - name
+                  type: object
+                maxItems: 16
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
             required:
             - domain
             - faultWhen

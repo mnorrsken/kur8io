@@ -134,6 +134,8 @@ bounded, redacted evidence bundle and a notification; then a human acts.
   5 min, never per run, and never into the Check (all agents watch those). For humans only; older than 15 min = unknown.
 - One approval per repair (2026-12-28): incidents whose runbooks do exactly the same on the same target share one
   Remediation; each is verified by its own check. Never by incident group (time only), and joining never makes anything run.
+- `variables` in a Check (2026-12-28): for what `faultWhen` and evidence of one check share. `aggregate.where` comes first. No code
+  shared between checks: a rule must be readable in one place. `faultWhen` never reads evidence (cut and redacted).
 
 ## Open questions (do not decide these in code)
 

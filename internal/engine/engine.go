@@ -24,6 +24,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,6 +35,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/version"
 	"k8s.io/apiserver/pkg/cel/environment"
 
+	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/metrics"
 )
 
@@ -136,6 +139,9 @@ const (
 	// of objects, so the limit is only reached when expressions churn; the
 	// cache is then cleared.
 	maxCached = 4096
+	// maxScoped does the same for the environments of checks with variables.
+	// One takes about 80 KiB, and a check has one for each variable.
+	maxScoped = 256
 )
 
 // Engine compiles and evaluates expressions. It is safe for concurrent use.
@@ -146,11 +152,17 @@ type Engine struct {
 
 	mu    sync.Mutex
 	cache map[cacheKey]cel.Program
+	// scoped holds the environments of the checks that have variables.
+	scoped map[cacheKey]*cel.Env
 }
 
+// cacheKey is an expression and what it can see. As the key of an environment
+// it has no expr.
 type cacheKey struct {
 	kind Kind
-	expr string
+	// variables are the check's variables, all in one text.
+	variables string
+	expr      string
 }
 
 // Option changes an Engine's limits.
@@ -169,6 +181,7 @@ func New(opts ...Option) (*Engine, error) {
 		costLimit: DefaultCostLimit,
 		timeout:   DefaultTimeout,
 		cache:     make(map[cacheKey]cel.Program),
+		scoped:    make(map[cacheKey]*cel.Env),
 	}
 	for _, o := range opts {
 		o(e)
@@ -193,14 +206,27 @@ var ErrNotBool = errors.New("expression did not evaluate to a bool")
 // Compile checks that expr compiles for kind and caches the program. The
 // controllers call it to report errors in an object's Ready condition.
 func (e *Engine) Compile(kind Kind, expr string) error {
-	_, err := e.program(kind, expr)
+	_, err := e.program(kind, nil, expr)
+	return err
+}
+
+// CompileWith is Compile for an expression of a Check that has variables. The
+// error of a variable is not repeated for each expression: compile a variable
+// with those before it.
+func (e *Engine) CompileWith(kind Kind, variables []kur8iov1alpha1.CheckVariable, expr string) error {
+	_, err := e.program(kind, variables, expr)
 	return err
 }
 
 // EvalBool evaluates a condition: faultWhen, diagnosis.when or a step
 // precondition.
 func (e *Engine) EvalBool(ctx context.Context, kind Kind, expr string, vars map[string]any) (bool, error) {
-	val, err := e.eval(ctx, kind, expr, vars)
+	return e.evalBool(ctx, kind, nil, expr, vars)
+}
+
+func (e *Engine) evalBool(ctx context.Context, kind Kind, variables []kur8iov1alpha1.CheckVariable, expr string,
+	vars map[string]any) (bool, error) {
+	val, err := e.eval(ctx, kind, variables, expr, vars)
 	if err != nil {
 		return false, err
 	}
@@ -214,15 +240,64 @@ func (e *Engine) EvalBool(ctx context.Context, kind Kind, expr string, vars map[
 // EvalEvidence evaluates an evidence rule and returns its value as a redacted
 // string of at most MaxEvidenceBytes.
 func (e *Engine) EvalEvidence(ctx context.Context, kind Kind, expr string, vars map[string]any) (string, error) {
-	val, err := e.eval(ctx, kind, expr, vars)
+	return e.evalEvidence(ctx, kind, nil, expr, vars)
+}
+
+func (e *Engine) evalEvidence(ctx context.Context, kind Kind, variables []kur8iov1alpha1.CheckVariable, expr string,
+	vars map[string]any) (string, error) {
+	val, err := e.eval(ctx, kind, variables, expr, vars)
 	if err != nil {
 		return "", err
 	}
 	return Truncate(Redact(format(val))), nil
 }
 
-func (e *Engine) eval(ctx context.Context, kind Kind, expr string, vars map[string]any) (ref.Val, error) {
-	prg, err := e.program(kind, expr)
+// Scope evaluates the expressions of one Check about one target. It is for
+// one goroutine.
+type Scope struct {
+	engine    *Engine
+	kind      Kind
+	variables []kur8iov1alpha1.CheckVariable
+	vars      map[string]any
+}
+
+// Scope adds the check's variables to vars, which it leaves as it is. A
+// variable is evaluated when an expression first reads it, and once: the
+// others get the same value, or the same error. It has a cost limit and a
+// time limit of its own, and its time also counts for the expression that
+// waits for it.
+func (e *Engine) Scope(ctx context.Context, kind Kind, variables []kur8iov1alpha1.CheckVariable,
+	vars map[string]any) *Scope {
+	s := &Scope{engine: e, kind: kind, variables: variables, vars: vars}
+	if len(variables) == 0 {
+		return s
+	}
+	s.vars = maps.Clone(vars)
+	for i, v := range variables {
+		s.vars[variablePrefix+string(v.Name)] = sync.OnceValue(func() ref.Val {
+			val, err := e.eval(ctx, kind, variables[:i], string(v.Expression), s.vars)
+			if err != nil {
+				return types.WrapErr(fmt.Errorf("variable %s: %w", v.Name, err))
+			}
+			return val
+		})
+	}
+	return s
+}
+
+// EvalBool is Engine.EvalBool with the scope's variables.
+func (s *Scope) EvalBool(ctx context.Context, expr string) (bool, error) {
+	return s.engine.evalBool(ctx, s.kind, s.variables, expr, s.vars)
+}
+
+// EvalEvidence is Engine.EvalEvidence with the scope's variables.
+func (s *Scope) EvalEvidence(ctx context.Context, expr string) (string, error) {
+	return s.engine.evalEvidence(ctx, s.kind, s.variables, expr, s.vars)
+}
+
+func (e *Engine) eval(ctx context.Context, kind Kind, variables []kur8iov1alpha1.CheckVariable, expr string,
+	vars map[string]any) (ref.Val, error) {
+	prg, err := e.program(kind, variables, expr)
 	if err != nil {
 		return nil, err
 	}
@@ -269,8 +344,65 @@ func (k Kind) label() string {
 	return "unknown"
 }
 
-func (e *Engine) program(kind Kind, expr string) (cel.Program, error) {
-	key := cacheKey{kind, expr}
+// variablePrefix is what the name of a check's variable starts with in an
+// expression.
+const variablePrefix = "variables."
+
+// env is the environment for kind with the check's variables, each of the
+// type that its expression has.
+func (e *Engine) env(kind Kind, variables []kur8iov1alpha1.CheckVariable) (*cel.Env, error) {
+	env, ok := e.envs[kind]
+	if !ok {
+		return nil, fmt.Errorf("unknown expression kind %d", int(kind))
+	}
+	if len(variables) == 0 {
+		return env, nil
+	}
+	key := cacheKey{kind: kind, variables: joined(variables)}
+	e.mu.Lock()
+	scoped, ok := e.scoped[key]
+	e.mu.Unlock()
+	if ok {
+		return scoped, nil
+	}
+
+	options := make([]cel.EnvOption, 0, len(variables))
+	for i, v := range variables {
+		before, err := e.env(kind, variables[:i])
+		if err != nil {
+			return nil, err
+		}
+		ast, iss := before.Compile(string(v.Expression))
+		if iss.Err() != nil {
+			return nil, fmt.Errorf("compiling variable %s: %w", v.Name, iss.Err())
+		}
+		options = append(options, cel.Variable(variablePrefix+string(v.Name), ast.OutputType()))
+	}
+	scoped, err := env.Extend(options...)
+	if err != nil {
+		return nil, fmt.Errorf("building %s environment: %w", kind, err)
+	}
+	e.mu.Lock()
+	if len(e.scoped) >= maxScoped {
+		clear(e.scoped)
+	}
+	e.scoped[key] = scoped
+	e.mu.Unlock()
+	return scoped, nil
+}
+
+// joined is one text for the variables: different ones never give the same,
+// because a name has no NUL and each length is there.
+func joined(variables []kur8iov1alpha1.CheckVariable) string {
+	var b strings.Builder
+	for _, v := range variables {
+		fmt.Fprintf(&b, "%s\x00%d\x00%s", v.Name, len(v.Expression), v.Expression)
+	}
+	return b.String()
+}
+
+func (e *Engine) program(kind Kind, variables []kur8iov1alpha1.CheckVariable, expr string) (cel.Program, error) {
+	key := cacheKey{kind: kind, variables: joined(variables), expr: expr}
 	e.mu.Lock()
 	prg, ok := e.cache[key]
 	e.mu.Unlock()
@@ -278,15 +410,15 @@ func (e *Engine) program(kind Kind, expr string) (cel.Program, error) {
 		return prg, nil
 	}
 
-	env, ok := e.envs[kind]
-	if !ok {
-		return nil, fmt.Errorf("unknown expression kind %d", int(kind))
+	env, err := e.env(kind, variables)
+	if err != nil {
+		return nil, err
 	}
 	ast, iss := env.Compile(expr)
 	if iss.Err() != nil {
 		return nil, fmt.Errorf("compiling %s expression: %w", kind, iss.Err())
 	}
-	prg, err := env.Program(ast,
+	prg, err = env.Program(ast,
 		cel.CostLimit(e.costLimit),
 		cel.InterruptCheckFrequency(100),
 	)

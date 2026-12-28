@@ -141,40 +141,33 @@ spec:
       infraNamespaces: true
       related:
         - {name: budgets, apiVersion: policy/v1, kind: PodDisruptionBudget, infraNamespaces: true}
-  # Of two budgets that overlap the narrower one is reported, or the last by
-  # name.
-  faultWhen: >-
-    (has(object.status.conditions) && object.status.conditions.exists(c,
-    c.type == 'DisruptionAllowed' && c.reason == 'SyncFailed')) ||
-    (has(object.status.expectedPods) && object.status.expectedPods > 0 &&
-    has(object.spec.selector) && !has(object.spec.selector.matchExpressions) &&
-    related.budgets.exists(o, o.metadata.uid != object.metadata.uid && o.metadata.namespace == object.metadata.namespace &&
-    has(o.spec.selector) && !has(o.spec.selector.matchExpressions) &&
-    (has(o.spec.selector.matchLabels) ? o.spec.selector.matchLabels : {}).all(k,
-    has(object.spec.selector.matchLabels) && k in object.spec.selector.matchLabels &&
-    object.spec.selector.matchLabels[k] == o.spec.selector.matchLabels[k]) &&
-    (size((has(o.spec.selector.matchLabels) ? o.spec.selector.matchLabels : {})) <
-    size((has(object.spec.selector.matchLabels) ? object.spec.selector.matchLabels : {})) ||
-    o.metadata.name < object.metadata.name)))
-  evidence:
-    - name: cannot-count
+  variables:
+    - name: syncFailed
       expression: >-
-        has(object.status.conditions) ? object.status.conditions.filter(c, c.type == 'DisruptionAllowed' &&
-        c.reason == 'SyncFailed').map(c, c.message).join('') : ''
-    - name: same-pods-as
+        has(object.status.conditions) ?
+        object.status.conditions.filter(c, c.type == 'DisruptionAllowed' && c.reason == 'SyncFailed') : []
+    - name: labels
+      expression: >-
+        has(object.spec.selector) && has(object.spec.selector.matchLabels) ? object.spec.selector.matchLabels : {}
+    # The budgets that select all the pods of this one. Of two that overlap
+    # the narrower one is reported, or the last by name.
+    - name: overlaps
       expression: >-
         has(object.spec.selector) && !has(object.spec.selector.matchExpressions) ?
         related.budgets.filter(o, o.metadata.uid != object.metadata.uid && o.metadata.namespace == object.metadata.namespace &&
         has(o.spec.selector) && !has(o.spec.selector.matchExpressions) &&
-        (has(o.spec.selector.matchLabels) ? o.spec.selector.matchLabels : {}).all(k,
-        has(object.spec.selector.matchLabels) && k in object.spec.selector.matchLabels &&
-        object.spec.selector.matchLabels[k] == o.spec.selector.matchLabels[k]) &&
-        (size((has(o.spec.selector.matchLabels) ? o.spec.selector.matchLabels : {})) <
-        size((has(object.spec.selector.matchLabels) ? object.spec.selector.matchLabels : {})) ||
-        o.metadata.name < object.metadata.name))
-        .map(o, o.metadata.name).join(', ') : ''
+        [has(o.spec.selector.matchLabels) ? o.spec.selector.matchLabels : {}].exists(labels,
+        labels.all(k, k in variables.labels && variables.labels[k] == labels[k]) &&
+        (size(labels) < size(variables.labels) || o.metadata.name < object.metadata.name))) : []
+  faultWhen: >-
+    size(variables.syncFailed) > 0 ||
+    (has(object.status.expectedPods) && object.status.expectedPods > 0 && size(variables.overlaps) > 0)
+  evidence:
+    - name: cannot-count
+      expression: variables.syncFailed.map(c, c.message).join('')
+    - name: same-pods-as
+      expression: variables.overlaps.map(o, o.metadata.name).join(', ')
     - name: proposed
       expression: >-
-        has(object.status.conditions) && object.status.conditions.exists(c,
-        c.type == 'DisruptionAllowed' && c.reason == 'SyncFailed') ?
+        size(variables.syncFailed) > 0 ?
         'use minAvailable with a number, or delete the budget' : 'keep one of the budgets'

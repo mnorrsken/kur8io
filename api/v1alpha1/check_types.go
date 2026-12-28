@@ -590,6 +590,23 @@ type NodeSource struct {
 	Timeout metav1.Duration `json:"timeout,omitzero"`
 }
 
+// VariableName is the name of a variable of a Check, a CEL identifier.
+// +kubebuilder:validation:Pattern=`^[a-zA-Z][a-zA-Z0-9]*$`
+// +kubebuilder:validation:MaxLength=63
+type VariableName string
+
+// CheckVariable gives a name to a value that the check's expressions share.
+type CheckVariable struct {
+	// name of the variable: another expression reads it as variables.<name>.
+	// +required
+	Name VariableName `json:"name"`
+
+	// expression returns the value, of any type. It sees what the check's
+	// faultWhen sees, and the variables before it in the list.
+	// +required
+	Expression CELExpression `json:"expression"`
+}
+
 // EvidenceRule extracts one value into an incident's evidence.
 type EvidenceRule struct {
 	// name of the evidence entry.
@@ -633,6 +650,16 @@ type CheckSpec struct {
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('0s') && duration(self) <= duration('1h')",message="for must be between 0s and 1h"
 	For metav1.Duration `json:"for,omitzero"`
+
+	// variables are values that faultWhen, nodeName and evidence share, read
+	// as variables.<name>. One is worked out when an expression first reads
+	// it, and once per target and run. An error in it is an error in the
+	// expression that reads it.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=16
+	Variables []CheckVariable `json:"variables,omitempty"`
 
 	// faultWhen is true when the fault is present. For a Kubernetes source it
 	// sees `object`, the API object, `now`, `nodeNames`, the names of the

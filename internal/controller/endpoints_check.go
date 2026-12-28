@@ -97,11 +97,11 @@ func (r *CheckReconciler) runEndpoints(ctx context.Context, chk *kur8iov1alpha1.
 	errCount := 0
 	for i := range eps {
 		o := incident.Observation{Target: eps[i].target, NodeName: eps[i].node}
-		vars := map[string]any{varResult: results[i]}
-		o.Fault, o.Err = r.Engine.EvalBool(ctx, engine.KindCheckEndpoints, string(chk.Spec.FaultWhen), vars)
+		scope := r.Engine.Scope(ctx, engine.KindCheckEndpoints, chk.Spec.Variables, map[string]any{varResult: results[i]})
+		o.Fault, o.Err = scope.EvalBool(ctx, string(chk.Spec.FaultWhen))
 		if o.Err == nil && o.Fault {
 			for _, ev := range chk.Spec.Evidence {
-				val, err := r.Engine.EvalEvidence(ctx, engine.KindCheckEndpoints, string(ev.Expression), vars)
+				val, err := scope.EvalEvidence(ctx, string(ev.Expression))
 				if err != nil {
 					val = engine.Truncate("<error: " + err.Error() + ">")
 				}

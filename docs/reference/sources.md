@@ -257,6 +257,7 @@ faultWhen: "!result.ok"
 | `infraNamespaces` | list of strings | the infrastructure namespaces |
 | `related` | map | a list of objects for each name in the source's related; a kind that the cluster does not have is missing, so test with 'name' in related |
 | `involved` | map | with getInvolvedObject the object the Event is about, empty when it is gone |
+| `variables` | map | the check's own spec.variables, each as variables.\<name> |
 
 **Check faultWhen and evidence, with aggregate, for `Kubernetes`**
 
@@ -264,6 +265,7 @@ faultWhen: "!result.ok"
 | --- | --- | --- |
 | `objects` | list of maps | all objects, or those that aggregate.where is true for |
 | `now` | timestamp | when the check runs |
+| `variables` | map | the check's own spec.variables, each as variables.\<name> |
 
 **Check faultWhen and evidence, for `Node`, `Plugin`**
 
@@ -272,12 +274,14 @@ faultWhen: "!result.ok"
 | `result` | map | what the source or the probe found |
 | `node` | map | the Node object; with a plugin of scope Cluster only metadata.name |
 | `maintenanceNodes` | list of strings | the nodes in maintenance |
+| `variables` | map | the check's own spec.variables, each as variables.\<name> |
 
 **Check faultWhen and evidence, for `Endpoints`, `Admission`, `NetworkPolicy`, `Webhooks`**
 
 | Name | Type | Meaning |
 | --- | --- | --- |
 | `result` | map | what the source or the probe found |
+| `variables` | map | the check's own spec.variables, each as variables.\<name> |
 
 **Runbook diagnosis.when**
 

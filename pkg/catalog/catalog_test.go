@@ -371,6 +371,9 @@ func TestBuiltInRulesUseKnownResults(t *testing.T) {
 				key = string(p.Plugin) + " " + string(p.Probe)
 			}
 			text := string(c.Spec.FaultWhen)
+			for _, v := range c.Spec.Variables {
+				text += "\n" + string(v.Expression)
+			}
 			for _, e := range c.Spec.Evidence {
 				text += "\n" + string(e.Expression)
 			}

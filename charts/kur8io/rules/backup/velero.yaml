@@ -34,28 +34,30 @@ spec:
       optional: true
       related:
         - {name: backups, apiVersion: velero.io/v1, kind: Backup}
+  variables:
+    # The schedule's backups that are over.
+    - name: runs
+      expression: >-
+        'backups' in related ? related.backups.filter(r, r.metadata.namespace == object.metadata.namespace &&
+        has(r.metadata.labels) && 'velero.io/schedule-name' in r.metadata.labels &&
+        r.metadata.labels['velero.io/schedule-name'] == object.metadata.name && has(r.status) && has(r.status.phase) &&
+        r.status.phase in ['Completed', 'PartiallyFailed', 'Failed', 'FailedValidation']) : []
+    - name: newest
+      expression: variables.runs.map(r, string(r.metadata.creationTimestamp)).max()
+    - name: failed
+      expression: >-
+        variables.runs.filter(r, string(r.metadata.creationTimestamp) == variables.newest && r.status.phase != 'Completed')
   faultWhen: >-
     !has(object.metadata.deletionTimestamp) && !(has(object.spec.paused) && object.spec.paused) &&
     ((has(object.status) && has(object.status.phase) && object.status.phase == 'FailedValidation') ||
-    ('backups' in related && [related.backups.filter(r, r.metadata.namespace == object.metadata.namespace &&
-    has(r.metadata.labels) && 'velero.io/schedule-name' in r.metadata.labels &&
-    r.metadata.labels['velero.io/schedule-name'] == object.metadata.name && has(r.status) && has(r.status.phase) &&
-    r.status.phase in ['Completed', 'PartiallyFailed', 'Failed', 'FailedValidation'])].exists(runs, size(runs) > 0 &&
-    [runs.map(r, string(r.metadata.creationTimestamp)).max()].exists(newest, runs.exists(r,
-    string(r.metadata.creationTimestamp) == newest && r.status.phase != 'Completed')))))
+    size(variables.failed) > 0)
   evidence:
     - name: failed
       expression: >-
-        'backups' in related ? [related.backups.filter(r, r.metadata.namespace == object.metadata.namespace &&
-        has(r.metadata.labels) && 'velero.io/schedule-name' in r.metadata.labels &&
-        r.metadata.labels['velero.io/schedule-name'] == object.metadata.name && has(r.status) && has(r.status.phase) &&
-        r.status.phase in ['Completed', 'PartiallyFailed', 'Failed', 'FailedValidation'])].map(runs, size(runs) == 0 ? '' :
-        [runs.map(r, string(r.metadata.creationTimestamp)).max()].map(newest, runs.filter(r,
-        string(r.metadata.creationTimestamp) == newest && r.status.phase != 'Completed')
-        .map(r, r.metadata.name + ' ' + r.status.phase +
+        variables.failed.map(r, r.metadata.name + ' ' + r.status.phase +
         (has(r.status.failureReason) ? ': ' + r.status.failureReason : '') +
         (has(r.status.validationErrors) ? ': ' + r.status.validationErrors.join(', ') : '') +
-        (has(r.status.errors) ? ' (' + string(r.status.errors) + ' errors)' : '')).join('; '))[0])[0] : ''
+        (has(r.status.errors) ? ' (' + string(r.status.errors) + ' errors)' : '')).join('; ')
     - name: refused
       expression: >-
         has(object.status) && has(object.status.validationErrors) ? object.status.validationErrors.join(', ') : ''
@@ -77,30 +79,38 @@ spec:
       optional: true
       related:
         - {name: backups, apiVersion: velero.io/v1, kind: Backup}
-  # A day of the month from 29 on is not in every month.
+  variables:
+    - name: schedule
+      expression: string(object.spec.schedule)
+    - name: fields
+      expression: variables.schedule.split(' ').filter(f, f != '' && !f.contains('='))
+    # How old the last good backup may be; 0 when that is not known. A day of
+    # the month from 29 on is not in every month.
+    - name: limit
+      expression: >-
+        variables.schedule.startsWith('@monthly') ? duration('792h') :
+        variables.schedule.startsWith('@weekly') ? duration('192h') :
+        ['@daily', '@midnight', '@hourly'].exists(p, variables.schedule.startsWith(p)) ? duration('36h') :
+        size(variables.fields) != 5 || !(variables.fields[3] in ['*', '?']) ||
+        variables.fields[2].matches('29|3[01]') ? duration('0s') :
+        !(variables.fields[2] in ['*', '?']) ? duration('792h') :
+        !(variables.fields[4] in ['*', '?']) ? duration('192h') : duration('36h')
+    - name: good
+      expression: >-
+        'backups' in related ? related.backups.filter(r, r.metadata.namespace == object.metadata.namespace &&
+        has(r.metadata.labels) && 'velero.io/schedule-name' in r.metadata.labels &&
+        r.metadata.labels['velero.io/schedule-name'] == object.metadata.name && has(r.status) && has(r.status.phase) &&
+        r.status.phase == 'Completed') : []
   faultWhen: >-
     !has(object.metadata.deletionTimestamp) && !(has(object.spec.paused) && object.spec.paused) && 'backups' in related &&
-    [object.spec.schedule].map(s, s.startsWith('@monthly') ? duration('792h') : s.startsWith('@weekly') ? duration('192h') :
-    ['@daily', '@midnight', '@hourly'].exists(p, s.startsWith(p)) ? duration('36h') :
-    [s.split(' ').filter(f, f != '' && !f.contains('='))].map(f, size(f) != 5 || !(f[3] in ['*', '?']) ||
-    f[2].matches('29|3[01]') ? duration('0s') : !(f[2] in ['*', '?']) ? duration('792h') :
-    !(f[4] in ['*', '?']) ? duration('192h') : duration('36h'))[0]).exists(limit, limit > duration('0s') &&
-    now - timestamp(object.metadata.creationTimestamp) > limit &&
-    !related.backups.exists(r, r.metadata.namespace == object.metadata.namespace &&
-    now - timestamp(r.metadata.creationTimestamp) < limit &&
-    has(r.metadata.labels) && 'velero.io/schedule-name' in r.metadata.labels &&
-    r.metadata.labels['velero.io/schedule-name'] == object.metadata.name &&
-    has(r.status) && has(r.status.phase) && r.status.phase == 'Completed'))
+    variables.limit > duration('0s') && now - timestamp(object.metadata.creationTimestamp) > variables.limit &&
+    !variables.good.exists(r, now - timestamp(r.metadata.creationTimestamp) < variables.limit)
   evidence:
     - name: schedule
       expression: object.spec.schedule
     - name: last-good-backup
       expression: >-
-        [related.backups.filter(r, r.metadata.namespace == object.metadata.namespace &&
-        has(r.metadata.labels) && 'velero.io/schedule-name' in r.metadata.labels &&
-        r.metadata.labels['velero.io/schedule-name'] == object.metadata.name &&
-        has(r.status) && has(r.status.phase) && r.status.phase == 'Completed')
-        .map(r, string(r.metadata.creationTimestamp))].map(l, size(l) > 0 ? l.max() : 'none in the history')[0]
+        size(variables.good) > 0 ? variables.good.map(r, string(r.metadata.creationTimestamp)).max() : 'none in the history'
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
 kind: Check

@@ -376,7 +376,8 @@ func (r *Runner) judge(ctx context.Context, c *kur8iov1alpha1.Check, items []inc
 				continue
 			}
 		}
-		if o.Fault, err = r.Engine.EvalBool(ctx, engine.KindCheckNode, string(c.Spec.FaultWhen), vars); err != nil {
+		scope := r.Engine.Scope(ctx, engine.KindCheckNode, c.Spec.Variables, vars)
+		if o.Fault, err = scope.EvalBool(ctx, string(c.Spec.FaultWhen)); err != nil {
 			if res["ok"] == false {
 				err = fmt.Errorf("%w (the probe failed: %v)", err, res["error"])
 			}
@@ -385,7 +386,7 @@ func (r *Runner) judge(ctx context.Context, c *kur8iov1alpha1.Check, items []inc
 		if o.Fault {
 			fault = true
 			for _, ev := range c.Spec.Evidence {
-				val, err := r.Engine.EvalEvidence(ctx, engine.KindCheckNode, string(ev.Expression), vars)
+				val, err := scope.EvalEvidence(ctx, string(ev.Expression))
 				if err != nil {
 					val = engine.Truncate("<error: " + err.Error() + ">")
 				}

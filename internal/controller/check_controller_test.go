@@ -246,9 +246,10 @@ var _ = Describe("Check Controller", func() {
 						Probe: kur8iov1alpha1.EndpointProbeDNS, DNSNames: []string{"kubernetes.default.svc.cluster.local."}},
 				},
 				Interval:  dur(30 * time.Second),
-				FaultWhen: "result.reachable && !result.lookups[0].answered",
+				Variables: []kur8iov1alpha1.CheckVariable{{Name: "first", Expression: "result.lookups[0]"}, {Name: "on", Expression: "result.node"}},
+				FaultWhen: "result.reachable && !variables.first.answered",
 				Evidence: []kur8iov1alpha1.EvidenceRule{
-					{Name: "node", Expression: "result.node"},
+					{Name: "node", Expression: "variables.on"},
 					{Name: keyEndpoint, Expression: "result.address"},
 				},
 			},
@@ -513,6 +514,68 @@ var _ = Describe("Check Controller", func() {
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(&inc), &inc)).To(Succeed())
 			return inc.Status.FaultPresent
 		}).Should(BeFalse())
+	})
+
+	It("shares variables between faultWhen, nodeName and evidence, one value for each object", func() {
+		ns := &corev1.Namespace{Name: "check-variables"}
+		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
+		for name, state := range map[string]string{"a": stateBad, "b": stateGood, "c": stateBad} {
+			Expect(k8sClient.Create(ctx, &corev1.ConfigMap{Name: name, Namespace: ns.Name,
+				Data: map[string]string{stateKey: state}})).To(Succeed())
+		}
+		c := &kur8iov1alpha1.Check{
+			Name: "with-variables",
+			Spec: kur8iov1alpha1.CheckSpec{
+				Domain: testDomain,
+				Source: kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourceKubernetes,
+					Kubernetes: &kur8iov1alpha1.KubernetesSource{APIVersion: "v1", Kind: kindCM, Namespace: ns.Name,
+						FieldSelector: "metadata.name!=kube-root-ca.crt", NodeName: "'node-' + variables.id"}},
+				Variables: []kur8iov1alpha1.CheckVariable{
+					{Name: "id", Expression: "object.metadata.name"},
+					{Name: "faulty", Expression: "[variables.id].filter(n, object.data.state == 'bad')"},
+				},
+				FaultWhen: "size(variables.faulty) > 0",
+				Evidence:  []kur8iov1alpha1.EvidenceRule{{Name: "names", Expression: "variables.faulty.join(', ')"}},
+			},
+		}
+		Expect(k8sClient.Create(ctx, c)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, c)
+		DeferCleanup(func() {
+			Expect(k8sClient.DeleteAllOf(ctx, &kur8iov1alpha1.Incident{},
+				client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
+		})
+		reconcileCheck(c.Name)
+		Expect(getCheck(c.Name).Status.LastResult).To(Equal(kur8iov1alpha1.CheckFault))
+		var list kur8iov1alpha1.IncidentList
+		Eventually(func() map[string]string {
+			Expect(k8sClient.List(ctx, &list, client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
+			got := map[string]string{}
+			for _, inc := range list.Items {
+				got[inc.Spec.Target.Name] = inc.Spec.NodeName + " " + inc.Status.Evidence[0].Value
+			}
+			return got
+		}).Should(Equal(map[string]string{"a": "node-a a", "c": "node-c c"}))
+
+		By("an error in a variable is an error of the check, not a pass")
+		c = getCheck(c.Name)
+		c.Spec.Variables[1].Expression = "[object.data.nope]"
+		Expect(k8sClient.Update(ctx, c)).To(Succeed())
+		clk.SetTime(clk.Now().Add(10 * time.Minute))
+		reconcileCheck(c.Name)
+		Expect(getCheck(c.Name).Status.LastResult).To(Equal(kur8iov1alpha1.CheckError))
+
+		By("a variable that reads a later one is reported by its name")
+		c = getCheck(c.Name)
+		c.Spec.Variables[0].Expression = "size(variables.faulty)"
+		Expect(k8sClient.Update(ctx, c)).To(Succeed())
+		reconcileCheck(c.Name)
+		Expect(ready(getCheck(c.Name).Status.Conditions).Message).To(And(ContainSubstring("variable id"),
+			ContainSubstring("undeclared reference to 'variables'")))
+
+		By("a name must be one that CEL can read")
+		c = getCheck(c.Name)
+		c.Spec.Variables[0].Name = "not-a-name"
+		Expect(k8sClient.Update(ctx, c)).NotTo(Succeed())
 	})
 
 	It("aggregates only the objects that where keeps", func() {

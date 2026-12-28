@@ -8,7 +8,7 @@
 # scheduling gates, are left out.
 #
 # One incident for all such pods, not one per pod: the check aggregates
-# (faultWhen sees `objects`, every Pending pod) and its target is the
+# (faultWhen sees `objects`, those pods) and its target is the
 # scheduler's Lease. Detect only: the no-leader rule restarts a scheduler
 # that lost its Lease; one that holds it and still schedules nothing needs a
 # human. The incident is Undiagnosed with the number of pods and their
@@ -36,26 +36,16 @@ spec:
         kind: Lease
         namespace: kube-system
         name: kube-scheduler
-  faultWhen: >-
-    objects.exists(p, !has(p.spec.nodeName) &&
-      (!has(p.spec.schedulerName) || p.spec.schedulerName == 'default-scheduler') &&
-      !has(p.spec.schedulingGates) && !has(p.metadata.deletionTimestamp) &&
-      !(has(p.status.conditions) && p.status.conditions.exists(c, c.type == 'PodScheduled')) &&
-      now - timestamp(p.metadata.creationTimestamp) > duration('2m'))
+        where: >-
+          !has(object.spec.nodeName) &&
+          (!has(object.spec.schedulerName) || object.spec.schedulerName == 'default-scheduler') &&
+          !has(object.spec.schedulingGates) && !has(object.metadata.deletionTimestamp) &&
+          !(has(object.status.conditions) && object.status.conditions.exists(c, c.type == 'PodScheduled')) &&
+          now - timestamp(object.metadata.creationTimestamp) > duration('2m')
+  faultWhen: objects.size() > 0
   evidence:
     - name: pods
-      expression: >-
-        string(objects.filter(p, !has(p.spec.nodeName) &&
-          (!has(p.spec.schedulerName) || p.spec.schedulerName == 'default-scheduler') &&
-          !has(p.spec.schedulingGates) && !has(p.metadata.deletionTimestamp) &&
-          !(has(p.status.conditions) && p.status.conditions.exists(c, c.type == 'PodScheduled')) &&
-          now - timestamp(p.metadata.creationTimestamp) > duration('2m')).size())
+      expression: string(objects.size())
     - name: names
       # Cut to the evidence limit.
-      expression: >-
-        objects.filter(p, !has(p.spec.nodeName) &&
-          (!has(p.spec.schedulerName) || p.spec.schedulerName == 'default-scheduler') &&
-          !has(p.spec.schedulingGates) && !has(p.metadata.deletionTimestamp) &&
-          !(has(p.status.conditions) && p.status.conditions.exists(c, c.type == 'PodScheduled')) &&
-          now - timestamp(p.metadata.creationTimestamp) > duration('2m'))
-        .map(p, p.metadata.namespace + '/' + p.metadata.name).join(', ')
+      expression: objects.map(p, p.metadata.namespace + '/' + p.metadata.name).join(', ')

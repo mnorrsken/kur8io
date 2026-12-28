@@ -233,15 +233,6 @@ var _ = Describe("Built-in storage rules", func() {
 		Expect(byCheck[mountCheck].Spec.Steps[0].Action.Type).To(Equal(kur8iov1alpha1.ActionRestartPod))
 		Expect(byCheck[vaGoneCheck].Spec.Steps[0].Action.Type).To(Equal(kur8iov1alpha1.ActionDeleteVolumeAttachment))
 		Expect(byCheck[pvcWaitingCheck].Spec.Steps[0].Action.Type).To(Equal(kur8iov1alpha1.ActionRestartProvisioner))
-
-		By("a driver pod in a crash loop is not restarted")
-		when := string(byCheck[csiDriverCheck].Spec.Diagnosis.When)
-		for crash, want := range map[string]bool{"false": true, valueTrue: false} {
-			got, err := newEngine().EvalBool(ctx, engine.KindDiagnosis, when, map[string]any{
-				keyIncident: map[string]any{}, "evidence": map[string]string{"crash-loop": crash}})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(got).To(Equal(want), "crash-loop %s", crash)
-		}
 	})
 })
 

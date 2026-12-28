@@ -91,6 +91,7 @@ kubectl get remediations.kur8io.nlforge.se
 | `severity` | `warning` | How bad the fault is: `critical`, `warning` or `info`, see [the README](../README.md#read-an-incident). For humans only: it does not change what Kuratio may do |
 | `source` | **required** | Where to look: [sources](reference/sources.md) |
 | `faultWhen` | **required** | An expression that is true when there is a fault |
+| `variables` | - | Up to 16 values that the expressions share, each with `name` and `expression` |
 | `interval` | `30s` | Time between two runs, 5s to 24h |
 | `for` | `0s` | How long the fault must last before anything is done, at most 1h |
 | `evidence` | - | Up to 16 values to keep in the incident, each with `name` and `expression` |
@@ -108,6 +109,25 @@ depends on the [source](reference/sources.md#variables).
 - An expression that starts with `!` or has `: ` in it needs quotes in YAML.
 - One evaluation may take 100 ms and must stay below a cost limit. For a list of many
   objects use `aggregate.where` to pick the ones that count, and then only count them.
+
+**Variables** are for what `faultWhen` and the evidence both need, so that it is written once:
+
+```yaml
+variables:
+  - name: broken
+    expression: object.status.replicas.filter(r, r.state != 'running')
+faultWhen: size(variables.broken) > 0
+evidence:
+  - name: broken
+    expression: variables.broken.map(r, r.name).join(', ')
+```
+
+- One can read those before it in the list. Its name has only letters and digits.
+- It is worked out when an expression first reads it, so `has(...) && variables.x` is safe.
+- An error in it is an error in the expression that reads it. The limits above hold for each
+  variable, and its time also counts for the expression that waits for it.
+- `aggregate.where` cannot read them. To pick objects in a check with `aggregate`, use
+  `where` and no variable.
 
 **One incident for each object.** A check of source `Kubernetes` looks at each object by
 itself, and each faulty one gets its own incident. With `aggregate` it looks at all of

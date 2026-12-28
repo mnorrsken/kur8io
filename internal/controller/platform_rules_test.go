@@ -74,14 +74,15 @@ var _ = Describe("The platform rules", func() {
 		Expect(i).To(BeNumerically(">=", 0), name)
 		vars := map[string]any{keyObject: decode(doc), keyRelated: decode(related), keyNow: testT0, keyNodeNames: []string{"n1"},
 			keyCordoned: []string{}, keyInfra: []string{"infra-ns"}, keyInvolved: map[string]any{}}
-		fault, err := newEngine().EvalBool(ctx, engine.KindCheckKubernetes, string(checks[i].Spec.FaultWhen), vars)
+		scope := newEngine().Scope(ctx, engine.KindCheckKubernetes, checks[i].Spec.Variables, vars)
+		fault, err := scope.EvalBool(ctx, string(checks[i].Spec.FaultWhen))
 		Expect(err).NotTo(HaveOccurred())
 		if !fault {
 			return nil
 		}
 		out := map[string]string{}
 		for _, ev := range checks[i].Spec.Evidence {
-			out[string(ev.Name)], err = newEngine().EvalEvidence(ctx, engine.KindCheckKubernetes, string(ev.Expression), vars)
+			out[string(ev.Name)], err = scope.EvalEvidence(ctx, string(ev.Expression))
 			Expect(err).NotTo(HaveOccurred(), "evidence %s", ev.Name)
 		}
 		return out

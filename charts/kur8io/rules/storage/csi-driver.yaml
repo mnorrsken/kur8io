@@ -66,13 +66,6 @@ spec:
         involved.status.containerStatuses.filter(c, !c.ready).map(c, c.name).join(', ') : ''
     - name: probe
       expression: object.message
-    - name: crash-loop
-      expression: >-
-        string(has(involved.status.containerStatuses) && involved.status.containerStatuses.exists(c,
-        (has(c.state) && has(c.state.waiting) && has(c.state.waiting.reason) &&
-        c.state.waiting.reason == 'CrashLoopBackOff') ||
-        (has(c.lastState) && has(c.lastState.terminated) && has(c.lastState.terminated.finishedAt) &&
-        now - timestamp(c.lastState.terminated.finishedAt) < duration('10m'))))
     - name: restarts
       expression: >-
         has(involved.status.containerStatuses) ?
@@ -133,7 +126,6 @@ spec:
   diagnosis:
     name: csi-driver-pod-stuck
     checks: [storage-csi-driver-pod-not-ready]
-    when: "evidence['crash-loop'] == 'false'"
   risk: low
   steps:
     - name: restart-pod

@@ -243,16 +243,23 @@ func validateCheck(e *engine.Engine, spec *kur8iov1alpha1.CheckSpec) []string {
 			problems = append(problems, problemf("source.kubernetes.fieldSelector: %v", err))
 		}
 	}
-	if err := e.Compile(kind, string(spec.FaultWhen)); err != nil {
+	vars := spec.Variables
+	for i, v := range vars {
+		if err := e.CompileWith(kind, vars[:i], string(v.Expression)); err != nil {
+			// The others cannot compile without it.
+			return append(problems, problemf("variable %s: %v", v.Name, err))
+		}
+	}
+	if err := e.CompileWith(kind, vars, string(spec.FaultWhen)); err != nil {
 		problems = append(problems, problemf("faultWhen: %v", err))
 	}
 	for _, ev := range spec.Evidence {
-		if err := e.Compile(kind, string(ev.Expression)); err != nil {
+		if err := e.CompileWith(kind, vars, string(ev.Expression)); err != nil {
 			problems = append(problems, problemf("evidence %s: %v", ev.Name, err))
 		}
 	}
 	if k := spec.Source.Kubernetes; k != nil && k.NodeName != "" {
-		if err := e.Compile(kind, string(k.NodeName)); err != nil {
+		if err := e.CompileWith(kind, vars, string(k.NodeName)); err != nil {
 			problems = append(problems, problemf("source.kubernetes.nodeName: %v", err))
 		}
 	}
@@ -624,12 +631,13 @@ func mergeByTarget(obs []incident.Observation) []incident.Observation {
 // evidence rules, into o.
 func judge(ctx context.Context, e *engine.Engine, chk *kur8iov1alpha1.Check, kind engine.Kind,
 	vars map[string]any, o *incident.Observation) {
-	o.Fault, o.Err = e.EvalBool(ctx, kind, string(chk.Spec.FaultWhen), vars)
+	scope := e.Scope(ctx, kind, chk.Spec.Variables, vars)
+	o.Fault, o.Err = scope.EvalBool(ctx, string(chk.Spec.FaultWhen))
 	if o.Err != nil || !o.Fault {
 		return
 	}
 	if k := chk.Spec.Source.Kubernetes; k != nil && k.NodeName != "" {
-		name, err := e.EvalEvidence(ctx, kind, string(k.NodeName), vars)
+		name, err := scope.EvalEvidence(ctx, string(k.NodeName))
 		if err != nil {
 			o.Err = fmt.Errorf("nodeName: %w", err)
 			return
@@ -637,7 +645,7 @@ func judge(ctx context.Context, e *engine.Engine, chk *kur8iov1alpha1.Check, kin
 		o.NodeName = name
 	}
 	for _, ev := range chk.Spec.Evidence {
-		val, err := e.EvalEvidence(ctx, kind, string(ev.Expression), vars)
+		val, err := scope.EvalEvidence(ctx, string(ev.Expression))
 		if err != nil {
 			val = engine.Truncate("<error: " + err.Error() + ">")
 		}

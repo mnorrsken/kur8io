@@ -66,30 +66,8 @@ spec:
       nodeName: "''"
       related:
         - {name: budgets, apiVersion: policy/v1, kind: PodDisruptionBudget}
-  # A pod that is not ready may go while enough others are healthy, or when
-  # its budget says so.
-  faultWhen: >-
-    object.spec.nodeName in cordonedNodes && !has(object.metadata.deletionTimestamp) &&
-    !(has(object.metadata.ownerReferences) &&
-    object.metadata.ownerReferences.exists(o, o.kind in ['DaemonSet', 'Node'])) &&
-    [related.budgets.filter(b,
-    b.metadata.namespace == object.metadata.namespace && has(b.spec.selector) &&
-    (!has(b.spec.selector.matchLabels) || b.spec.selector.matchLabels.all(k,
-    has(object.metadata.labels) && k in object.metadata.labels &&
-    object.metadata.labels[k] == b.spec.selector.matchLabels[k])) &&
-    (!has(b.spec.selector.matchExpressions) || b.spec.selector.matchExpressions.all(e,
-    e.operator in ['NotIn', 'DoesNotExist'] ?
-    !(has(object.metadata.labels) && e.key in object.metadata.labels &&
-    (e.operator == 'DoesNotExist' || object.metadata.labels[e.key] in e.values)) :
-    has(object.metadata.labels) && e.key in object.metadata.labels &&
-    (e.operator == 'Exists' || object.metadata.labels[e.key] in e.values))))].exists(bs, size(bs) > 1 ||
-    bs.exists(b, b.status.disruptionsAllowed == 0 && !(has(object.status.conditions) &&
-    object.status.conditions.exists(c, c.type == 'Ready' && c.status != 'True') &&
-    (has(b.spec.unhealthyPodEvictionPolicy) && b.spec.unhealthyPodEvictionPolicy == 'AlwaysAllow' ||
-    b.status.desiredHealthy > 0 && b.status.currentHealthy >= b.status.desiredHealthy))))
-  evidence:
-    - name: node
-      expression: object.spec.nodeName
+  variables:
+    # The budgets that select the pod.
     - name: budgets
       expression: >-
         related.budgets.filter(b,
@@ -103,19 +81,25 @@ spec:
         (e.operator == 'DoesNotExist' || object.metadata.labels[e.key] in e.values)) :
         has(object.metadata.labels) && e.key in object.metadata.labels &&
         (e.operator == 'Exists' || object.metadata.labels[e.key] in e.values))))
-        .map(b, b.metadata.name + ' wants ' + string(b.status.desiredHealthy) + ' healthy, has ' +
+  # A pod that is not ready may go while enough others are healthy, or when
+  # its budget says so.
+  faultWhen: >-
+    object.spec.nodeName in cordonedNodes && !has(object.metadata.deletionTimestamp) &&
+    !(has(object.metadata.ownerReferences) &&
+    object.metadata.ownerReferences.exists(o, o.kind in ['DaemonSet', 'Node'])) &&
+    (size(variables.budgets) > 1 ||
+    variables.budgets.exists(b, b.status.disruptionsAllowed == 0 && !(has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type == 'Ready' && c.status != 'True') &&
+    (has(b.spec.unhealthyPodEvictionPolicy) && b.spec.unhealthyPodEvictionPolicy == 'AlwaysAllow' ||
+    b.status.desiredHealthy > 0 && b.status.currentHealthy >= b.status.desiredHealthy))))
+  evidence:
+    - name: node
+      expression: object.spec.nodeName
+    - name: budgets
+      expression: >-
+        variables.budgets.map(b, b.metadata.name + ' wants ' + string(b.status.desiredHealthy) + ' healthy, has ' +
         string(b.status.currentHealthy)).join('; ')
     - name: reason
       expression: >-
-        size(related.budgets.filter(b,
-        b.metadata.namespace == object.metadata.namespace && has(b.spec.selector) &&
-        (!has(b.spec.selector.matchLabels) || b.spec.selector.matchLabels.all(k,
-        has(object.metadata.labels) && k in object.metadata.labels &&
-        object.metadata.labels[k] == b.spec.selector.matchLabels[k])) &&
-        (!has(b.spec.selector.matchExpressions) || b.spec.selector.matchExpressions.all(e,
-        e.operator in ['NotIn', 'DoesNotExist'] ?
-        !(has(object.metadata.labels) && e.key in object.metadata.labels &&
-        (e.operator == 'DoesNotExist' || object.metadata.labels[e.key] in e.values)) :
-        has(object.metadata.labels) && e.key in object.metadata.labels &&
-        (e.operator == 'Exists' || object.metadata.labels[e.key] in e.values))))) > 1 ?
+        size(variables.budgets) > 1 ?
         'a pod with more than one budget can never be evicted' : 'the budget allows no pod to go'

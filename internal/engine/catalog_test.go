@@ -61,8 +61,16 @@ func TestCatalogHasTheVariables(t *testing.T) {
 			t.Errorf("%s: this test does not know it", x.Where)
 		}
 		var got []string
+		own := false
 		for _, v := range x.Variables {
+			if v.Name == "variables" {
+				own = true // of the check, not of its kind
+				continue
+			}
 			got = append(got, v.Name)
+		}
+		if own != (len(x.Sources) > 0) {
+			t.Errorf("%s: a Check has variables of its own, a Runbook has none", x.Where)
 		}
 		slices.Sort(got)
 		for _, k := range of {

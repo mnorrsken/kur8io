@@ -941,8 +941,9 @@ func TestRunPluginCheck(t *testing.T) {
 	chk := kur8iov1alpha1.Check{Name: "plugin-check", Spec: kur8iov1alpha1.CheckSpec{Domain: nodeDomain,
 		Source: kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourcePlugin,
 			Plugin: &kur8iov1alpha1.PluginSource{Plugin: pluginCNI, Probe: "Health"}},
-		FaultWhen: "!result.ok && result.peers > 1",
-		Evidence:  []kur8iov1alpha1.EvidenceRule{{Name: "error", Expression: "result.error"}}}}
+		Variables: []kur8iov1alpha1.CheckVariable{{Name: "why", Expression: "result.error"}},
+		FaultWhen: "variables.why != '' && result.peers > 1",
+		Evidence:  []kur8iov1alpha1.EvidenceRule{{Name: "error", Expression: "variables.why"}}}}
 
 	// not listed in the Policy: an error, no incident
 	if err := st.SetPolicy(&kur8iov1alpha1.Policy{Name: kur8iov1alpha1.PolicyName}); err != nil {

@@ -45,14 +45,15 @@ var _ = Describe("The rules for drains, volumes and stored objects", func() {
 		checks, _ := loadRules()
 		i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.Check) bool { return c.Name == name })
 		Expect(i).To(BeNumerically(">=", 0))
-		fault, err := newEngine().EvalBool(ctx, kind, string(checks[i].Spec.FaultWhen), vars)
+		scope := newEngine().Scope(ctx, kind, checks[i].Spec.Variables, vars)
+		fault, err := scope.EvalBool(ctx, string(checks[i].Spec.FaultWhen))
 		Expect(err).NotTo(HaveOccurred())
 		if !fault {
 			return nil
 		}
 		out := map[string]string{}
 		for _, ev := range checks[i].Spec.Evidence {
-			out[string(ev.Name)], err = newEngine().EvalEvidence(ctx, kind, string(ev.Expression), vars)
+			out[string(ev.Name)], err = scope.EvalEvidence(ctx, string(ev.Expression))
 			Expect(err).NotTo(HaveOccurred(), "evidence %s", ev.Name)
 		}
 		return out

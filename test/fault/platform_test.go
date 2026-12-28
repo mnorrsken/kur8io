@@ -56,14 +56,22 @@ const (
 	exampleChart     = "helm-guestbook"
 )
 
-// quicker is quickCheck, with a waiting time in the check's own expression
+// quicker is quickCheck, with a waiting time in the check's own expressions
 // replaced too.
 func quicker(t *testing.T, check, from, to string) {
 	t.Helper()
 	changeCheck(t, check, func(s *kur8iov1alpha1.CheckSpec) {
-		was := string(s.FaultWhen)
-		s.FaultWhen = kur8iov1alpha1.CELExpression(strings.ReplaceAll(was, "'"+from+"'", "'"+to+"'"))
-		if string(s.FaultWhen) == was {
+		found := false
+		replace := func(x *kur8iov1alpha1.CELExpression) {
+			was := string(*x)
+			*x = kur8iov1alpha1.CELExpression(strings.ReplaceAll(was, "'"+from+"'", "'"+to+"'"))
+			found = found || string(*x) != was
+		}
+		replace(&s.FaultWhen)
+		for i := range s.Variables {
+			replace(&s.Variables[i].Expression)
+		}
+		if !found {
 			t.Fatalf("%s has no %s", check, from)
 		}
 	})

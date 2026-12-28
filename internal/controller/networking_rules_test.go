@@ -110,14 +110,15 @@ var _ = Describe("The networking rules", func() {
 			kind = engine.KindCheckAggregate
 		}
 		vars[keyNow] = testT0
-		fault, err := newEngine().EvalBool(ctx, kind, string(chk.Spec.FaultWhen), vars)
+		scope := newEngine().Scope(ctx, kind, chk.Spec.Variables, vars)
+		fault, err := scope.EvalBool(ctx, string(chk.Spec.FaultWhen))
 		Expect(err).NotTo(HaveOccurred())
 		if !fault {
 			return nil
 		}
 		out := map[string]string{}
 		for _, ev := range chk.Spec.Evidence {
-			out[string(ev.Name)], err = newEngine().EvalEvidence(ctx, kind, string(ev.Expression), vars)
+			out[string(ev.Name)], err = scope.EvalEvidence(ctx, string(ev.Expression))
 			Expect(err).NotTo(HaveOccurred(), "evidence %s", ev.Name)
 		}
 		return out

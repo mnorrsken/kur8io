@@ -37,35 +37,36 @@ spec:
         - {name: checks, apiVersion: k8up.io/v1, kind: Check}
         - {name: prunes, apiVersion: k8up.io/v1, kind: Prune}
         - {name: archives, apiVersion: k8up.io/v1, kind: Archive}
-  # A run is over when it is Completed, whatever the reason, or when the pod
-  # that prepares a backup failed, as in K8up's own code.
-  faultWhen: >-
-    !has(object.metadata.deletionTimestamp) && ['backups', 'checks', 'prunes', 'archives'].exists(k, k in related &&
-    [related[k].filter(r, r.metadata.namespace == object.metadata.namespace && has(r.metadata.ownerReferences) &&
-    r.metadata.ownerReferences.exists(o, o.kind == 'Schedule' && o.name == object.metadata.name) &&
-    has(r.status) && has(r.status.conditions) &&
-    r.status.conditions.exists(c, (c.type == 'Completed' && c.status == 'True') ||
-    (c.type == 'PreBackupPodReady' && c.status == 'False' &&
-    !(c.reason in ['Ready', 'Succeeded', 'Waiting', 'NoPreBackupPodsFound']))))].exists(runs, size(runs) > 0 &&
-    [runs.map(r, string(r.metadata.creationTimestamp)).max()].exists(newest, runs.exists(r,
-    string(r.metadata.creationTimestamp) == newest &&
-    !r.status.conditions.exists(c, c.type == 'Completed' && c.status == 'True' && c.reason == 'Succeeded')))))
-  evidence:
-    - name: failed
+  variables:
+    # The schedule's runs that are over. A run is over when it is Completed,
+    # whatever the reason, or when the pod that prepares a backup failed, as in
+    # K8up's own code.
+    - name: runs
       expression: >-
-        ['backups', 'checks', 'prunes', 'archives'].filter(k, k in related).map(k,
-        [related[k].filter(r, r.metadata.namespace == object.metadata.namespace && has(r.metadata.ownerReferences) &&
+        ['backups', 'checks', 'prunes', 'archives'].filter(k, k in related).map(k, related[k].filter(r,
+        r.metadata.namespace == object.metadata.namespace && has(r.metadata.ownerReferences) &&
         r.metadata.ownerReferences.exists(o, o.kind == 'Schedule' && o.name == object.metadata.name) &&
         has(r.status) && has(r.status.conditions) &&
         r.status.conditions.exists(c, (c.type == 'Completed' && c.status == 'True') ||
         (c.type == 'PreBackupPodReady' && c.status == 'False' &&
-        !(c.reason in ['Ready', 'Succeeded', 'Waiting', 'NoPreBackupPodsFound']))))].map(runs, size(runs) == 0 ? '' :
-        [runs.map(r, string(r.metadata.creationTimestamp)).max()].map(newest, runs.filter(r,
-        string(r.metadata.creationTimestamp) == newest &&
-        !r.status.conditions.exists(c, c.type == 'Completed' && c.status == 'True' && c.reason == 'Succeeded'))
-        .map(r, k + ' ' + r.metadata.name + ': ' + r.status.conditions.filter(c,
+        !(c.reason in ['Ready', 'Succeeded', 'Waiting', 'NoPreBackupPodsFound']))))
+        .map(r, {'of': dyn(k), 'run': r})).flatten()
+    # When the newest run of each kind started, such as "backups 2026-...".
+    - name: newest
+      expression: >-
+        ['backups', 'checks', 'prunes', 'archives'].filter(k, variables.runs.exists(r, r.of == k)).map(k, k + ' ' +
+        variables.runs.filter(r, r.of == k).map(r, string(r.run.metadata.creationTimestamp)).max())
+    - name: failed
+      expression: >-
+        variables.runs.filter(r, r.of + ' ' + string(r.run.metadata.creationTimestamp) in variables.newest &&
+        !r.run.status.conditions.exists(c, c.type == 'Completed' && c.status == 'True' && c.reason == 'Succeeded'))
+  faultWhen: "!has(object.metadata.deletionTimestamp) && size(variables.failed) > 0"
+  evidence:
+    - name: failed
+      expression: >-
+        variables.failed.map(r, r.of + ' ' + r.run.metadata.name + ': ' + r.run.status.conditions.filter(c,
         c.type in ['Completed', 'PreBackupPodReady'] && c.reason != 'NoPreBackupPodsFound').map(c, c.message).join(', '))
-        .join('; '))[0])[0]).filter(s, s != '').join('; ')
+        .join('; ')
     - name: look-at
       expression: "'the log of the failed pod in ' + object.metadata.namespace + ' (label k8upjob=true)'"
 ---
@@ -86,41 +87,49 @@ spec:
       optional: true
       related:
         - {name: backups, apiVersion: k8up.io/v1, kind: Backup}
-  # The schedule is what K8up made of a random one, such as @daily-random.
-  # A day of the month from 29 on is not in every month.
+  variables:
+    # What K8up made of a random schedule, such as @daily-random.
+    - name: schedule
+      expression: >-
+        has(object.status) && has(object.status.effectiveSchedules) &&
+        object.status.effectiveSchedules.exists(e, e.jobType == 'backup') ?
+        object.status.effectiveSchedules.filter(e, e.jobType == 'backup')[0].generatedSchedule : object.spec.backup.schedule
+    - name: fields
+      expression: variables.schedule.split(' ').filter(f, f != '' && !f.contains('='))
+    # How old the last good backup may be; 0 when that is not known. A day of
+    # the month from 29 on is not in every month.
+    - name: limit
+      expression: >-
+        variables.schedule.startsWith('@monthly') ? duration('792h') :
+        variables.schedule.startsWith('@weekly') ? duration('192h') :
+        ['@daily', '@midnight', '@hourly'].exists(p, variables.schedule.startsWith(p)) ? duration('36h') :
+        size(variables.fields) != 5 || !(variables.fields[3] in ['*', '?']) ||
+        variables.fields[2].matches('29|3[01]') ? duration('0s') :
+        !(variables.fields[2] in ['*', '?']) ? duration('792h') :
+        !(variables.fields[4] in ['*', '?']) ? duration('192h') : duration('36h')
+    - name: runs
+      expression: >-
+        related.backups.filter(r, r.metadata.namespace == object.metadata.namespace && has(r.metadata.ownerReferences) &&
+        r.metadata.ownerReferences.exists(o, o.kind == 'Schedule' && o.name == object.metadata.name))
+    - name: good
+      expression: >-
+        variables.runs.filter(r, has(r.status) && has(r.status.conditions) &&
+        r.status.conditions.exists(c, c.type == 'Completed' && c.status == 'True' && c.reason == 'Succeeded'))
   faultWhen: >-
     !has(object.metadata.deletionTimestamp) && 'backups' in related &&
     has(object.spec.backup) && has(object.spec.backup.schedule) && ![object.spec, object.spec.backup].exists(s,
     (has(s.successfulJobsHistoryLimit) ? s.successfulJobsHistoryLimit : has(s.keepJobs) ? s.keepJobs : 1) == 0) &&
-    [has(object.status) && has(object.status.effectiveSchedules) &&
-    object.status.effectiveSchedules.exists(e, e.jobType == 'backup') ?
-    object.status.effectiveSchedules.filter(e, e.jobType == 'backup')[0].generatedSchedule : object.spec.backup.schedule]
-    .map(s, s.startsWith('@monthly') ? duration('792h') : s.startsWith('@weekly') ? duration('192h') :
-    ['@daily', '@midnight', '@hourly'].exists(p, s.startsWith(p)) ? duration('36h') :
-    [s.split(' ').filter(f, f != '' && !f.contains('='))].map(f, size(f) != 5 || !(f[3] in ['*', '?']) ||
-    f[2].matches('29|3[01]') ? duration('0s') : !(f[2] in ['*', '?']) ? duration('792h') :
-    !(f[4] in ['*', '?']) ? duration('192h') : duration('36h'))[0]).exists(limit, limit > duration('0s') &&
-    now - timestamp(object.metadata.creationTimestamp) > limit &&
-    !related.backups.exists(r, r.metadata.namespace == object.metadata.namespace &&
-    now - timestamp(r.metadata.creationTimestamp) < limit && has(r.metadata.ownerReferences) &&
-    r.metadata.ownerReferences.exists(o, o.kind == 'Schedule' && o.name == object.metadata.name) &&
-    has(r.status) && has(r.status.conditions) &&
-    r.status.conditions.exists(c, c.type == 'Completed' && c.status == 'True' && c.reason == 'Succeeded')))
+    variables.limit > duration('0s') && now - timestamp(object.metadata.creationTimestamp) > variables.limit &&
+    !variables.good.exists(r, now - timestamp(r.metadata.creationTimestamp) < variables.limit)
   evidence:
     - name: schedule
       expression: object.spec.backup.schedule
     - name: last-good-backup
       expression: >-
-        [related.backups.filter(r, r.metadata.namespace == object.metadata.namespace && has(r.metadata.ownerReferences) &&
-        r.metadata.ownerReferences.exists(o, o.kind == 'Schedule' && o.name == object.metadata.name) &&
-        has(r.status) && has(r.status.conditions) &&
-        r.status.conditions.exists(c, c.type == 'Completed' && c.status == 'True' && c.reason == 'Succeeded'))
-        .map(r, string(r.metadata.creationTimestamp))].map(l, size(l) > 0 ? l.max() : 'none in the history')[0]
+        size(variables.good) > 0 ? variables.good.map(r, string(r.metadata.creationTimestamp)).max() : 'none in the history'
     - name: newest-run
       expression: >-
-        [related.backups.filter(r, r.metadata.namespace == object.metadata.namespace && has(r.metadata.ownerReferences) &&
-        r.metadata.ownerReferences.exists(o, o.kind == 'Schedule' && o.name == object.metadata.name))
-        .map(r, string(r.metadata.creationTimestamp))].map(l, size(l) > 0 ? l.max() : 'none')[0]
+        size(variables.runs) > 0 ? variables.runs.map(r, string(r.metadata.creationTimestamp)).max() : 'none'
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
 kind: Check

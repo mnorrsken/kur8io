@@ -220,7 +220,9 @@ faultWhen: "!result.ok"
 
 func expressions() []Expression {
 	result := Field{"result", tMap, "what the source or the probe found"}
+	own := Field{"variables", tMap, "the check's own spec.variables, each as variables.<name>"}
 	cluster := []Field{
+		{"object", tMap, "the API object"},
 		{"now", "timestamp", "when the check runs"},
 		{"nodeNames", tStrings, "the Nodes that exist"},
 		{"cordonedNodes", tStrings, "the Nodes that are cordoned"},
@@ -228,13 +230,14 @@ func expressions() []Expression {
 		{"related", tMap, "a list of objects for each name in the source's related; a kind that the cluster does not " +
 			"have is missing, so test with 'name' in related"},
 		{"involved", tMap, "with getInvolvedObject the object the Event is about, empty when it is gone"},
+		own,
 	}
 	incident := Field{"incident", tMap, "the Incident object, with spec and status"}
 	return []Expression{
 		{
 			Where:     "Check faultWhen and evidence",
 			Sources:   []kur8iov1alpha1.SourceType{kur8iov1alpha1.SourceKubernetes},
-			Variables: append([]Field{{"object", tMap, "the API object"}}, cluster...),
+			Variables: cluster,
 		},
 		{
 			Where:   "Check faultWhen and evidence, with aggregate",
@@ -242,6 +245,7 @@ func expressions() []Expression {
 			Variables: []Field{
 				{"objects", tList, "all objects, or those that aggregate.where is true for"},
 				{"now", "timestamp", "when the check runs"},
+				own,
 			},
 		},
 		{
@@ -251,13 +255,14 @@ func expressions() []Expression {
 				result,
 				{"node", tMap, "the Node object; with a plugin of scope Cluster only metadata.name"},
 				{"maintenanceNodes", tStrings, "the nodes in maintenance"},
+				own,
 			},
 		},
 		{
 			Where: "Check faultWhen and evidence",
 			Sources: []kur8iov1alpha1.SourceType{kur8iov1alpha1.SourceEndpoints, kur8iov1alpha1.SourceAdmission,
 				kur8iov1alpha1.SourceNetworkPolicy, kur8iov1alpha1.SourceWebhooks},
-			Variables: []Field{result},
+			Variables: []Field{result, own},
 		},
 		{
 			Where: "Runbook diagnosis.when",

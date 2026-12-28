@@ -24,6 +24,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 )
 
 // Names used in many cases below.
@@ -214,6 +216,105 @@ func TestEvalEvidence(t *testing.T) {
 	if len(got) > MaxEvidenceBytes {
 		t.Fatalf("evidence is %d bytes, want at most %d", len(got), MaxEvidenceBytes)
 	}
+}
+
+func TestScope(t *testing.T) {
+	const items, readsY = "items", "variables.y == 1"
+	ctx := context.Background()
+	variables := func(nameAndExpr ...string) []kur8iov1alpha1.CheckVariable {
+		var out []kur8iov1alpha1.CheckVariable
+		for i := 0; i < len(nameAndExpr); i += 2 {
+			out = append(out, kur8iov1alpha1.CheckVariable{Name: kur8iov1alpha1.VariableName(nameAndExpr[i]),
+				Expression: kur8iov1alpha1.CELExpression(nameAndExpr[i+1])})
+		}
+		return out
+	}
+	vars := func() map[string]any {
+		return map[string]any{varResult: map[string]any{"ok": false, items: []any{int64(1), int64(2), int64(3)}},
+			varNode: map[string]any{}}
+	}
+	tests := []struct {
+		name      string
+		variables []kur8iov1alpha1.CheckVariable
+		expr      string
+		want      bool
+		wantErr   string
+	}{
+		{"a list", variables("big", "result.items.filter(i, i > 1)"), "size(variables.big) == 2", true, ""},
+		{"one that reads another", variables("big", "result.items.filter(i, i > 1)", "n", "variables.big.size()"), "variables.n == 2", true, ""},
+		{"inside a loop", variables("two", "2"), "result.items.exists(two, two == variables.two)", true, ""},
+		{"a field of one", variables("r", "result"), "!variables.r.ok", true, ""},
+		{"an error", variables("x", "result.nope"), "variables.x == 1", false, "variable x: evaluating check (Node source) expression: no such key: nope"},
+		{"an error through another", variables("x", "result.nope", "y", "variables.x"), readsY, false, "variable y"},
+		{"an error that is not read", variables("x", "result.nope"), "!result.ok || variables.x == 1", true, ""},
+		{"unknown", variables("x", "1"), readsY, false, "undeclared reference to 'variables'"},
+		{"none", nil, readsY, false, "undeclared reference to 'variables'"},
+		{"one that reads a later one", variables("x", "variables.y", "y", "1"), "variables.x == 1", false, "compiling variable x"},
+		{"the type is known", variables("x", "'text'"), "variables.x > 1", false, "no matching overload"},
+	}
+	e := newEngine(t)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := e.Scope(ctx, KindCheckNode, tt.variables, vars()).EvalBool(ctx, tt.expr)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("error = %v, want containing %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil || got != tt.want {
+				t.Fatalf("got %v, %v; want %v", got, err, tt.want)
+			}
+		})
+	}
+
+	t.Run("the same name in two checks", func(t *testing.T) {
+		for _, want := range []string{"1", "2"} {
+			got, err := e.Scope(ctx, KindCheckNode, variables("x", want), vars()).EvalEvidence(ctx, "variables.x")
+			if err != nil || got != want {
+				t.Fatalf("got %q, %v; want %q", got, err, want)
+			}
+		}
+	})
+	t.Run("one value for each scope, worked out once", func(t *testing.T) {
+		in, defs := vars(), variables("n", "size(result.items)")
+		s := e.Scope(ctx, KindCheckNode, defs, in)
+		if got, err := s.EvalEvidence(ctx, "variables.n"); err != nil || got != "3" {
+			t.Fatalf("got %q, %v", got, err)
+		}
+		if len(in) != 2 {
+			t.Fatalf("the caller's variables were changed: %v", in)
+		}
+		in[varResult].(map[string]any)[items] = []any{}
+		if got, err := s.EvalEvidence(ctx, "variables.n"); err != nil || got != "3" {
+			t.Fatalf("second read: got %q, %v", got, err)
+		}
+		if got, err := e.Scope(ctx, KindCheckNode, defs, in).EvalEvidence(ctx, "variables.n"); err != nil || got != "0" {
+			t.Fatalf("next scope: got %q, %v", got, err)
+		}
+	})
+	t.Run("the limits hold for a variable", func(t *testing.T) {
+		big := make([]any, 200)
+		for i := range big {
+			big[i] = int64(i)
+		}
+		in := map[string]any{varResult: map[string]any{items: big}, varNode: map[string]any{}}
+		slow := variables("x", "result.items.all(x, result.items.exists(y, y == x))")
+		_, err := newEngine(t, WithTimeout(10*time.Second), WithCostLimit(1000)).Scope(ctx, KindCheckNode, slow, in).EvalBool(ctx, "variables.x")
+		if err == nil || !strings.Contains(err.Error(), "cost limit") {
+			t.Fatalf("error = %v, want cost limit exceeded", err)
+		}
+		_, err = newEngine(t, WithTimeout(time.Microsecond)).Scope(ctx, KindCheckNode, slow, in).EvalBool(ctx, "variables.x")
+		if err == nil {
+			t.Fatal("a variable that took too long gave a value")
+		}
+	})
+	t.Run("evidence is still cut and redacted", func(t *testing.T) {
+		got, err := e.Scope(ctx, KindCheckNode, variables("x", "'token=abc123def'"), vars()).EvalEvidence(ctx, "variables.x")
+		if err != nil || got != "token=[REDACTED]" {
+			t.Fatalf("got %q, %v", got, err)
+		}
+	})
 }
 
 func TestConcurrentUse(t *testing.T) {
