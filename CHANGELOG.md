@@ -2,7 +2,11 @@
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-28
+
 > **Apply the CRDs before the upgrade**: a `Check` has the new field `spec.variables`, and eight built-in checks use it. Without it these checks are not `Ready` and see nothing.
+>
+> The fault tests of the changed checks pass on kind. The other fault-injection suites, also the k3s lab, were **not run** for this release.
 
 ### Added
 - **`variables` in a Check** — name a value once and use it in `faultWhen`, `nodeName` and the evidence, as `variables.<name>`. See [Write a check](docs/write-rules.md#write-a-check).
