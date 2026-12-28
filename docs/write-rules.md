@@ -126,6 +126,8 @@ evidence:
 - It is worked out when an expression first reads it, so `has(...) && variables.x` is safe.
 - An error in it is an error in the expression that reads it. The limits above hold for each
   variable, and its time also counts for the expression that waits for it.
+- `exists` stops at the first match, a variable with `filter` reads the whole list. That is
+  fine for hundreds of objects, not for a list within a list.
 - `aggregate.where` cannot read them. To pick objects in a check with `aggregate`, use
   `where` and no variable.
 

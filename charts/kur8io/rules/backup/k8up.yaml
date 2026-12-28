@@ -38,28 +38,27 @@ spec:
         - {name: prunes, apiVersion: k8up.io/v1, kind: Prune}
         - {name: archives, apiVersion: k8up.io/v1, kind: Archive}
   variables:
-    # The schedule's runs that are over. A run is over when it is Completed,
-    # whatever the reason, or when the pod that prepares a backup failed, as in
-    # K8up's own code.
-    - name: runs
+    # The schedule's runs that are over, for each kind. A run is over when it is
+    # Completed, whatever the reason, or when the pod that prepares a backup
+    # failed, as in K8up's own code.
+    - name: over
       expression: >-
-        ['backups', 'checks', 'prunes', 'archives'].filter(k, k in related).map(k, related[k].filter(r,
-        r.metadata.namespace == object.metadata.namespace && has(r.metadata.ownerReferences) &&
+        ['backups', 'checks', 'prunes', 'archives'].filter(k, k in related).map(k, {'of': dyn(k), 'runs':
+        dyn(related[k].filter(r, r.metadata.namespace == object.metadata.namespace && has(r.metadata.ownerReferences) &&
         r.metadata.ownerReferences.exists(o, o.kind == 'Schedule' && o.name == object.metadata.name) &&
         has(r.status) && has(r.status.conditions) &&
         r.status.conditions.exists(c, (c.type == 'Completed' && c.status == 'True') ||
         (c.type == 'PreBackupPodReady' && c.status == 'False' &&
-        !(c.reason in ['Ready', 'Succeeded', 'Waiting', 'NoPreBackupPodsFound']))))
-        .map(r, {'of': dyn(k), 'run': r})).flatten()
-    # When the newest run of each kind started, such as "backups 2026-...".
+        !(c.reason in ['Ready', 'Succeeded', 'Waiting', 'NoPreBackupPodsFound'])))))}).filter(k, size(k.runs) > 0)
+    # When the newest run of each kind started.
     - name: newest
-      expression: >-
-        ['backups', 'checks', 'prunes', 'archives'].filter(k, variables.runs.exists(r, r.of == k)).map(k, k + ' ' +
-        variables.runs.filter(r, r.of == k).map(r, string(r.run.metadata.creationTimestamp)).max())
+      expression: variables.over.map(k, k.runs.map(r, string(r.metadata.creationTimestamp)).max())
     - name: failed
       expression: >-
-        variables.runs.filter(r, r.of + ' ' + string(r.run.metadata.creationTimestamp) in variables.newest &&
-        !r.run.status.conditions.exists(c, c.type == 'Completed' && c.status == 'True' && c.reason == 'Succeeded'))
+        lists.range(size(variables.over)).map(i, variables.over[i].runs.filter(r,
+        string(r.metadata.creationTimestamp) == variables.newest[i] &&
+        !r.status.conditions.exists(c, c.type == 'Completed' && c.status == 'True' && c.reason == 'Succeeded'))
+        .map(r, {'of': variables.over[i].of, 'run': r})).flatten()
   faultWhen: "!has(object.metadata.deletionTimestamp) && size(variables.failed) > 0"
   evidence:
     - name: failed

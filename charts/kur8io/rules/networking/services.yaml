@@ -116,20 +116,18 @@ spec:
           endpointslice.kubernetes.io/managed-by: endpointslice-controller.k8s.io
       related:
         - {name: pods, apiVersion: v1, kind: Pod, infraNamespaces: true}
-  variables:
-    # The endpoints whose pod is gone.
-    - name: gone
-      expression: >-
-        has(object.endpoints) && object.endpoints != null ? object.endpoints.filter(e, has(e.targetRef) &&
-        e.targetRef.kind == 'Pod' && has(e.targetRef.uid) &&
-        !related.pods.exists(p, p.metadata.uid == e.targetRef.uid)) : []
-  faultWhen: size(variables.gone) > 0
+  faultWhen: >-
+    has(object.endpoints) && object.endpoints != null && object.endpoints.exists(e, has(e.targetRef) &&
+    e.targetRef.kind == 'Pod' && has(e.targetRef.uid) && !related.pods.exists(p, p.metadata.uid == e.targetRef.uid))
   evidence:
     - name: service
       expression: >-
         has(object.metadata.labels) && 'kubernetes.io/service-name' in object.metadata.labels ?
         object.metadata.labels['kubernetes.io/service-name'] : ''
     - name: gone-pods
-      expression: variables.gone.map(e, e.targetRef.name + ' (' + e.addresses.join(', ') + ')').join(', ')
+      expression: >-
+        object.endpoints.filter(e, has(e.targetRef) && e.targetRef.kind == 'Pod' && has(e.targetRef.uid) &&
+        !related.pods.exists(p, p.metadata.uid == e.targetRef.uid)).map(e, e.targetRef.name + ' (' + e.addresses.join(', ') + ')')
+        .join(', ')
     - name: look-at
       expression: "'the kube-controller-manager, which writes the EndpointSlices'"

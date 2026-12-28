@@ -4,7 +4,7 @@
 
 ## [0.20.0] - 2026-12-28
 
-> **Apply the CRDs before the upgrade**: a `Check` has the new field `spec.variables`, and eight built-in checks use it. Without it these checks are not `Ready` and see nothing.
+> **Apply the CRDs before the upgrade**: a `Check` has the new field `spec.variables`, and seven built-in checks use it. Without it these checks are not `Ready` and see nothing.
 >
 > The fault tests of the changed checks pass on kind. The other fault-injection suites, also the k3s lab, were **not run** for this release.
 
@@ -12,7 +12,7 @@
 - **`variables` in a Check** — name a value once and use it in `faultWhen`, `nodeName` and the evidence, as `variables.<name>`. See [Write a check](docs/write-rules.md#write-a-check).
 
 ### Changed
-- **Nine built-in checks say things once**: those about blocked drains, broken PodDisruptionBudgets, K8up and Velero backups, stale endpoints, BGP routers and pods that nobody schedules repeated a large part of `faultWhen` in their evidence. They find the same faults and show the same evidence as before.
+- **Eight built-in checks say things once**: those about blocked drains, broken PodDisruptionBudgets, K8up and Velero backups, BGP routers and pods that nobody schedules repeated a large part of `faultWhen` in their evidence. They find the same faults and show the same evidence as before.
 
 ### Removed
 - **The evidence `crash-loop` of `storage-csi-driver-pod-not-ready`**, and the condition on it in `storage-restart-csi-driver-pod`. It was always `false`: the check leaves out pods in a crash loop. A runbook of your own that reads it must not any more.
