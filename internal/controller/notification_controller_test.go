@@ -284,6 +284,44 @@ var _ = Describe("Notification Controller", func() {
 		Expect(am.got()[1]).To(ContainSubstring(`"endsAt":"` + end.UTC().Format(time.RFC3339)))
 	})
 
+	It("sends one notice for a held remediation that several incidents wait for", func() {
+		withChannels()
+		a := faultyIncident(ctx, "notify-shared-a", "kubelet-healthz", testT0)
+		b := faultyIncident(ctx, "notify-shared-b", "etcd-health", testT0)
+		rem := &kur8iov1alpha1.Remediation{
+			Name: "notify-shared-rem",
+			Spec: kur8iov1alpha1.RemediationSpec{IncidentRef: a.Name, RunbookRef: "rb", RunbookGeneration: 1,
+				Risk: kur8iov1alpha1.RiskHigh, Target: a.Spec.Target, NodeName: a.Spec.NodeName},
+		}
+		create(ctx, rem)
+		rem.Status.Phase = kur8iov1alpha1.RemediationAwaitingApproval
+		rem.Status.Incidents = []string{a.Name, b.Name}
+		Expect(k8sClient.Status().Update(ctx, rem)).To(Succeed())
+		for inc, s := range map[*kur8iov1alpha1.Incident]kur8iov1alpha1.Severity{
+			a: kur8iov1alpha1.SeverityWarning, b: kur8iov1alpha1.SeverityCritical} {
+			inc.Status.RemediationRef, inc.Status.Severity = rem.Name, s
+			Expect(k8sClient.Status().Update(ctx, inc)).To(Succeed())
+		}
+		clk.SetTime(rem.CreationTimestamp.Add(31 * time.Minute))
+		reconcileOnce(b)
+		Expect(b.Status.Notification).To(BeNil())
+		Expect(hook.got()).To(BeEmpty())
+		reconcileOnce(a)
+		Expect(hook.got()).To(HaveLen(1))
+		Expect(hook.got()[0]).To(And(ContainSubstring(`"incidents":["`+a.Name+`","`+b.Name+`"]`),
+			ContainSubstring(`"severity":"critical"`)))
+		Expect(am.got()[0]).To(And(ContainSubstring(notify.AlertNameHeld+"Critical"), ContainSubstring(b.Name)))
+
+		By("the end has the same labels, also when the second fault is gone")
+		b.Status.Severity = kur8iov1alpha1.SeverityInfo
+		Expect(k8sClient.Status().Update(ctx, b)).To(Succeed())
+		rem.Status.Phase = kur8iov1alpha1.RemediationRunning
+		Expect(k8sClient.Status().Update(ctx, rem)).To(Succeed())
+		reconcileOnce(a)
+		Expect(am.got()).To(HaveLen(2))
+		Expect(am.got()[1]).To(ContainSubstring(notify.AlertNameHeld + "Critical"))
+	})
+
 	It("sends the same group in all notices of an incident", func() {
 		withChannels()
 		inc := undiagnosedIncident("notify-group", testT0)

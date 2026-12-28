@@ -197,13 +197,16 @@ can read it.
 | `steps` | **required** | Up to 16, in order: `name`, `action`, `preconditions`, `timeout` (`5m`) |
 | `verification.delay` | `30s` | Wait before the check runs again to see if it worked |
 | `verification.retries` | `3` | How often it may still fail after that, one `interval` apart |
-| `cooldown` | `30m` | Least time between two runs for the same target, 1m to 168h |
+| `cooldown` | `30m` | Least time between two runs for the same target, 1m to 168h. A run of another runbook with the same actions counts too |
 | `lastResort` | `false` | Only after another runbook for the same fault failed |
 | `offline` | `false` | The agent may run it on its own node [while the API is down](../README.md#when-the-api-is-down) |
 
 - **Only one runbook may fit an incident.** If two fit, none runs and a human must decide. Use `when` to keep them apart. A runbook with `lastResort` does not count.
 - **`when` reads `evidence`, not `result`**, and every value there is text:
   `'state' in evidence && evidence['state'] == 'detached'`.
+- **Runbooks with the same actions share one repair.** Incidents on the same target whose runbooks
+  have the same `action`s in the same order wait for one `Remediation`, and need one approval. Each is
+  then verified by its own check. A runbook with `preconditions` never shares.
 - **Risk `low`** is for what can be undone and stops little, such as the restart of one pod. It
   runs by itself in `enforce`. **Risk `high`** waits for approval. Some
   [actions](reference/actions.md) need `high`.

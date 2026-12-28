@@ -32,7 +32,8 @@ Which unit is restarted depends on the node:
 
 - Restarting these units leaves running containers alone.
 - On k3s the kubelet and containerd run inside the k3s unit. Two faults at once
-  still give one restart, because the cooldown is shared.
+  still give one restart, and on a server one approval: they
+  [share one repair](../../README.md#approve-a-repair), also with etcd's.
 - On a k3s server the unit is also the API server, the scheduler and often etcd.
   That is why its restart is high risk.
 - Without the API the agent may restart the kubelet, k3s-agent, containerd or

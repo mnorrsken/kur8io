@@ -45,7 +45,8 @@ Every domain page has the same parts.
 
 - **Risk** low runs by itself in a domain in `enforce`. High waits for approval,
   unless the Policy names the runbook in `autoApprove`.
-- **Cooldown** is the least time between two runs on the same target.
+- **Cooldown** is the least time between two runs on the same target. A run of another
+  runbook with the same actions counts too.
 - **Offline** means the node agent may run it on its own node
   [when the API is down](../README.md#when-the-api-is-down).
 

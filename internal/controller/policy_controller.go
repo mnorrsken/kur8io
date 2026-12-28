@@ -193,8 +193,10 @@ func (r *PolicyReconciler) soak(ctx context.Context, p *kur8iov1alpha1.Policy,
 	return out, after, nil
 }
 
-// problems returns the latest failed or rejected remediation per soak key.
-// Dry runs do not count.
+// problems returns the latest failed or rejected remediation per soak key. It
+// counts for the domains of all incidents that waited for it. One that worked
+// for the incident it was made for counts for a joined one that it did not
+// fix. Dry runs do not count.
 func (r *PolicyReconciler) problems(ctx context.Context,
 	p *kur8iov1alpha1.Policy) (map[string]*kur8iov1alpha1.Remediation, error) {
 	var rems kur8iov1alpha1.RemediationList
@@ -205,28 +207,38 @@ func (r *PolicyReconciler) problems(ctx context.Context,
 	if err := r.List(ctx, &incs); err != nil {
 		return nil, fmt.Errorf("listing incidents: %w", err)
 	}
-	domain := make(map[string]kur8iov1alpha1.Domain, len(incs.Items))
-	for _, inc := range incs.Items {
-		domain[inc.Name] = inc.Spec.Domain
+	byName := make(map[string]*kur8iov1alpha1.Incident, len(incs.Items))
+	for i := range incs.Items {
+		byName[incs.Items[i].Name] = &incs.Items[i]
 	}
 	last := map[string]*kur8iov1alpha1.Remediation{}
 	for i := range rems.Items {
 		rem := &rems.Items[i]
 		ph := rem.Status.Phase
-		if rem.Spec.DryRun || rem.Status.CompletionTime == nil ||
-			(ph != kur8iov1alpha1.RemediationFailed && ph != kur8iov1alpha1.RemediationRejected) {
+		if rem.Spec.DryRun || rem.Status.CompletionTime == nil {
 			continue
 		}
-		d, ok := domain[rem.Spec.IncidentRef]
-		if !ok {
-			continue
-		}
-		key := decision.SoakKey(p, d)
-		if cur := last[key]; cur == nil || rem.Status.CompletionTime.After(cur.Status.CompletionTime.Time) {
-			last[key] = rem
+		bad := ph == kur8iov1alpha1.RemediationFailed || ph == kur8iov1alpha1.RemediationRejected
+		for _, name := range append([]string{rem.Spec.IncidentRef}, rem.Status.Incidents...) {
+			inc := byName[name]
+			if inc == nil || (!bad && !notFixedBy(inc, rem)) {
+				continue
+			}
+			key := decision.SoakKey(p, inc.Spec.Domain)
+			if cur := last[key]; cur == nil || rem.Status.CompletionTime.After(cur.Status.CompletionTime.Time) {
+				last[key] = rem
+			}
 		}
 	}
 	return last, nil
+}
+
+// notFixedBy reports whether a joined incident's fault outlasted a remediation
+// that succeeded for another one.
+func notFixedBy(inc *kur8iov1alpha1.Incident, rem *kur8iov1alpha1.Remediation) bool {
+	return rem.Status.Phase == kur8iov1alpha1.RemediationSucceeded && inc.Status.RemediationRef == rem.Name &&
+		inc.Status.Phase == kur8iov1alpha1.IncidentUndiagnosed &&
+		inc.Status.UndiagnosedReason == kur8iov1alpha1.UndiagnosedVerificationFailed
 }
 
 func validatePolicy(spec *kur8iov1alpha1.PolicySpec, clk clock.PassiveClock) []string {

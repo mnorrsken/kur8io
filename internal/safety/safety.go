@@ -30,6 +30,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 
@@ -133,8 +134,11 @@ type StepTarget struct {
 
 // History is what has happened before, gathered by the caller.
 type History struct {
-	// LastRun is when this runbook last started on this target. Zero if never.
+	// LastRun is when this runbook, or another one that does the same (see
+	// SameActions), last started on this target. Zero if never.
 	LastRun time.Time
+	// LastRunbook is the name of the one that ran.
+	LastRunbook string
 	// StartsLastHour are the start times of all remediations in the cluster
 	// within the last hour, dry runs excluded.
 	StartsLastHour []time.Time
@@ -351,6 +355,15 @@ func checkCircuitBreaker(in Input) []Finding {
 	return nil
 }
 
+// SameActions reports whether two runbooks do the same: the same actions with
+// the same parameters, in the same order. Names, timeouts, preconditions and
+// risk may differ.
+func SameActions(a, b *kur8iov1alpha1.Runbook) bool {
+	return slices.EqualFunc(a.Spec.Steps, b.Spec.Steps, func(x, y kur8iov1alpha1.Step) bool {
+		return equality.Semantic.DeepEqual(x.Action, y.Action)
+	})
+}
+
 func checkCooldown(in Input) []Finding {
 	if in.History.LastRun.IsZero() {
 		return nil
@@ -361,6 +374,10 @@ func checkCooldown(in Input) []Finding {
 	}
 	until := in.History.LastRun.Add(cooldown)
 	if in.Now.Before(until) {
+		if b := in.History.LastRunbook; b != "" && b != in.Runbook.Name {
+			return wait(ReasonCooldown, until, "runbook %s, which does the same as %s, ran on this target at %s; cooldown is %s",
+				b, in.Runbook.Name, in.History.LastRun.Format(time.RFC3339), cooldown)
+		}
 		return wait(ReasonCooldown, until, "runbook %s ran on this target at %s; cooldown is %s",
 			in.Runbook.Name, in.History.LastRun.Format(time.RFC3339), cooldown)
 	}

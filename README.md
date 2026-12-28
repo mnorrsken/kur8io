@@ -330,8 +330,8 @@ These rules hold in every mode and in every policy pack:
   runs unless the other control-plane nodes are healthy and still a majority.
   With one or two control-plane nodes that is never the case, and approval does
   not change it.
-- **Limits.** Six repairs an hour, a cooldown per runbook and target, and a
-  longer wait after each failure. After three failures in a row the runbook is
+- **Limits.** Six repairs an hour, a cooldown per action and target (also when
+  another runbook does the same), and a longer wait after each failure. After three failures in a row the runbook is
   disabled for that target.
 - **Other owners are respected.** Kuratio does not change objects that Argo CD,
   Flux or another controller manages. The exception is a claim whose owner put
@@ -452,6 +452,18 @@ kubectl patch remediation.kur8io.nlforge.se <name> --type merge -p '{"spec":{"ap
 kubectl patch remediation.kur8io.nlforge.se <name> --type merge -p '{"spec":{"approval":"Rejected"}}'
 ```
 
+One fault often gives several incidents. When k3s stops on a server, the kubelet,
+the container runtime and etcd each have one, and the runbook of each restarts
+k3s. These share one `Remediation`, so you approve once and k3s restarts once:
+
+```sh
+kubectl get remediation.kur8io.nlforge.se <name> -o jsonpath='{.status.incidents}'
+```
+
+An incident joins only a repair with the same actions on the same target. After
+the repair each incident is checked on its own, and one that is still there goes
+to you. A rejection counts for all of them.
+
 Approval does not lift the safety rules. If the repair still waits, its
 `Progressing` condition says what holds it: `Cooldown`, `RateLimit`,
 `MaintenanceWindow`, `Paused`, `BlastRadius` (another node is being repaired) or
@@ -499,6 +511,8 @@ spec:
 
 - The webhook gets a JSON body with the incident, its evidence and the `kubectl`
   command to look at it. `status` is `undiagnosed`, `held` or `resolved`.
+- A held repair that several incidents wait for gives one notice. `incidents` in the JSON lists
+  them, and the severity is their highest.
 - `group` in the JSON and as a label of the alert is the [group](#see-what-belongs-together) of
   the incident. Add `group` to the `group_by` of the route in Alertmanager to get one message for
   faults that began together.

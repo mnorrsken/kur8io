@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+> **Apply the CRDs before the upgrade**: a `Remediation` has the new field `status.incidents`. Without it Kuratio shares repairs all the same, but does not show for which incidents.
+>
+> Remediations that already wait during the upgrade stay separate.
+
+### Added
+- **One approval for the same repair** — incidents whose runbooks do exactly the same on the same target now share one `Remediation`. When k3s stops on a server you approve one restart, not one each for the kubelet and etcd. `status.incidents` lists the incidents it is for. After the repair each one is checked on its own, and one that is still there becomes `Undiagnosed`. A rejection counts for all. See [Approve a repair](README.md#approve-a-repair).
+- **`incidents` in notices** about a repair that waits: there is one notice for all of them, with their highest severity.
+
+### Changed
+- **The cooldown counts per action, not per runbook**: `node-restart-k3s-server` no longer restarts k3s right after `etcd-restart-k3s-server` did. This holds for the node agent without the API too.
+
 ## [0.18.0] - 2026-12-28
 
 > **Apply the CRDs before the upgrade**: there is a new kind, `NodeCheckReport`. Without its CRD Kuratio runs as before, but shows no results of the nodes.

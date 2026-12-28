@@ -36,7 +36,9 @@ const (
 // +kubebuilder:validation:XValidation:rule="has(self.dryRun) == has(oldSelf.dryRun) && (!has(self.dryRun) || self.dryRun == oldSelf.dryRun)",message="dryRun is immutable"
 // +kubebuilder:validation:XValidation:rule="!has(oldSelf.approval) || (has(self.approval) && self.approval == oldSelf.approval)",message="approval can be set once and not changed"
 type RemediationSpec struct {
-	// incidentRef is the name of the Incident this remediation fixes.
+	// incidentRef is the name of the Incident this remediation was made for.
+	// It is verified by that incident's check. status.incidents lists the
+	// others that wait for the same repair.
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
@@ -139,6 +141,17 @@ type RemediationStatus struct {
 	// phase of the remediation.
 	// +optional
 	Phase RemediationPhase `json:"phase,omitempty"`
+
+	// incidents are the names of the incidents that wait for this repair: the
+	// one in spec.incidentRef first, then those that joined it because their
+	// runbook does the same on the same target. Each is checked on its own
+	// after the repair. For humans, and for the soak of their domains. It never
+	// decides what runs.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:items:MaxLength=253
+	Incidents []string `json:"incidents,omitempty"`
 
 	// steps in runbook order.
 	// +optional

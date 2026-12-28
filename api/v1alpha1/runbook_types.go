@@ -485,8 +485,8 @@ type RunbookSpec struct {
 	// +kubebuilder:default={}
 	Verification Verification `json:"verification,omitzero"`
 
-	// cooldown is the least time between two runs of this runbook on the
-	// same target.
+	// cooldown is the least time between two runs of this runbook, or of
+	// another one with the same actions, on the same target.
 	// +optional
 	// +kubebuilder:default="30m"
 	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1m') && duration(self) <= duration('168h')",message="cooldown must be between 1m and 168h"

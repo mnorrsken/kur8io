@@ -619,6 +619,60 @@ func TestOffline(t *testing.T) {
 	}
 }
 
+// TestOfflineSameAction: two checks see the same fault, and each has its own
+// runbook that restarts the kubelet. Without the API it restarts once.
+func TestOfflineSameAction(t *testing.T) {
+	ctx := context.Background()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "down", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	eng, err := engine.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kubeadm, _ := distro.Get(distro.Kubeadm)
+	for _, same := range []bool{true, false} {
+		t.Run(fmt.Sprintf("same=%v", same), func(t *testing.T) {
+			j, dir := openJournal(t)
+			st, err := store.Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			second := offlineRunbook()
+			second.Name, second.Spec.Diagnosis = "second", kur8iov1alpha1.Diagnosis{Name: "second", Checks: []string{"second-check"}}
+			want := 1
+			if !same {
+				second.Spec.Steps[0].Action.RestartSystemdUnit = &kur8iov1alpha1.RestartSystemdUnitAction{Unit: "containerd.service"}
+				want = 2
+			}
+			if err := errors.Join(st.SetRunbooks([]kur8iov1alpha1.Runbook{offlineRunbook(), second}), st.SetPolicy(enforcePolicy()),
+				st.SetNode(&corev1.Node{Name: nodeName})); err != nil {
+				t.Fatal(err)
+			}
+			units := &fakeUnits{state: loadedUnit}
+			clk := clocktesting.NewFakePassiveClock(t0)
+			r := &Runner{NodeName: nodeName, Store: st, Engine: eng, Journal: j, Clock: clk,
+				Env: &probe.Env{KubeletHealthzURL: srv.URL, Distro: kubeadm, Units: units},
+				Ops: &nodeops.Ops{Distro: kubeadm, Units: units}}
+			a, b := healthCheck(nil), healthCheck(nil)
+			b.Name = "second-check"
+			r.SetClient(nil)
+			for _, d := range []time.Duration{0, OfflineAfter, OfflineAfter + time.Minute} {
+				clk.SetTime(t0.Add(d))
+				r.RunCheck(ctx, &a, nil)
+				r.RunCheck(ctx, &b, nil)
+			}
+			if len(units.restarts) != want {
+				t.Fatalf("restarts = %v, want %d", units.restarts, want)
+			}
+			if got := journalMessages(t, dir); strings.Contains(got, "which does the same as second") != same {
+				t.Fatalf("offline journal = %q", got)
+			}
+		})
+	}
+}
+
 // journalMessages joins the messages of the offline journal entries.
 func journalMessages(t *testing.T, dir string) string {
 	t.Helper()

@@ -58,8 +58,6 @@ func TestK3sContainerdFrozen(t *testing.T) {
 	defer dump(t)
 
 	agent := k3sAgentNode(t)
-	// TestK3sAgentStopped ran the same runbook on this node minutes ago.
-	shortCooldown(t, "node-restart-k3s-agent")
 	nodeExec(t, agent, "pkill", "-STOP", "-x", "containerd")
 	t.Cleanup(func() { _, _ = onNode(agent, "pkill", "-CONT", "-x", "containerd") })
 	stopped := time.Now()
@@ -74,9 +72,14 @@ func TestK3sContainerdFrozen(t *testing.T) {
 	})
 }
 
-// k3sAgentNode returns the lab's agent node, once it is Ready.
+// k3sAgentNode returns the lab's agent node, once it is Ready. All runbooks
+// that restart k3s-agent share a cooldown, and an earlier test may have run
+// one of them, so it is made short.
 func k3sAgentNode(t *testing.T) string {
 	t.Helper()
+	for _, rb := range []string{"node-restart-k3s-agent", "cni-restart-k3s-agent", "kube-proxy-restart-k3s-agent"} {
+		shortCooldown(t, rb)
+	}
 	var agent string
 	for n := range env.NodeIPs {
 		if !slices.Contains(env.ControlPlanes, n) {

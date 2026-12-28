@@ -18,6 +18,7 @@ package notify
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -65,6 +66,14 @@ type Notice struct {
 	Message     string
 	// Group is the incident's group, if known.
 	Group string
+	// Incidents are all that wait for the held remediation, and Severity is
+	// their highest. Without a Severity the incident's own counts.
+	Incidents []string
+	Severity  kur8iov1alpha1.Severity
+}
+
+func (n Notice) severity() kur8iov1alpha1.Severity {
+	return cmp.Or(n.Severity, n.Incident.Status.Severity).OrDefault()
 }
 
 // Sender delivers notices over HTTP.
@@ -91,7 +100,9 @@ type Payload struct {
 	Evidence    []kur8iov1alpha1.EvidenceEntry `json:"evidence,omitempty"`
 	Bundle      *kur8iov1alpha1.EvidenceBundle `json:"bundle,omitempty"`
 	Remediation string                         `json:"remediation,omitempty"`
-	Command     string                         `json:"command"`
+	// Incidents are all that wait for the held remediation, Incident first.
+	Incidents []string `json:"incidents,omitempty"`
+	Command   string   `json:"command"`
 }
 
 // NewPayload builds the webhook body of a notice.
@@ -104,7 +115,7 @@ func NewPayload(n Notice) Payload {
 		Incident:    inc.Name,
 		Domain:      string(inc.Spec.Domain),
 		Check:       inc.Spec.CheckRef,
-		Severity:    st.Severity.OrDefault(),
+		Severity:    n.severity(),
 		Target:      inc.Spec.Target,
 		NodeName:    inc.Spec.NodeName,
 		Group:       n.Group,
@@ -124,7 +135,7 @@ func NewPayload(n Notice) Payload {
 		p.Bundle = st.Bundle
 	}
 	if n.Remediation != "" {
-		p.Remediation, p.Reason, p.Message = n.Remediation, n.Reason, n.Message
+		p.Remediation, p.Reason, p.Message, p.Incidents = n.Remediation, n.Reason, n.Message, n.Incidents
 		p.Command = "kubectl get remediation.kur8io.nlforge.se " + n.Remediation + " -o yaml"
 	}
 	return p
@@ -165,7 +176,7 @@ func alertName(base string, s kur8iov1alpha1.Severity) string {
 // the future keeps it firing until then; endsAt now resolves it.
 func (s *Sender) Alert(ctx context.Context, baseURL string, n Notice, endsAt time.Time) error {
 	inc := n.Incident
-	severity := inc.Status.Severity.OrDefault()
+	severity := n.severity()
 	labels := map[string]string{
 		"alertname":   alertName(AlertName, severity),
 		"severity":    string(severity),
@@ -199,6 +210,9 @@ func (s *Sender) Alert(ctx context.Context, baseURL string, n Notice, endsAt tim
 		annotations["summary"] = fmt.Sprintf("Kuratio's repair of %s %s is held by the safety gate (%s)",
 			strings.ToLower(inc.Spec.Target.Kind), inc.Spec.Target.Name, n.Reason)
 		annotations["description"] = n.Message
+		if len(n.Incidents) > 1 {
+			annotations["description"] += "; it is for incidents " + strings.Join(n.Incidents, ", ")
+		}
 		annotations["command"] = "kubectl get remediation.kur8io.nlforge.se " + n.Remediation + " -o yaml"
 	}
 	a := alert{

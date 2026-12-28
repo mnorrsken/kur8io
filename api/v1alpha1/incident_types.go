@@ -199,6 +199,12 @@ type NotificationStatus struct {
 	// +kubebuilder:validation:MaxLength=253
 	Group string `json:"group,omitempty"`
 
+	// severity is set for a notice about a held remediation: the highest of
+	// the incidents that waited for it when the first notice was sent. All
+	// later ones carry the same.
+	// +optional
+	Severity Severity `json:"severity,omitempty"`
+
 	// endTime is when Kuratio first saw that the reason for the notice was
 	// over. Kuratio stops trying to send the resolved notice an hour later.
 	// +optional
@@ -279,7 +285,8 @@ type IncidentStatus struct {
 
 	// remediationRef is the name of the Remediation for the current episode
 	// of the fault. One remediation per episode; a reopened fault gets a new
-	// one.
+	// one. It may have been made for another incident, when that one's runbook
+	// does the same on the same target.
 	// +optional
 	// +kubebuilder:validation:MaxLength=253
 	RemediationRef string `json:"remediationRef,omitempty"`

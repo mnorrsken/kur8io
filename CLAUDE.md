@@ -70,7 +70,7 @@ Read the page for the area you touch first. Wiki skills hold cross-repo rules.
 - **Blast radius:** one node at a time. No node-side action on a
   control-plane node or etcd member, and no action on a control-plane
   component's pod, unless quorum holds without it (API down: own node only).
-- **Rate limits:** cooldown per runbook and target, global actions-per-hour
+- **Rate limits:** cooldown per action (not runbook) and target, global actions-per-hour
   cap, exponential backoff. Circuit breaker disables a runbook for a target
   after repeated failed verifications and escalates.
 - **Ownership:** never patch resources managed by GitOps or another operator (except
@@ -132,6 +132,8 @@ bounded, redacted evidence bundle and a notification; then a human acts.
   and they never hide a notice. "Seen first" is not "the cause".
 - Results on the nodes (2026-12-28, kind `NodeCheckReport`, one per node): the agent writes it when a result changes and else every
   5 min, never per run, and never into the Check (all agents watch those). For humans only; older than 15 min = unknown.
+- One approval per repair (2026-12-28): incidents whose runbooks do exactly the same on the same target share one
+  Remediation; each is verified by its own check. Never by incident group (time only), and joining never makes anything run.
 
 ## Open questions (do not decide these in code)
 

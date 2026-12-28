@@ -76,8 +76,10 @@ spec:
                   it.
                 type: boolean
               incidentRef:
-                description: incidentRef is the name of the Incident this remediation
-                  fixes.
+                description: |-
+                  incidentRef is the name of the Incident this remediation was made for.
+                  It is verified by that incident's check. status.incidents lists the
+                  others that wait for the same repair.
                 maxLength: 253
                 minLength: 1
                 type: string
@@ -229,6 +231,19 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              incidents:
+                description: |-
+                  incidents are the names of the incidents that wait for this repair: the
+                  one in spec.incidentRef first, then those that joined it because their
+                  runbook does the same on the same target. Each is checked on its own
+                  after the repair. For humans, and for the soak of their domains. It never
+                  decides what runs.
+                items:
+                  maxLength: 253
+                  type: string
+                maxItems: 32
+                type: array
+                x-kubernetes-list-type: atomic
               lastVerificationTime:
                 description: |-
                   lastVerificationTime is the time of the check observation that the

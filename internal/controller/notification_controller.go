@@ -24,6 +24,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -36,6 +37,7 @@ import (
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/bundle"
+	"github.com/mnorrsken/kur8io/internal/incidentgroup"
 	"github.com/mnorrsken/kur8io/internal/metrics"
 	"github.com/mnorrsken/kur8io/internal/notify"
 )
@@ -152,7 +154,12 @@ func (r *NotificationReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	case st.Phase != kur8iov1alpha1.IncidentUndiagnosed && held != nil &&
 		(st.Notification == nil || st.Notification.Remediation == held.Name):
 		if st.Notification == nil {
-			st.Notification = &kur8iov1alpha1.NotificationStatus{Since: held.CreationTimestamp, Remediation: held.Name}
+			severity, err := r.heldSeverity(ctx, held)
+			if err != nil {
+				return ctrl.Result{}, err
+			}
+			st.Notification = &kur8iov1alpha1.NotificationStatus{Since: held.CreationTimestamp, Remediation: held.Name,
+				Severity: severity}
 		}
 		after = r.fire(ctx, &inc, cfg, now, heldNotice(&inc, held))
 	default:
@@ -184,6 +191,10 @@ func (r *NotificationReconciler) held(ctx context.Context, inc *kur8iov1alpha1.I
 	if err := r.Get(ctx, client.ObjectKey{Name: name}, &rem); err != nil {
 		return nil, 0, client.IgnoreNotFound(err)
 	}
+	if rem.Spec.IncidentRef != inc.Name {
+		// One approval, one notice: the incident it was made for sends it.
+		return nil, 0, nil
+	}
 	switch rem.Status.Phase {
 	case "", kur8iov1alpha1.RemediationPending, kur8iov1alpha1.RemediationAwaitingApproval:
 	default:
@@ -196,10 +207,28 @@ func (r *NotificationReconciler) held(ctx context.Context, inc *kur8iov1alpha1.I
 	return &rem, 0, nil
 }
 
+// heldSeverity is the highest severity of the incidents that wait for a
+// remediation.
+func (r *NotificationReconciler) heldSeverity(ctx context.Context, rem *kur8iov1alpha1.Remediation) (kur8iov1alpha1.Severity, error) {
+	var out kur8iov1alpha1.Severity
+	for _, name := range append([]string{rem.Spec.IncidentRef}, rem.Status.Incidents...) {
+		var inc kur8iov1alpha1.Incident
+		if err := r.Get(ctx, client.ObjectKey{Name: name}, &inc); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return "", fmt.Errorf("reading incident %s: %w", name, err)
+		}
+		out = incidentgroup.Worse(out, inc.Status.Severity.OrDefault())
+	}
+	return out, nil
+}
+
 // heldNotice is the notice about a held remediation: the gate's reason and
 // findings are on its Progressing condition.
 func heldNotice(inc *kur8iov1alpha1.Incident, rem *kur8iov1alpha1.Remediation) notify.Notice {
-	n := notify.Notice{Status: notify.StatusHeld, Incident: inc, Since: rem.CreationTimestamp.Time, Remediation: rem.Name}
+	n := notify.Notice{Status: notify.StatusHeld, Incident: inc, Since: rem.CreationTimestamp.Time, Remediation: rem.Name,
+		Incidents: rem.Status.Incidents, Severity: inc.Status.Notification.Severity}
 	if c := meta.FindStatusCondition(rem.Status.Conditions, kur8iov1alpha1.ConditionProgressing); c != nil {
 		n.Reason, n.Message = c.Reason, c.Message
 	}
@@ -292,7 +321,7 @@ func (r *NotificationReconciler) resolved(ctx context.Context, inc *kur8iov1alph
 		return 0
 	}
 	n := notify.Notice{Status: notify.StatusResolved, Incident: inc, Since: ns.Since.Time, Remediation: ns.Remediation,
-		Group: ns.Group}
+		Group: ns.Group, Severity: ns.Severity}
 	var errs []error
 	if ns.WebhookSentTime != nil && cfg.WebhookURL != nil {
 		if err := r.webhook(ctx, cfg.WebhookURL, n); err != nil {

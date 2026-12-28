@@ -20,11 +20,15 @@ package fault
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 )
@@ -36,10 +40,15 @@ import (
 // alone: the tests reach the API through it.
 
 // k3sServer returns a server for a test, once all of them are well: a
-// restart waits for the others.
+// restart waits for the others. All runbooks that restart k3s share a
+// cooldown, and an earlier test may have run one of them, so it is made short.
 func k3sServer(ctx context.Context, t *testing.T, i int) string {
 	t.Helper()
 	needTopology(t, topologyK3sHA)
+	for _, rb := range []string{"node-restart-k3s-server", "etcd-restart-k3s-server", "cni-restart-k3s-server",
+		"kube-proxy-restart-k3s-server", "node-renew-k3s-server-certificates"} {
+		shortCooldown(t, rb)
+	}
 	eventually(t, "all servers are well", 5*time.Minute, func() (bool, string) {
 		for _, n := range env.ControlPlanes {
 			if !nodeReady(ctx, n) {
@@ -82,6 +91,118 @@ func k3sRestarted(ctx context.Context, t *testing.T, node, check, runbook string
 		ready := nodeReady(ctx, node)
 		return ready, readyWord(ready)
 	})
+}
+
+// TestK3sServerStopped stops k3s on a server. The kubelet, the container
+// runtime and etcd each give an incident, and the runbook of each restarts
+// k3s: a human approves once, k3s restarts once, and each check says whether
+// that fixed its own fault. A fourth incident, of a check that always sees a
+// fault, shares the repair too and goes to a human after it.
+func TestK3sServerStopped(t *testing.T) {
+	ctx := context.Background()
+	node := k3sServer(ctx, t, 1)
+	defer dump(t)
+	const stays = "test-shared-stays"
+	checks := map[string]string{kubeletCheck: "node-restart-k3s-server", runtimeCheck: "node-restart-k3s-server",
+		"etcd-member-unhealthy": "etcd-restart-k3s-server", stays: stays}
+
+	began := time.Now()
+	nodeExec(t, node, "systemctl", "stop", "k3s")
+	t.Cleanup(func() { _, _ = onNode(node, "systemctl", "start", "k3s") })
+	chk := &kur8iov1alpha1.Check{Name: stays, Spec: kur8iov1alpha1.CheckSpec{
+		Domain: "node", Interval: metav1.Duration{Duration: 10 * time.Second},
+		Source: kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourceNode, Node: &kur8iov1alpha1.NodeSource{
+			Probe:        kur8iov1alpha1.ProbeKubeletHealthz,
+			NodeSelector: &metav1.LabelSelector{MatchLabels: map[string]string{corev1.LabelHostname: node}}}},
+		FaultWhen: "true",
+	}}
+	rb := &kur8iov1alpha1.Runbook{Name: stays, Spec: kur8iov1alpha1.RunbookSpec{
+		Domain:    "node",
+		Diagnosis: kur8iov1alpha1.Diagnosis{Name: "stays", Checks: []string{stays}},
+		Risk:      kur8iov1alpha1.RiskHigh,
+		Steps: []kur8iov1alpha1.Step{{Name: "restart", Action: kur8iov1alpha1.Action{
+			Type:               kur8iov1alpha1.ActionRestartSystemdUnit,
+			RestartSystemdUnit: &kur8iov1alpha1.RestartSystemdUnitAction{Unit: "k3s.service"}}}},
+	}}
+	// First a real incident gets the remediation, then the fourth joins it.
+	eventually(t, "a remediation", 6*time.Minute, func() (bool, string) {
+		for check := range checks {
+			if inc := incidentFor(ctx, check, node); inc != nil && inc.Status.FaultPresent && inc.Status.RemediationRef != "" {
+				return true, inc.Status.RemediationRef
+			}
+		}
+		return false, "none yet"
+	})
+	for _, o := range []client.Object{rb, chk} {
+		if err := env.Client.Create(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = env.Client.Delete(ctx, o) })
+	}
+
+	var rem kur8iov1alpha1.Remediation
+	var names []string
+	eventually(t, "one remediation for all", 6*time.Minute, func() (bool, string) {
+		names = nil
+		ref := ""
+		for check, runbook := range checks {
+			inc := incidentFor(ctx, check, node)
+			if inc == nil || !inc.Status.FaultPresent || inc.Status.RemediationRef == "" {
+				return false, check + " has no remediation yet"
+			}
+			if d := inc.Status.Diagnosis; d == nil || d.RunbookRef != runbook {
+				t.Fatalf("%s: diagnosis %+v; want runbook %s", check, d, runbook)
+			}
+			if ref != "" && ref != inc.Status.RemediationRef {
+				t.Fatalf("%s has %s, another one %s", check, inc.Status.RemediationRef, ref)
+			}
+			ref = inc.Status.RemediationRef
+			names = append(names, inc.Name)
+		}
+		if err := env.Client.Get(ctx, client.ObjectKey{Name: ref}, &rem); err != nil {
+			return false, err.Error()
+		}
+		return rem.Status.Phase == kur8iov1alpha1.RemediationAwaitingApproval && !slices.ContainsFunc(names, func(n string) bool {
+				return !slices.Contains(rem.Status.Incidents, n)
+			}),
+			fmt.Sprintf("%s %s for %v", ref, rem.Status.Phase, rem.Status.Incidents)
+	})
+	approve(ctx, t, &rem)
+	if phase := remediationEnds(ctx, t, &rem); phase != kur8iov1alpha1.RemediationSucceeded {
+		t.Fatalf("remediation %s: %+v %v", phase, rem.Status.Steps, rem.Status.Conditions)
+	}
+	pid := k3sPID(t, node)
+	if pid == "0" {
+		t.Fatal("k3s was not started")
+	}
+	eventually(t, "each incident ends by its own check", 5*time.Minute, func() (bool, string) {
+		for check := range checks {
+			want := kur8iov1alpha1.IncidentResolved
+			if check == stays {
+				want = kur8iov1alpha1.IncidentUndiagnosed
+			}
+			inc := incidentFor(ctx, check, node)
+			if inc == nil || inc.Status.Phase != want {
+				return false, fmt.Sprintf("%s: %+v", check, inc)
+			}
+			t.Logf("%s: %s", check, inc.Status.History[len(inc.Status.History)-1].Message)
+		}
+		return true, "all"
+	})
+	if got := k3sPID(t, node); got != pid {
+		t.Errorf("k3s was restarted again: PID %s, was %s", got, pid)
+	}
+	var list kur8iov1alpha1.RemediationList
+	if err := env.Client.List(ctx, &list); err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range list.Items {
+		// Others do something else, such as marking a node that is down for long.
+		restarts := o.Spec.RunbookRef == stays || strings.HasSuffix(o.Spec.RunbookRef, "-restart-k3s-server")
+		if o.Name != rem.Name && restarts && o.Spec.NodeName == node && o.CreationTimestamp.After(began) {
+			t.Errorf("%s was made too, for %s: %s", o.Name, o.Spec.IncidentRef, o.Status.Phase)
+		}
+	}
 }
 
 // TestK3sServerHung freezes k3s on a server: its kubelet, API server and etcd

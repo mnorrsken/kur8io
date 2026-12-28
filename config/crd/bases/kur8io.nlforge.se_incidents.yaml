@@ -426,6 +426,16 @@ spec:
                       Undiagnosed.
                     maxLength: 253
                     type: string
+                  severity:
+                    description: |-
+                      severity is set for a notice about a held remediation: the highest of
+                      the incidents that waited for it when the first notice was sent. All
+                      later ones carry the same.
+                    enum:
+                    - critical
+                    - warning
+                    - info
+                    type: string
                   since:
                     description: |-
                       since is when the Undiagnosed episode began, or when the held
@@ -454,7 +464,8 @@ spec:
                 description: |-
                   remediationRef is the name of the Remediation for the current episode
                   of the fault. One remediation per episode; a reopened fault gets a new
-                  one.
+                  one. It may have been made for another incident, when that one's runbook
+                  does the same on the same target.
                 maxLength: 253
                 type: string
               reopenCount:

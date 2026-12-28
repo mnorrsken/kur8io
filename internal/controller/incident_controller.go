@@ -104,10 +104,14 @@ func (r *IncidentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	base := inc.DeepCopy()
 	now := r.Clock.Now()
 
-	if err := r.step(ctx, &inc, now); err != nil {
+	after, err := r.step(ctx, &inc, now)
+	if err != nil {
 		return ctrl.Result{}, err
 	}
 	if equality.Semantic.DeepEqual(base.Status, inc.Status) {
+		if after > 0 {
+			return ctrl.Result{RequeueAfter: after}, nil
+		}
 		return r.expire(ctx, &inc, now)
 	}
 	// The optimistic lock makes this fail, and retry, if a check wrote an
@@ -119,7 +123,7 @@ func (r *IncidentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return ctrl.Result{}, err
 	}
 	r.recordPhase(base, &inc)
-	return ctrl.Result{}, nil
+	return ctrl.Result{RequeueAfter: after}, nil
 }
 
 // expire deletes an incident that has been resolved for the Policy's
@@ -169,31 +173,32 @@ func incidentRetention(ctx context.Context, c client.Reader) (time.Duration, err
 	return DefaultIncidentRetention, nil
 }
 
-// step computes the next status. It may create a Remediation.
-func (r *IncidentReconciler) step(ctx context.Context, inc *kur8iov1alpha1.Incident, now time.Time) error {
+// step computes the next status. It may create a Remediation. It returns when
+// to come back if nothing changes before.
+func (r *IncidentReconciler) step(ctx context.Context, inc *kur8iov1alpha1.Incident, now time.Time) (time.Duration, error) {
 	st := &inc.Status
 	switch st.Phase {
 	case kur8iov1alpha1.IncidentResolved:
 		if !st.FaultPresent {
-			return nil
+			return 0, nil
 		}
 		if wait, err := r.pending(ctx, inc, now); err != nil || wait {
-			return err
+			return 0, err
 		}
 		if !r.reopen(inc, now) {
-			return nil
+			return 0, nil
 		}
-		return r.diagnose(ctx, inc, now)
+		return 0, r.diagnose(ctx, inc, now)
 
 	case kur8iov1alpha1.IncidentDetected:
 		if !st.FaultPresent {
 			resolve(st, now, "the fault cleared before diagnosis")
-			return nil
+			return 0, nil
 		}
 		if wait, err := r.pending(ctx, inc, now); err != nil || wait {
-			return err
+			return 0, err
 		}
-		return r.diagnose(ctx, inc, now)
+		return 0, r.diagnose(ctx, inc, now)
 
 	case kur8iov1alpha1.IncidentDiagnosed, kur8iov1alpha1.IncidentRemediating, kur8iov1alpha1.IncidentVerifying:
 		if st.RemediationRef != "" {
@@ -201,9 +206,9 @@ func (r *IncidentReconciler) step(ctx context.Context, inc *kur8iov1alpha1.Incid
 		}
 		if !st.FaultPresent {
 			resolve(st, now, "the fault cleared")
-			return nil
+			return 0, nil
 		}
-		return r.remediate(ctx, inc, now)
+		return 0, r.remediate(ctx, inc, now)
 
 	case kur8iov1alpha1.IncidentUndiagnosed:
 		// Waits for a human. Only the fault going away ends it.
@@ -211,7 +216,7 @@ func (r *IncidentReconciler) step(ctx context.Context, inc *kur8iov1alpha1.Incid
 			resolve(st, now, "the fault cleared")
 		}
 	}
-	return nil
+	return 0, nil
 }
 
 // pending reports whether the fault has not yet lasted the check's `for`.
@@ -346,12 +351,18 @@ func (r *IncidentReconciler) escalate(ctx context.Context, inc *kur8iov1alpha1.I
 	if !st.FaultPresent {
 		return false, nil
 	}
+	// The incident's own runbook: the remediation may be another incident's,
+	// whose runbook does the same.
+	name := failed.Spec.RunbookRef
+	if st.Diagnosis != nil {
+		name = st.Diagnosis.RunbookRef
+	}
 	var failedRb kur8iov1alpha1.Runbook
-	if err := r.Get(ctx, client.ObjectKey{Name: failed.Spec.RunbookRef}, &failedRb); err != nil {
+	if err := r.Get(ctx, client.ObjectKey{Name: name}, &failedRb); err != nil {
 		if apierrors.IsNotFound(err) {
 			return false, nil
 		}
-		return false, fmt.Errorf("reading runbook %s: %w", failed.Spec.RunbookRef, err)
+		return false, fmt.Errorf("reading runbook %s: %w", name, err)
 	}
 	if failedRb.Spec.LastResort {
 		return false, nil
@@ -417,7 +428,8 @@ func (r *IncidentReconciler) diagnosisVars(ctx context.Context, inc *kur8iov1alp
 	return map[string]any{"incident": obj, "evidence": evidence, "expansion": expansion}, nil
 }
 
-// remediate creates the Remediation for a diagnosed incident, unless the
+// remediate creates the Remediation for a diagnosed incident, or joins one of
+// another incident that does the same on the same target, unless the
 // domain's mode only records. A runbook that needs the node agent when there
 // is none makes the incident Undiagnosed, so a human is told.
 func (r *IncidentReconciler) remediate(ctx context.Context, inc *kur8iov1alpha1.Incident, now time.Time) error {
@@ -448,6 +460,14 @@ func (r *IncidentReconciler) remediate(ctx context.Context, inc *kur8iov1alpha1.
 	name := remediationName(inc, now)
 	if rb.Spec.LastResort {
 		name += "-lr"
+	}
+	other, err := r.joinable(ctx, inc, &rb, policy, d, name)
+	if err != nil {
+		return err
+	}
+	if other != "" {
+		st.RemediationRef = other
+		return nil
 	}
 	rem := &kur8iov1alpha1.Remediation{
 		Name:   name,
@@ -485,20 +505,38 @@ func remediationName(inc *kur8iov1alpha1.Incident, now time.Time) string {
 	return cut(inc.Name, 253-len(suffix)-3) + suffix
 }
 
-// follow mirrors the Remediation's phase on the incident.
-func (r *IncidentReconciler) follow(ctx context.Context, inc *kur8iov1alpha1.Incident, now time.Time) error {
+// follow mirrors the Remediation's phase on the incident. When the
+// Remediation is another incident's, its success or failure says nothing yet
+// about this one: judgeJoined does. It returns when to come back.
+func (r *IncidentReconciler) follow(ctx context.Context, inc *kur8iov1alpha1.Incident, now time.Time) (time.Duration, error) {
 	st := &inc.Status
 	var rem kur8iov1alpha1.Remediation
 	if err := r.Get(ctx, client.ObjectKey{Name: st.RemediationRef}, &rem); err != nil {
 		if !apierrors.IsNotFound(err) {
-			return fmt.Errorf("reading remediation %s: %w", st.RemediationRef, err)
+			return 0, fmt.Errorf("reading remediation %s: %w", st.RemediationRef, err)
 		}
 		// Deleted by a human: a new one may be created.
 		st.RemediationRef = ""
 		incident.SetPhase(st, now, kur8iov1alpha1.IncidentDiagnosed, "the remediation was deleted")
-		return nil
+		return 0, nil
 	}
 	name := rem.Name
+	if rem.Spec.IncidentRef != inc.Name {
+		switch rem.Status.Phase {
+		case kur8iov1alpha1.RemediationSucceeded, kur8iov1alpha1.RemediationFailed:
+			return r.judgeJoined(ctx, inc, &rem, now)
+		case kur8iov1alpha1.RemediationSkipped:
+			if !st.FaultPresent {
+				break
+			}
+			// Such as because the other incident's fault cleared, or its
+			// runbook may not run. This one now gets its own, with its own
+			// gate and approval.
+			st.RemediationRef = ""
+			incident.SetPhase(st, now, kur8iov1alpha1.IncidentDiagnosed, "remediation "+name+", made for another incident, was skipped")
+			return 0, r.remediate(ctx, inc, now)
+		}
+	}
 	switch rem.Status.Phase {
 	case kur8iov1alpha1.RemediationRunning:
 		incident.SetPhase(st, now, kur8iov1alpha1.IncidentRemediating, "remediation "+name+" is running")
@@ -510,7 +548,7 @@ func (r *IncidentReconciler) follow(ctx context.Context, inc *kur8iov1alpha1.Inc
 		resolve(st, now, "remediation "+name+" succeeded and verification passed")
 	case kur8iov1alpha1.RemediationFailed:
 		if ok, err := r.escalate(ctx, inc, &rem, now); err != nil || ok {
-			return err
+			return 0, err
 		}
 		undiagnosed(st, now, kur8iov1alpha1.UndiagnosedVerificationFailed,
 			"remediation "+name+" failed: "+phaseMessage(rem.Status.Conditions))
@@ -519,11 +557,11 @@ func (r *IncidentReconciler) follow(ctx context.Context, inc *kur8iov1alpha1.Inc
 		// The incident stays Diagnosed and ends if the fault goes away.
 		if !st.FaultPresent {
 			resolve(st, now, "the fault cleared")
-			return nil
+			return 0, nil
 		}
 		incident.SetPhase(st, now, kur8iov1alpha1.IncidentDiagnosed, "remediation "+name+" is "+string(rem.Status.Phase))
 	}
-	return nil
+	return 0, nil
 }
 
 func resolve(st *kur8iov1alpha1.IncidentStatus, now time.Time, msg string) {
@@ -579,6 +617,7 @@ func (r *IncidentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&kur8iov1alpha1.Incident{}).
 		Owns(&kur8iov1alpha1.Remediation{}).
+		Watches(&kur8iov1alpha1.Remediation{}, handler.EnqueueRequestsFromMapFunc(r.joinedIncidents)).
 		Watches(&kur8iov1alpha1.Policy{}, handler.EnqueueRequestsFromMapFunc(r.policyIncidents)).
 		Named("incident").
 		Complete(r)

@@ -224,7 +224,7 @@ func Status(name string, prev *kur8iov1alpha1.IncidentGroupStatus, incidents []k
 		if st.StartTime == nil || m.StartTime.Before(st.StartTime) {
 			st.StartTime = m.StartTime.DeepCopy()
 		}
-		st.Severity = worse(st.Severity, m.Severity)
+		st.Severity = Worse(st.Severity, m.Severity)
 		switch {
 		case m.EndTime == nil:
 			open = true
@@ -250,7 +250,7 @@ func Status(name string, prev *kur8iov1alpha1.IncidentGroupStatus, incidents []k
 // update brings a listed incident up to date with its Incident.
 func update(m *kur8iov1alpha1.GroupedIncident, inc *kur8iov1alpha1.Incident, now time.Time) {
 	st := &inc.Status
-	m.Severity = worse(m.Severity, st.Severity.OrDefault())
+	m.Severity = Worse(m.Severity, st.Severity.OrDefault())
 	if st.Group.StartTime.Before(&m.StartTime) {
 		m.StartTime = st.Group.StartTime
 	}
@@ -275,7 +275,8 @@ var ranks = map[kur8iov1alpha1.Severity]int{
 	kur8iov1alpha1.SeverityCritical: 3,
 }
 
-func worse(a, b kur8iov1alpha1.Severity) kur8iov1alpha1.Severity {
+// Worse returns the higher of two severities.
+func Worse(a, b kur8iov1alpha1.Severity) kur8iov1alpha1.Severity {
 	if ranks[b] > ranks[a] {
 		return b
 	}

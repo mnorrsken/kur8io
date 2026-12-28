@@ -116,14 +116,15 @@ func (r *Runner) actOffline(ctx context.Context, c *kur8iov1alpha1.Check, o inci
 	}
 	rb, lastResort := first, false
 	// The first choice ran during this run of faults and did not end it.
-	if tried := snap.OfflineRuns[first.Name]; last != nil && !tried.IsZero() && !tried.Before(since) {
+	if tried, ran := lastOfflineRun(snap, first); last != nil && !tried.IsZero() && !tried.Before(since) {
 		if wait := tried.Add(escalateAfter(first)); now.Before(wait) {
 			r.noteOffline(c.Name, fmt.Sprintf("runbook %s ran at %s; the last resort %s may follow at %s",
-				first.Name, tried.UTC().Format(time.RFC3339), last.Name, wait.UTC().Format(time.RFC3339)))
+				ran, tried.UTC().Format(time.RFC3339), last.Name, wait.UTC().Format(time.RFC3339)))
 			return
 		}
 		rb, lastResort = last, true
 	}
+	lastRun, lastRunbook := lastOfflineRun(snap, rb)
 	in := safety.Input{
 		Now:     now,
 		Policy:  snap.Policy,
@@ -132,7 +133,7 @@ func (r *Runner) actOffline(ctx context.Context, c *kur8iov1alpha1.Check, o inci
 		// Its own node only, so the quorum is not asked: it cannot be read
 		// without the API, and the node is down for the cluster already.
 		Node:       snap.Node,
-		History:    safety.History{LastRun: snap.OfflineRuns[rb.Name]},
+		History:    safety.History{LastRun: lastRun, LastRunbook: lastRunbook},
 		LastResort: lastResort,
 	}
 	for _, s := range rb.Spec.Steps {
@@ -184,6 +185,19 @@ func (r *Runner) actOffline(ctx context.Context, c *kur8iov1alpha1.Check, o inci
 		"lastResort", lastResort, "failed", report.Failed)
 	r.noteOffline(c.Name, report.Message)
 	_ = r.Store.PutOfflineReport(report)
+}
+
+// lastOfflineRun is when the agent last ran rb on its own, or another runbook
+// that does the same: two checks that see the same fault restart a unit once.
+func lastOfflineRun(snap store.Snapshot, rb *kur8iov1alpha1.Runbook) (last time.Time, name string) {
+	last, name = snap.OfflineRuns[rb.Name], rb.Name
+	for i := range snap.Runbooks {
+		o := &snap.Runbooks[i]
+		if t := snap.OfflineRuns[o.Name]; t.After(last) && safety.SameActions(o, rb) {
+			last, name = t, o.Name
+		}
+	}
+	return last, name
 }
 
 // escalateAfter is how long the first choice gets to fix the fault before

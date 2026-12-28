@@ -282,6 +282,9 @@ func TestCheck(t *testing.T) {
 		// Cooldown.
 		{"in cooldown", func(in *Input) { in.History.LastRun = now.Add(-10 * time.Minute) },
 			Wait, ReasonCooldown, now.Add(20 * time.Minute)},
+		{"in cooldown of a runbook that does the same", func(in *Input) {
+			in.History.LastRun, in.History.LastRunbook = now.Add(-10*time.Minute), "other"
+		}, Wait, ReasonCooldown, now.Add(20 * time.Minute)},
 		{"cooldown over", func(in *Input) { in.History.LastRun = now.Add(-31 * time.Minute) }, Proceed, "", time.Time{}},
 		{"unset cooldown uses the default", func(in *Input) {
 			in.Runbook.Spec.Cooldown = metav1.Duration{}
@@ -563,4 +566,35 @@ func usePlugin(in *Input, risk kur8iov1alpha1.Risk) {
 	in.Policy.Spec.Plugins = []kur8iov1alpha1.PluginPolicy{{Name: pluginCilium, Actions: []kur8iov1alpha1.PluginCall{actionResync}}}
 	in.Policy.Status.Plugins = []kur8iov1alpha1.PluginStatus{{Name: pluginCilium, Node: nodeName,
 		Actions: []kur8iov1alpha1.PluginActionStatus{{Name: actionResync, Risk: risk, DryRun: true}}}}
+}
+
+func TestSameActions(t *testing.T) {
+	restart := func(unit string) kur8iov1alpha1.Step {
+		return kur8iov1alpha1.Step{Name: "a step", Action: kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRestartSystemdUnit,
+			RestartSystemdUnit: &kur8iov1alpha1.RestartSystemdUnitAction{Unit: unit}}}
+	}
+	named := restart("k3s.service")
+	named.Name, named.Timeout = "another name", metav1.Duration{Duration: time.Minute}
+	tests := []struct {
+		name string
+		a, b []kur8iov1alpha1.Step
+		want bool
+	}{
+		{"the same", []kur8iov1alpha1.Step{restart("k3s.service")}, []kur8iov1alpha1.Step{restart("k3s.service")}, true},
+		{"another name and timeout", []kur8iov1alpha1.Step{restart("k3s.service")}, []kur8iov1alpha1.Step{named}, true},
+		{"another unit", []kur8iov1alpha1.Step{restart("k3s.service")}, []kur8iov1alpha1.Step{restart("k3s-agent.service")}, false},
+		{"one step more", []kur8iov1alpha1.Step{restart("a")}, []kur8iov1alpha1.Step{restart("a"), restart("b")}, false},
+		{"another order", []kur8iov1alpha1.Step{restart("a"), restart("b")}, []kur8iov1alpha1.Step{restart("b"), restart("a")}, false},
+		{"another action", []kur8iov1alpha1.Step{restart("a")},
+			[]kur8iov1alpha1.Step{{Name: "a step", Action: kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRebootNode}}}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a, b := &kur8iov1alpha1.Runbook{}, &kur8iov1alpha1.Runbook{}
+			a.Spec.Steps, b.Spec.Steps = tt.a, tt.b
+			if got := SameActions(a, b); got != tt.want {
+				t.Errorf("SameActions = %v, want %v", got, tt.want)
+			}
+		})
+	}
 }

@@ -60,8 +60,8 @@ spec:
               cooldown:
                 default: 30m
                 description: |-
-                  cooldown is the least time between two runs of this runbook on the
-                  same target.
+                  cooldown is the least time between two runs of this runbook, or of
+                  another one with the same actions, on the same target.
                 type: string
                 x-kubernetes-validations:
                 - message: cooldown must be between 1m and 168h

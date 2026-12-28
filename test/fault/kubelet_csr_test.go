@@ -112,8 +112,10 @@ func awaitingApproval(ctx context.Context, t *testing.T, find func() *kur8iov1al
 		return rem.Status.Phase == kur8iov1alpha1.RemediationAwaitingApproval,
 			fmt.Sprintf("%s %s after %s", rem.Name, rem.Status.Phase, time.Since(since).Round(time.Second))
 	})
-	if rem.Spec.RunbookRef != runbook {
-		t.Fatalf("runbook %s; want %s", rem.Spec.RunbookRef, runbook)
+	// Not the remediation's: that may be of another incident, whose runbook
+	// does the same.
+	if d := find().Status.Diagnosis; d == nil || d.RunbookRef != runbook {
+		t.Fatalf("diagnosis %+v; want runbook %s", d, runbook)
 	}
 	return &rem
 }

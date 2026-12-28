@@ -16,6 +16,8 @@ limitations under the License.
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -112,6 +114,40 @@ var _ = Describe("Policy Controller", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(p), p)).To(Succeed())
 		Expect(p.Status.Domains).To(BeEmpty())
+	})
+
+	It("counts a shared remediation for the domains of all its incidents", func() {
+		r := &PolicyReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+		p := validPolicy()
+		p.Spec.Domains = []kur8iov1alpha1.DomainPolicy{{Name: testDomain, Mode: kur8iov1alpha1.ModeSuggest},
+			{Name: etcdDomain, Mode: kur8iov1alpha1.ModeSuggest}}
+		a := validIncident("soak-shared-a")
+		create(ctx, a)
+		b := faultyIncidentIn(ctx, "etcd", "soak-shared-b", "etcd-health", testT0)
+		rem := validRemediation("soak-shared-rem")
+		rem.Spec.IncidentRef = a.Name
+		create(ctx, rem)
+		at := metav1.NewTime(testT0)
+		set := func(phase kur8iov1alpha1.RemediationPhase) {
+			rem.Status.Phase, rem.Status.CompletionTime = phase, &at
+			rem.Status.Incidents = []string{a.Name, b.Name}
+			Expect(k8sClient.Status().Update(ctx, rem)).To(Succeed())
+		}
+		problems := func() []string {
+			got, err := r.problems(ctx, p)
+			Expect(err).NotTo(HaveOccurred())
+			return slices.Sorted(maps.Keys(got))
+		}
+		set(kur8iov1alpha1.RemediationRejected)
+		Expect(problems()).To(Equal([]string{"etcd", testDomain}))
+		set(kur8iov1alpha1.RemediationSucceeded)
+		Expect(problems()).To(BeEmpty())
+
+		By("it worked for the first incident, not for the second")
+		b.Status.RemediationRef = rem.Name
+		b.Status.Phase, b.Status.UndiagnosedReason = kur8iov1alpha1.IncidentUndiagnosed, kur8iov1alpha1.UndiagnosedVerificationFailed
+		Expect(k8sClient.Status().Update(ctx, b)).To(Succeed())
+		Expect(problems()).To(Equal([]string{"etcd"}))
 	})
 
 	It("says whether the node agent is installed, and follows a change", func() {

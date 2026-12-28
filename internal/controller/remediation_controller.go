@@ -126,6 +126,9 @@ func (r *RemediationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		return ctrl.Result{}, r.finished(ctx, &rem)
 	}
 	base := rem.DeepCopy()
+	if err := r.noteIncidents(ctx, &rem); err != nil {
+		return ctrl.Result{}, err
+	}
 	res, err := r.step(ctx, &rem, r.Clock.Now())
 	if err != nil {
 		return ctrl.Result{}, err
@@ -144,6 +147,34 @@ func (r *RemediationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		return ctrl.Result{}, r.finished(ctx, &rem)
 	}
 	return res, nil
+}
+
+// maxIncidents matches the CRD's maxItems on status.incidents.
+const maxIncidents = 32
+
+// noteIncidents lists the incidents that wait for the remediation, so that
+// whoever approves it sees them all. Before the start one whose fault cleared
+// leaves the list; afterwards the list only grows.
+func (r *RemediationReconciler) noteIncidents(ctx context.Context, rem *kur8iov1alpha1.Remediation) error {
+	var list kur8iov1alpha1.IncidentList
+	if err := r.List(ctx, &list); err != nil {
+		return fmt.Errorf("listing incidents: %w", err)
+	}
+	var joined []string
+	if rem.Status.StartTime != nil {
+		joined = slices.Clone(rem.Status.Incidents)
+	}
+	for i := range list.Items {
+		inc := &list.Items[i]
+		if inc.Status.RemediationRef == rem.Name && inc.Status.Phase != kur8iov1alpha1.IncidentResolved {
+			joined = append(joined, inc.Name)
+		}
+	}
+	joined = slices.DeleteFunc(joined, func(n string) bool { return n == rem.Spec.IncidentRef })
+	slices.Sort(joined)
+	all := append([]string{rem.Spec.IncidentRef}, slices.Compact(joined)...)
+	rem.Status.Incidents = all[:min(len(all), maxIncidents)]
+	return nil
 }
 
 // finished records a finished remediation for the circuit breaker and prunes
@@ -563,7 +594,7 @@ func (r *RemediationReconciler) verify(ctx context.Context, ru *run) (ctrl.Resul
 	if now.Before(first) {
 		return ctrl.Result{RequeueAfter: first.Sub(now)}, nil
 	}
-	interval, err := r.checkInterval(ctx, inc.Spec.CheckRef)
+	interval, err := checkInterval(ctx, r.Client, inc.Spec.CheckRef)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -603,9 +634,10 @@ func (r *RemediationReconciler) verify(ctx context.Context, ru *run) (ctrl.Resul
 	return ctrl.Result{RequeueAfter: min(interval, deadline.Sub(now))}, nil
 }
 
-func (r *RemediationReconciler) checkInterval(ctx context.Context, name string) (time.Duration, error) {
+// checkInterval is how often a check runs, or the default when it is gone.
+func checkInterval(ctx context.Context, cl client.Reader, name string) (time.Duration, error) {
 	var c kur8iov1alpha1.Check
-	if err := r.Get(ctx, client.ObjectKey{Name: name}, &c); err != nil {
+	if err := cl.Get(ctx, client.ObjectKey{Name: name}, &c); err != nil {
 		if apierrors.IsNotFound(err) {
 			return defaultCheckInterval, nil
 		}
@@ -660,7 +692,7 @@ func (r *RemediationReconciler) gate(ctx context.Context, ru *run) (safety.Verdi
 		in.Steps = append(in.Steps, safety.StepTarget{Action: s.Action.Type, Object: obj,
 			ControlPlanePod: in.ControlPlane != nil && r.controlPlanePod(ctx, rem, s.Action, obj)})
 	}
-	h, err := r.history(ctx, rem, ru.now)
+	h, err := r.history(ctx, rem, ru.rb, ru.now)
 	if err != nil {
 		return safety.Verdict{}, err
 	}
@@ -794,10 +826,21 @@ func (r *RemediationReconciler) stepObject(ctx context.Context, a kur8iov1alpha1
 
 // history gathers the other remediations' record for the gate. Dry runs do
 // not count.
-func (r *RemediationReconciler) history(ctx context.Context, self *kur8iov1alpha1.Remediation, now time.Time) (safety.History, error) {
+func (r *RemediationReconciler) history(ctx context.Context, self *kur8iov1alpha1.Remediation, rb *kur8iov1alpha1.Runbook,
+	now time.Time) (safety.History, error) {
 	var list kur8iov1alpha1.RemediationList
 	if err := r.APIReader.List(ctx, &list); err != nil {
 		return safety.History{}, fmt.Errorf("listing remediations: %w", err)
+	}
+	var rbs kur8iov1alpha1.RunbookList
+	if err := r.List(ctx, &rbs); err != nil {
+		return safety.History{}, fmt.Errorf("listing runbooks: %w", err)
+	}
+	same := map[string]bool{self.Spec.RunbookRef: true}
+	for i := range rbs.Items {
+		if safety.SameActions(&rbs.Items[i], rb) {
+			same[rbs.Items[i].Name] = true
+		}
 	}
 	var h safety.History
 	key := safety.TargetKey(self.Spec.Target)
@@ -812,8 +855,8 @@ func (r *RemediationReconciler) history(ctx context.Context, self *kur8iov1alpha
 			if now.Sub(start.Time) < time.Hour {
 				h.StartsLastHour = append(h.StartsLastHour, start.Time)
 			}
-			if sameTarget && o.Spec.RunbookRef == self.Spec.RunbookRef && start.After(h.LastRun) {
-				h.LastRun = start.Time
+			if sameTarget && same[o.Spec.RunbookRef] && start.After(h.LastRun) {
+				h.LastRun, h.LastRunbook = start.Time, o.Spec.RunbookRef
 			}
 		}
 		switch o.Status.Phase {
