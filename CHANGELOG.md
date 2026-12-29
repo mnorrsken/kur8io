@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Changed
+- **No extra login to approve or reject in the web UI** when you are still signed in at your login provider: the UI renews the login for changes by itself. If the provider has to ask you something, you get the link to sign in as before. See [Approve from the UI](docs/ui.md#approve-from-the-ui).
+
 ## [0.21.0] - 2026-12-28
 
 > **If you use the chart `kur8io-ui`, uninstall it before you upgrade** and move its values under `ui`: see [Move from the chart `kur8io-ui`](docs/ui.md#move-from-the-chart-kur8io-ui). Kuratio's chart does not install while the old one is there and `ui.enabled` is on.

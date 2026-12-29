@@ -3,6 +3,7 @@
 	// user. What it will do is shown next to the button that says yes.
 	import { api, post } from '../api';
 	import { href, targetText } from '../format';
+	import { loginHref, renewLogin } from '../login';
 	import { tone } from '../status';
 	import type { RemediationDetail, UserState } from '../types';
 	import Pill from './Pill.svelte';
@@ -11,6 +12,7 @@
 
 	const o = $derived(d.object);
 	const name = $derived(o.metadata.name);
+	const page = $derived('/remediations/' + encodeURIComponent(name));
 	const path = $derived('me/remediations/' + encodeURIComponent(name) + '/approval');
 	const joined = $derived(d.incidents ?? []);
 	const steps = $derived(d.runbookObject?.spec?.steps ?? []);
@@ -18,14 +20,35 @@
 	let access = $state<UserState | null>(null);
 	let answer = $state<'Approved' | 'Rejected' | null>(null);
 	let sending = $state(false);
+	let renewing = $state(false);
 	let sent = $state(false);
 	let error = $state('');
 
+	// The login for changes ends before the one for reading. The provider can
+	// often renew it without asking, and then the page just loads again.
+	async function loadAccess() {
+		const s = await api<UserState>(path);
+		renewing = renewLogin(s.state, page);
+		access = s;
+	}
+
 	$effect(() => {
-		api<UserState>(path)
-			.then((s) => (access = s))
-			.catch((e) => (error = String(e.message ?? e)));
+		loadAccess().catch((e) => (error = String(e.message ?? e)));
 	});
+
+	async function choose(a: 'Approved' | 'Rejected') {
+		sending = true;
+		error = '';
+		try {
+			// The login may have ended since the page was opened.
+			await loadAccess();
+			if (access?.state === 'ok') answer = a;
+		} catch (e) {
+			error = e instanceof Error ? e.message : String(e);
+		} finally {
+			sending = false;
+		}
+	}
 
 	async function send() {
 		if (!answer || sending) return;
@@ -38,7 +61,7 @@
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 			// The login may have ended, or somebody else answered.
-			access = await api<UserState>(path).catch(() => access);
+			await loadAccess().catch(() => {});
 			onanswer();
 		} finally {
 			sending = false;
@@ -98,16 +121,18 @@
 			</div>
 		{:else}
 			<div class="row">
-				<button class="btn" onclick={() => (answer = 'Approved')}>Approve…</button>
-				<button class="btn" onclick={() => (answer = 'Rejected')}>Reject…</button>
+				<button class="btn" onclick={() => choose('Approved')} disabled={sending}>Approve…</button>
+				<button class="btn" onclick={() => choose('Rejected')} disabled={sending}>Reject…</button>
 				<span class="muted">as {access.user}</span>
 			</div>
 		{/if}
+	{:else if renewing}
+		<p class="prose-sm" role="status">Renewing your login…</p>
 	{:else if access?.state === 'signin'}
 		<p class="prose-sm">
 			To approve or reject, <a
 				class="link"
-				href={'/auth/login?rd=' + encodeURIComponent('/remediations/' + encodeURIComponent(name))}
+				href={loginHref(page)}
 				data-sveltekit-reload>sign in again</a
 			>. Your login for changes has ended.
 		</p>

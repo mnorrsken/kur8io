@@ -121,8 +121,9 @@ Kubernetes knows who it is and its RBAC decides. This needs:
   the other spec fields.
 
 The token is kept encrypted in cookies that scripts cannot read, until it
-expires. After that, reading still works and the UI asks the user to sign in
-again before an approval or an edit.
+expires. After that, reading still works. For an approval the UI gets a new token
+without asking, if the user is still signed in at the provider (`prompt=none`). If not,
+and before an edit, it asks the user to sign in again.
 
 The user's name is written to the object as the field manager of
 `spec.approval`, and the UI shows it. It is a label: somebody who may patch

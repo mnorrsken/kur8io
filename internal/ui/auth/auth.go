@@ -159,58 +159,85 @@ type flow struct {
 	Nonce    string `json:"n"`
 	Verifier string `json:"v"`
 	Redirect string `json:"r"`
+	Silent   bool   `json:"q,omitempty"`
 	Expires  int64  `json:"exp"`
 }
 
+// flowCookieName gives a silent login a cookie of its own: it starts by itself,
+// and must not break a login in another tab.
+func flowCookieName(silent bool, state string) string {
+	if silent {
+		return flowCookie + "_" + state
+	}
+	return flowCookie
+}
+
+// login starts a login. With silent=1 the provider must not ask the user
+// anything: it answers with a login if the user is still signed in there, and
+// with an error if not.
 func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
 	f := flow{
 		State:    randString(),
 		Nonce:    randString(),
 		Verifier: oauth2.GenerateVerifier(),
 		Redirect: safeRedirect(r.URL.Query().Get("rd")),
+		Silent:   r.URL.Query().Get("silent") == "1",
 		Expires:  time.Now().Add(10 * time.Minute).Unix(),
 	}
-	a.setCookie(w, flowCookie, f, 10*time.Minute)
-	u := a.oauth.AuthCodeURL(f.State, oidc.Nonce(f.Nonce), oauth2.S256ChallengeOption(f.Verifier))
-	http.Redirect(w, r, u, http.StatusFound)
+	opts := []oauth2.AuthCodeOption{oidc.Nonce(f.Nonce), oauth2.S256ChallengeOption(f.Verifier)}
+	if f.Silent {
+		opts = append(opts, oauth2.SetAuthURLParam("prompt", "none"))
+	}
+	a.setCookie(w, flowCookieName(f.Silent, f.State), f, 10*time.Minute)
+	http.Redirect(w, r, a.oauth.AuthCodeURL(f.State, opts...), http.StatusFound)
 }
 
 func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
 	var f flow
-	if !a.readCookie(r, flowCookie, &f) || f.Expires < time.Now().Unix() {
+	if !a.readCookie(r, flowCookieName(true, q.Get("state")), &f) && !a.readCookie(r, flowCookie, &f) || f.Expires < time.Now().Unix() {
 		http.Error(w, "login expired, start again", http.StatusBadRequest)
 		return
 	}
-	a.clearCookie(w, flowCookie)
-	q := r.URL.Query()
+	a.clearCookie(w, flowCookieName(f.Silent, f.State))
+	fail := func(msg string, code int) {
+		if f.Silent {
+			// Nobody asked for this login: go back, where the page offers a
+			// normal one.
+			slog.Info("silent login failed", "reason", msg)
+			http.Redirect(w, r, f.Redirect, http.StatusFound)
+			return
+		}
+		http.Error(w, msg, code)
+	}
 	if e := q.Get("error"); e != "" {
-		http.Error(w, "login failed: "+e+" "+q.Get("error_description"), http.StatusUnauthorized)
+		fail("login failed: "+e+" "+q.Get("error_description"), http.StatusUnauthorized)
 		return
 	}
 	if q.Get("state") != f.State {
-		http.Error(w, "login state mismatch", http.StatusBadRequest)
+		fail("login state mismatch", http.StatusBadRequest)
 		return
 	}
 	tok, err := a.oauth.Exchange(r.Context(), q.Get("code"), oauth2.VerifierOption(f.Verifier))
 	if err != nil {
 		slog.Warn("oidc code exchange failed", "err", err)
-		http.Error(w, "login failed", http.StatusUnauthorized)
+		fail("login failed", http.StatusUnauthorized)
 		return
 	}
 	raw, ok := tok.Extra("id_token").(string)
 	if !ok {
-		http.Error(w, "provider returned no id_token", http.StatusUnauthorized)
+		fail("provider returned no id_token", http.StatusUnauthorized)
 		return
 	}
 	idt, err := a.verifier.Verify(r.Context(), raw)
 	if err != nil || idt.Nonce != f.Nonce {
 		slog.Warn("oidc token verification failed", "err", err)
-		http.Error(w, "login failed", http.StatusUnauthorized)
+		fail("login failed", http.StatusUnauthorized)
 		return
 	}
 	var claims map[string]any
 	if err := idt.Claims(&claims); err != nil {
-		http.Error(w, "reading claims failed", http.StatusUnauthorized)
+		fail("reading claims failed", http.StatusUnauthorized)
 		return
 	}
 	u := User{
@@ -225,7 +252,12 @@ func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	if !a.allowed(u) {
 		slog.Info("login denied", "sub", u.Subject, "email", u.Email)
-		http.Error(w, "you are not allowed to use this app", http.StatusForbidden)
+		fail("you are not allowed to use this app", http.StatusForbidden)
+		return
+	}
+	// A silent login only renews: it never changes who is signed in here.
+	if old, ok := a.session(r); f.Silent && (!ok || old.Subject != u.Subject) {
+		fail("another user is signed in at the provider", http.StatusForbidden)
 		return
 	}
 	// Groups were only needed for the check; long group lists would not
