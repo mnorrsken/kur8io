@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-29
+
+> The fault tests of the new and changed checks pass on kind. The other fault-injection suites, also the k3s lab, were **not run** for this release.
+
 ### Added
 - **The check `control-plane-cannot-start`** — an API server, controller-manager or scheduler (kubeadm) whose container does not start for 5 minutes, such as one with an image that does not exist. The crash-loop check does not see that. Only reported, with the kubelet's reason and the image.
 - **Why an API server is down** — `control-plane-apiserver-not-ready` now also says what the API server's container does, how it last ended and the last error in its log (kubeadm). The agent asks the container runtime, so this works without any API server. The probe `APIServerReadyz` has the new fields `container`, `lastExit` and `lastLog`.
