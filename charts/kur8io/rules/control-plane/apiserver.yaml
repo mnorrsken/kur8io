@@ -10,10 +10,15 @@
 # control-plane nodes keep quorum; without the API for 5 minutes the agent
 # restarts its own node's API server.
 #
+# The evidence container, last-exit and last-log comes from the container
+# runtime, so it also says why the only API server of a cluster is down. No
+# incident can be written then: it is in the agent's journal.
+#
 # kubeadm only: on k3s the API server runs inside k3s.service (the
 # node-restart-k3s-server runbook, high risk), so k3s has no runbook here.
 #
-# Fault tests: test/fault/control_plane_test.go (kind, three control planes).
+# Fault tests: test/fault/control_plane_test.go (kind, three control planes) and
+# apiserver_test.go (kind: the only API server gets a flag it does not know).
 apiVersion: kur8io.nlforge.se/v1alpha1
 kind: Check
 metadata:
@@ -39,6 +44,12 @@ spec:
       expression: result.error
     - name: failed-checks
       expression: "result.failedChecks.join(', ')"
+    - name: container
+      expression: result.container
+    - name: last-exit
+      expression: result.lastExit
+    - name: last-log
+      expression: result.lastLog
     - name: kubelet-version
       expression: "has(node.status) ? node.status.nodeInfo.kubeletVersion : ''"
 ---

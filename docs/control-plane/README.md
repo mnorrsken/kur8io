@@ -10,6 +10,7 @@ The API server, the scheduler and the controller-manager. etcd has
 | `control-plane-apiserver-not-ready` | critical | The node's own API server fails `/readyz` | 1m | kubeadm: `control-plane-restart-apiserver`. k3s: report |
 | `control-plane-no-leader` | critical | The Lease of the scheduler or controller-manager was not renewed for a minute | 1m | `control-plane-restart-scheduler` or `control-plane-restart-controller-manager` |
 | `control-plane-crash-loop` | critical | A control-plane pod is in a crash loop (kubeadm) | 5m | report |
+| `control-plane-cannot-start` | critical | A control-plane pod has a container that does not start, mostly because of its image (kubeadm) | 5m | report |
 | `control-plane-apiserver-throttling` | warning | The API server turns away more than 10 requests a minute (429) | 5m | report |
 | `control-plane-stored-objects-large` | warning | The objects of one kind take more than 100 MiB and 1% of the node's memory | 15m | report |
 | `control-plane-pods-not-scheduled` | critical | Pods wait for 2 minutes and the scheduler never looked at them | 1m | report |
@@ -50,6 +51,29 @@ code and the last message. Look at the newest change in
 crictl ps -a --name kube-apiserver
 crictl logs <container-id>
 ```
+
+**Cannot start.** The kubelet never got a container to run. The evidence has its reason,
+such as `ImagePullBackOff`, and the image. Correct the manifest in
+`/etc/kubernetes/manifests`, or make the image available.
+
+**API server not ready.** For kubeadm the evidence also says what its container does:
+
+| `container` | Meaning |
+| --- | --- |
+| `running` | It is alive, but not ready. See `failed-checks` |
+| `exited` | It crashes. `last-exit` and `last-log` say how and why |
+| `not started` | The pod is there without a container, mostly because of its image |
+| `no pod` | The kubelet has no usable manifest: it is missing, or it is not valid YAML |
+
+With one control-plane node there is no API server left to write the incident to. The
+same evidence is then in the agent's journal on that node, a minute after the fault
+began:
+
+```sh
+sudo grep '"evidence"' /var/lib/kur8io/journal.jsonl | tail -1
+```
+
+For the last two cases, the kubelet has the details: `journalctl -u kubelet -n 100`.
 
 **Throttling.** The evidence names the busiest priority level. Find the client that
 sends too much, often a controller in a loop:

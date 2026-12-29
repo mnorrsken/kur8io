@@ -26,7 +26,7 @@ every repair, and what to do about the faults Kuratio only reports.
 | Domain | Repairs by itself (in `enforce`) | Asks first, or only reports |
 | --- | --- | --- |
 | [`node`](docs/node/README.md) | A hung kubelet, k3s-agent or container runtime; a node out of memory; a lost node, with [fencing](docs/node/fencing.md) | Reboot, k3s server restart, certificates, kubelet CSRs, a lost node without fencing, a node left cordoned |
-| [`control-plane`](docs/control-plane/README.md) | An API server that stays not ready; a scheduler or controller-manager without a leader (kubeadm) | Crash loops, throttling (429), pods nobody schedules |
+| [`control-plane`](docs/control-plane/README.md) | An API server that stays not ready; a scheduler or controller-manager without a leader (kubeadm) | Crash loops, pods that cannot start, throttling (429), pods nobody schedules |
 | [`etcd`](docs/etcd/README.md) | A hung member; a fragmented database | No leader, a full database, `NOSPACE`, a slow disk |
 | [`cni`](docs/cni/README.md) | A broken Flannel, Cilium or kindnet agent on a node; leaked pod addresses; stuck pods | OVN-Kubernetes, Multus networks a pod cannot have, Cilium operator, nodes that cannot reach each other, full pod ranges, MTU |
 | [`kube-proxy`](docs/kube-proxy/README.md) | Lost Service rules on a node | Crash loops |
@@ -568,7 +568,8 @@ by itself:
 | `etcd-restart-member` | `etcd` |
 
 What it did is in the journal on the node, and becomes an Event on the Node
-(reason `OfflineRemediation`) when the API is back:
+(reason `OfflineRemediation`) when the API is back. The journal also has the
+evidence of faults that no incident could be written for (`"kind":"evidence"`):
 
 ```sh
 sudo tail /var/lib/kur8io/journal.jsonl

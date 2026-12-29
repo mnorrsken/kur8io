@@ -34,6 +34,7 @@ import (
 
 const (
 	controlPlaneCrashLoopCheck = "control-plane-crash-loop"
+	controlPlaneNoStartCheck   = "control-plane-cannot-start"
 	kubeProxyCrashLoopCheck    = "kube-proxy-crash-loop"
 	coreDNSCrashLoopCheck      = "dns-coredns-crash-loop"
 	coreDNSReplicasCheck       = "dns-coredns-replicas-missing"
@@ -112,6 +113,43 @@ func TestSchedulerCrashLoop(t *testing.T) {
 	inc := waitUndiagnosed(t, find, broken, 9*time.Minute)
 	if !strings.Contains(evidence(inc, "last-exit"), "exit 1") {
 		t.Fatalf("last-exit evidence %q; want exit 1", evidence(inc, "last-exit"))
+	}
+
+	nodeExec(t, cp, "cp", backup, manifest)
+	waitCleared(t, find, 4*time.Minute)
+}
+
+// TestSchedulerImageMissing gives the scheduler's static pod an image that
+// does not exist, so the kubelet never starts it.
+func TestSchedulerImageMissing(t *testing.T) {
+	needTopology(t, "basic")
+	ctx := context.Background()
+	defer dump(t)
+	cp := env.ControlPlanes[0]
+	manifest := "/etc/kubernetes/manifests/kube-scheduler.yaml"
+	backup := "/root/kube-scheduler.yaml.orig"
+	image := "registry.invalid/kube-scheduler:kur8io-fault-test"
+	nodeExec(t, cp, "cp", manifest, backup)
+	t.Cleanup(func() {
+		_, _ = onNode(cp, "cp", backup, manifest)
+		eventually(t, "kube-scheduler leads again", 4*time.Minute, func() (bool, string) {
+			return leaseFresh(ctx, "kube-scheduler")
+		})
+	})
+	nodeExec(t, cp, "sed", "-i", "s#image: .*#image: "+image+"#", manifest)
+	broken := time.Now()
+
+	pod := "kube-scheduler-" + cp
+	find := func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, controlPlaneNoStartCheck, pod) }
+	inc := waitUndiagnosed(t, find, broken, 9*time.Minute)
+	if got := evidence(inc, "waiting"); !strings.Contains(got, "Pull") {
+		t.Fatalf("waiting evidence %q; want the failed pull", got)
+	}
+	if got := evidence(inc, "image"); got != image {
+		t.Fatalf("image evidence %q; want %s", got, image)
+	}
+	if crash := incidentForTarget(ctx, controlPlaneCrashLoopCheck, pod); crash != nil && crash.Status.FaultPresent {
+		t.Fatal("the crash-loop check sees this fault too")
 	}
 
 	nodeExec(t, cp, "cp", backup, manifest)

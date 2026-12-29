@@ -341,6 +341,9 @@ func (r *Runner) RunCheck(ctx context.Context, c *kur8iov1alpha1.Check, node *co
 	// Offline runbooks act on the node itself, never on a target it named.
 	for _, o := range obs {
 		if o.Target == nodeTarget {
+			if err != nil {
+				r.noteEvidence(c, o)
+			}
 			r.actOffline(ctx, c, o)
 		}
 	}

@@ -285,8 +285,12 @@ func nodeProbes() []Probe {
 				{"url", tString, "what was asked"},
 				{"statusCode", tInt, "0 without an answer"},
 				{"failedChecks", tStrings, "the parts that are not ready"},
+				{"container", tString, "when it is not ready: `running`, `exited`, `not started` (mostly the image) or `no pod` (no usable manifest); " +
+					"empty when the container runtime does not say"},
+				{"lastExit", tString, "how and when the API server's container last ended"},
+				{"lastLog", tString, "the last error in that container's log, or its last line; at most 512 bytes"},
 			},
-			Notes: []string{noteControlPlane},
+			Notes: []string{noteControlPlane, "`container`, `lastExit` and `lastLog` are for kubeadm: on k3s the API server has no container."},
 		}),
 		nodeProbe(kur8iov1alpha1.ProbeAPIServerFlowControl, onControlPlane, "result.rejectedPerMinute > 10.0", Probe{
 			Description: "Reads how many requests the node's own API server turned away because it was too busy.",

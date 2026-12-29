@@ -57,6 +57,9 @@ type offlineState struct {
 	// running are the offline runs this process is in the middle of; a
 	// report still "started" that is not here was cut off by a restart.
 	running map[string]bool
+	// evidence is the run of faults, by its start, whose evidence each check
+	// has journaled.
+	evidence map[string]time.Time
 	// noted is the last offline journal message per check, so a hold is
 	// journaled once, not on every run.
 	noted map[string]string
@@ -93,6 +96,32 @@ func (r *Runner) trackFault(check string, fault bool) {
 	case r.off.faultSince[check].IsZero():
 		r.off.faultSince[check] = r.Clock.Now()
 	}
+}
+
+// noteEvidence journals a fault's evidence when no incident could be written
+// for it, once in a run of faults and after the check's for: it may be all
+// that tells a human why the only API server is down.
+func (r *Runner) noteEvidence(c *kur8iov1alpha1.Check, o incident.Observation) {
+	r.mu.Lock()
+	since := r.off.faultSince[c.Name]
+	r.mu.Unlock()
+	if !o.Fault || len(o.Evidence) == 0 || since.IsZero() || r.Clock.Now().Sub(since) < c.Spec.For.Duration {
+		return
+	}
+	var parts []string
+	for _, e := range o.Evidence {
+		if e.Value != "" {
+			parts = append(parts, string(e.Name)+": "+e.Value)
+		}
+	}
+	r.note(func() bool {
+		if r.off.evidence == nil {
+			r.off.evidence = map[string]time.Time{}
+		}
+		was := r.off.evidence[c.Name]
+		r.off.evidence[c.Name] = since
+		return !was.Equal(since)
+	}, journal.Entry{Kind: journal.KindEvidence, Check: c.Name, Message: strings.Join(parts, "; ")})
 }
 
 // actOffline runs an offline runbook for a fault while the API is

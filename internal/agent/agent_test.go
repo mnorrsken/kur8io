@@ -175,7 +175,7 @@ func TestRunCheck(t *testing.T) {
 	// without the API, the fault goes to the journal only
 	r.RunCheck(ctx, &chk, nil)
 	r.RunCheck(ctx, &chk, nil)
-	if got := readKinds(t, dir); strings.Join(got, ",") != "fault,sync-failed" {
+	if got := readKinds(t, dir); strings.Join(got, ",") != "fault,evidence,sync-failed" {
 		t.Fatalf("journal = %v", got)
 	}
 
@@ -210,7 +210,7 @@ func TestRunCheck(t *testing.T) {
 	if inc.Status.FaultPresent {
 		t.Fatal("the incident still has the fault")
 	}
-	if got := readKinds(t, dir); strings.Join(got, ",") != "fault,sync-failed,synced,clear" {
+	if got := readKinds(t, dir); strings.Join(got, ",") != "fault,evidence,sync-failed,synced,clear" {
 		t.Fatalf("journal = %v", got)
 	}
 
@@ -220,7 +220,7 @@ func TestRunCheck(t *testing.T) {
 	bad.Spec.FaultWhen = "result.nope"
 	r.RunCheck(ctx, &bad, nil)
 	r.RunCheck(ctx, &bad, nil)
-	if got := readKinds(t, dir); strings.Join(got, ",") != "fault,sync-failed,synced,clear,probe-error" {
+	if got := readKinds(t, dir); strings.Join(got, ",") != "fault,evidence,sync-failed,synced,clear,probe-error" {
 		t.Fatalf("journal = %v", got)
 	}
 
@@ -230,7 +230,7 @@ func TestRunCheck(t *testing.T) {
 	newer.Spec.Source.Node.Probe = "FromTheFuture"
 	r.RunCheck(ctx, &newer, nil)
 	r.RunCheck(ctx, &newer, nil)
-	if got := readKinds(t, dir); strings.Join(got, ",") != "fault,sync-failed,synced,clear,probe-error,probe-error" {
+	if got := readKinds(t, dir); strings.Join(got, ",") != "fault,evidence,sync-failed,synced,clear,probe-error,probe-error" {
 		t.Fatalf("journal = %v", got)
 	}
 	if err := c.List(ctx, &list); err != nil || len(list.Items) != 1 {
@@ -617,6 +617,70 @@ func TestOffline(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestEvidenceWithoutAPI: a fault that no incident can be written for leaves
+// its evidence in the journal, once, and only after the check's for.
+func TestEvidenceWithoutAPI(t *testing.T) {
+	ctx := context.Background()
+	healthy := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if !healthy {
+			http.Error(w, "password=hunter2", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+	eng, err := engine.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, dir := openJournal(t)
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk := clocktesting.NewFakePassiveClock(t0)
+	r := &Runner{NodeName: nodeName, Store: st, Engine: eng, Journal: j, Clock: clk,
+		Env: &probe.Env{KubeletHealthzURL: srv.URL}}
+	chk := healthCheck(nil)
+	chk.Spec.For = metav1.Duration{Duration: time.Minute}
+	chk.Spec.Evidence = append(chk.Spec.Evidence, kur8iov1alpha1.EvidenceRule{Name: "body", Expression: "result.body"},
+		kur8iov1alpha1.EvidenceRule{Name: "empty", Expression: "''"})
+	at := func(d time.Duration, want string) {
+		t.Helper()
+		clk.SetTime(t0.Add(d))
+		r.RunCheck(ctx, &chk, nil)
+		if got := strings.Join(readKinds(t, dir), ","); got != want {
+			t.Fatalf("after %s: journal = %s, want %s", d, got, want)
+		}
+	}
+	at(0, "fault,sync-failed")
+	at(59*time.Second, "fault,sync-failed")
+	at(time.Minute, "fault,sync-failed,evidence")
+	at(2*time.Minute, "fault,sync-failed,evidence")
+	healthy = true
+	at(3*time.Minute, "fault,sync-failed,evidence,clear")
+	healthy = false
+	at(210*time.Second, "fault,sync-failed,evidence,clear,fault")
+	at(270*time.Second, "fault,sync-failed,evidence,clear,fault,evidence")
+	data, err := os.ReadFile(filepath.Join(dir, journal.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(data); strings.Contains(got, "hunter2") ||
+		!strings.Contains(got, `"message":"error: status 503; body: password=[REDACTED]`) || strings.Contains(got, "empty:") {
+		t.Fatalf("journal:\n%s", got)
+	}
+
+	// With the API the incident has the evidence.
+	r.SetClient(newClient(t))
+	healthy = true
+	at(6*time.Minute, "fault,sync-failed,evidence,clear,fault,evidence,clear,synced")
+	healthy = false
+	at(7*time.Minute, "fault,sync-failed,evidence,clear,fault,evidence,clear,synced,fault")
+	at(9*time.Minute, "fault,sync-failed,evidence,clear,fault,evidence,clear,synced,fault")
 }
 
 // TestOfflineSameAction: two checks see the same fault, and each has its own

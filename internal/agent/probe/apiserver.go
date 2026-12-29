@@ -48,9 +48,15 @@ const maxFailedChecks = 10
 //	statusCode    int, 0 without an answer
 //	failedChecks  list of string, the checks /readyz reports failed
 //
-// ok means 200.
+// and, when it is not ready, the fields of staticPod. ok means 200.
 func apiServerReadyz(ctx context.Context, env *Env, r Result) {
 	r["statusCode"], r["failedChecks"] = int64(0), []string{}
+	r["container"], r["lastExit"], r["lastLog"] = "", "", ""
+	defer func() {
+		if r["ok"] != true {
+			staticPod(ctx, env, "kube-apiserver", r)
+		}
+	}()
 	resp, err := apiServerGet(ctx, env, "/readyz?verbose", r)
 	if err != nil {
 		r.fail(err)

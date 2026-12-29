@@ -89,3 +89,33 @@ func TestKubeletStoppedWithOneAPIServerDown(t *testing.T) {
 	leader, id := leaderNode(ctx)
 	t.Logf("API server down on %s; the lease is held by %s (%s)", cp, leader, id)
 }
+
+// TestOnlyAPIServerCrashes gives the only API server a flag it does not know.
+// Nobody can read its pod or write an incident then, so the agent's journal
+// must say why it is down. The API is back before the agent acts on its own.
+func TestOnlyAPIServerCrashes(t *testing.T) {
+	needTopology(t, "basic")
+	defer dump(t)
+	cp := env.ControlPlanes[0]
+	const journal = "/var/lib/kur8io/journal.jsonl"
+	before := nodeExec(t, cp, "sh", "-c", "wc -l < "+journal)
+	nodeExec(t, cp, "cp", apiServerManifest, "/root/kube-apiserver.yaml")
+	t.Cleanup(func() {
+		_, _ = onNode(cp, "cp", "/root/kube-apiserver.yaml", apiServerManifest)
+		eventually(t, "API server back on "+cp, 4*time.Minute, func() (bool, string) {
+			out, err := onNode(cp, "curl", "-sk", "https://127.0.0.1:6443/readyz")
+			return err == nil && strings.TrimSpace(out) == "ok", out
+		})
+	})
+	nodeExec(t, cp, "sed", "-i", `s/^\(    - kube-apiserver\)$/\1\n    - --kur8io-fault-test=1/`, apiServerManifest)
+	if out := nodeExec(t, cp, "grep", "-c", "kur8io-fault-test", apiServerManifest); out != "1" {
+		t.Fatalf("the flag was not added to %s", apiServerManifest)
+	}
+
+	eventually(t, "the reason in the agent's journal", 4*time.Minute, func() (bool, string) {
+		out, _ := onNode(cp, "sh", "-c", "tail -n +$(("+strings.TrimSpace(before)+" + 1)) "+journal+
+			` | grep '"kind":"evidence","check":"control-plane-apiserver-not-ready"'`)
+		return strings.Contains(out, "last-log: Error: unknown flag: --kur8io-fault-test") &&
+			strings.Contains(out, "exit 1"), out
+	})
+}

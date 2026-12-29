@@ -34,6 +34,7 @@ import (
 const (
 	KindStart       = "start"        // the agent started
 	KindFault       = "fault"        // a check found a fault
+	KindEvidence    = "evidence"     // the evidence of a fault that no incident could be written for
 	KindClear       = "clear"        // the fault is gone
 	KindProbeError  = "probe-error"  // a check could not be evaluated
 	KindSyncFailed  = "sync-failed"  // an observation could not be written to the API

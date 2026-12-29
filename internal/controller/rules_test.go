@@ -58,6 +58,7 @@ const (
 	// crashLoopCheck stands for the three crash-loop checks, which share
 	// their faultWhen.
 	crashLoopCheck       = "control-plane-crash-loop"
+	cannotStartCheck     = "control-plane-cannot-start"
 	replicasCheck        = "dns-coredns-replicas-missing"
 	namespaceCheck       = "api-machinery-namespace-stuck-terminating"
 	plegCheck            = "node-kubelet-pleg-unhealthy"
@@ -445,6 +446,19 @@ var _ = Describe("Built-in rules", func() {
 			crashingPod(7, runningSince(2*time.Hour), 2*time.Hour), false),
 		Entry("crash loop: waiting for an image", crashLoopCheck,
 			crashingPod(0, map[string]any{keyWaiting: map[string]any{keyReason: "ImagePullBackOff"}}, 0), false),
+		Entry("cannot start: the image is not there", cannotStartCheck,
+			crashingPod(0, waitingFor("ImagePullBackOff"), 0), true),
+		Entry("cannot start: between two attempts to pull", cannotStartCheck, crashingPod(0, waitingFor("ErrImagePull"), 0), true),
+		Entry("cannot start: a volume does not mount", cannotStartCheck, crashingPod(0, waitingFor("ContainerCreating"), 0), true),
+		Entry("cannot start: waiting without a reason", cannotStartCheck,
+			crashingPod(0, map[string]any{keyWaiting: map[string]any{}}, 0), true),
+		Entry("cannot start: a crash loop has its own rule", cannotStartCheck,
+			crashingPod(4, waitingFor("CrashLoopBackOff"), time.Minute), false),
+		Entry("cannot start: the program is not in the image, a crash loop too", cannotStartCheck,
+			crashingPod(4, waitingFor("RunContainerError"), time.Minute), false),
+		Entry("cannot start: running", cannotStartCheck, crashingPod(0, runningSince(time.Hour), 0), false),
+		Entry("cannot start: no status yet", cannotStartCheck, map[string]any{
+			keyMetadata: map[string]any{keyName: "p"}, keySpec: map[string]any{}, podStatus: map[string]any{}}, false),
 		Entry("crash loop: no status yet", crashLoopCheck, map[string]any{
 			keyMetadata: map[string]any{keyName: "p"}, keySpec: map[string]any{}, podStatus: map[string]any{}}, false),
 		Entry("CoreDNS replicas: one of two available", replicasCheck, coreDNSDeployment(2, 1), true),
@@ -919,9 +933,14 @@ func crashingPod(restarts int64, state map[string]any, lastEnded time.Duration) 
 	}
 	return map[string]any{
 		keyMetadata: map[string]any{keyName: "kube-scheduler-cp1", keyNamespace: metav1.NamespaceSystem},
-		keySpec:     map[string]any{"nodeName": "cp1"},
-		podStatus:   map[string]any{keyPhase: phaseRunning, "containerStatuses": []any{c}},
+		keySpec: map[string]any{"nodeName": "cp1",
+			"containers": []any{map[string]any{keyName: "main", "image": "registry.example/main:v1"}}},
+		podStatus: map[string]any{keyPhase: phaseRunning, "containerStatuses": []any{c}},
 	}
+}
+
+func waitingFor(reason string) map[string]any {
+	return map[string]any{keyWaiting: map[string]any{keyReason: reason, keyMessage: "the kubelet's words"}}
 }
 
 func runningSince(ago time.Duration) map[string]any {

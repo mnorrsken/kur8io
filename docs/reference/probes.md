@@ -625,8 +625,12 @@ Fields of `result`:
 | `url` | string | what was asked |
 | `statusCode` | int | 0 without an answer |
 | `failedChecks` | list of strings | the parts that are not ready |
+| `container` | string | when it is not ready: `running`, `exited`, `not started` (mostly the image) or `no pod` (no usable manifest); empty when the container runtime does not say |
+| `lastExit` | string | how and when the API server's container last ended |
+| `lastLog` | string | the last error in that container's log, or its last line; at most 512 bytes |
 
 - Only useful on control-plane nodes: select them with nodeSelector.
+- `container`, `lastExit` and `lastLog` are for kubeadm: on k3s the API server has no container.
 
 ```yaml
 source:
