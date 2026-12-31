@@ -269,6 +269,9 @@ jobs:
           - name: test-fault-ha
             target: test-fault-ha
             args: ""
+          - name: test-fault-workloads
+            target: test-fault-workloads
+            args: ""
     steps:
       - name: Checkout
         uses: actions/checkout@v7

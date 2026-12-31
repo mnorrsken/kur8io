@@ -234,6 +234,15 @@ K3S_LAB_HOSTS ?= 10.14.20.20 10.14.20.21
 K3S_LAB_USER ?= ubuntu
 K3S_HA_KUBECONFIG ?= $(or $(TMPDIR),/tmp)/$(FAULT_CLUSTER)-k3s-ha.yaml
 
+.PHONY: test-fault-workloads
+test-fault-workloads: ## Run the fault tests of Kuratio Workloads on a fresh kind cluster.
+	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-workloads >/dev/null 2>&1 || true
+	$(KIND) create cluster --name $(FAULT_CLUSTER)-workloads --config test/fault/kind.yaml
+	$(if $(PREBUILT_IMG),$(CONTAINER_TOOL) tag $(PREBUILT_IMG) $(FAULT_IMG),$(CONTAINER_TOOL) build -t $(FAULT_IMG) .)
+	$(KIND) load docker-image $(FAULT_IMG) --name $(FAULT_CLUSTER)-workloads
+	KIND_CLUSTER=$(FAULT_CLUSTER)-workloads FAULT_TOPOLOGY=workloads IMG=$(FAULT_IMG) \
+		go test -tags=fault ./test/fault/ -v -count=1 -parallel 10 -timeout 40m -run '^TestWorkload' $(FAULT_ARGS)
+
 .PHONY: test-fault-k3s
 test-fault-k3s: ## Run the k3s fault tests on the lab VMs. Reset them first: bin/ansible-run cluster k3s-lab --tags reset (ansible workspace).
 	$(CONTAINER_TOOL) build --platform linux/amd64 -t $(FAULT_IMG) .
@@ -262,6 +271,13 @@ test-fault-okd: ## Run the OVN-Kubernetes and OpenShift network fault tests on t
 	FAULT_TOPOLOGY=okd OKD_LAB_USER=$(OKD_LAB_USER) IMG=localhost/$(FAULT_IMG) \
 		go test -tags=fault ./test/fault/ -v -count=1 -timeout 120m -run '^Test(OVN|OVS|OpenShift)' $(FAULT_ARGS)
 
+.PHONY: test-fault-workloads-okd
+test-fault-workloads-okd: ## Run the fault tests of Kuratio Workloads on the OKD lab VM, with real Routes.
+	$(CONTAINER_TOOL) build --platform linux/amd64 -t localhost/$(FAULT_IMG) .
+	$(CONTAINER_TOOL) save localhost/$(FAULT_IMG) | ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new $(OKD_LAB_USER)@$(OKD_LAB_SERVER) sudo podman load
+	FAULT_TOPOLOGY=workloads-okd IMG=localhost/$(FAULT_IMG) \
+		go test -tags=fault ./test/fault/ -v -count=1 -parallel 10 -timeout 40m -run '^TestWorkload' $(FAULT_ARGS)
+
 .PHONY: cleanup-test-fault
 cleanup-test-fault: ## Delete the fault-injection clusters in Docker.
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER)
@@ -269,6 +285,7 @@ cleanup-test-fault: ## Delete the fault-injection clusters in Docker.
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-cilium
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-networking
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-platform
+	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-workloads
 	@test/fault/k3s-ha.sh down $(FAULT_CLUSTER)-k3s-ha
 
 .PHONY: cleanup-test-e2e

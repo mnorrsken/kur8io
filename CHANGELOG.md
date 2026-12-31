@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+- **Kuratio Workloads** — Kuratio for the teams' own applications, on OpenShift or any other Kubernetes: a program and a chart of its own (`kur8io-workloads`), from the same image. Its Policy, incidents and remediations are in the namespace where things happen, and the usual roles `view`, `edit` and `admin` there decide who sees, approves and sets them. A namespace joins with a Policy, and lets Kuratio restart pods with a RoleBinding. Nine checks, one repair. See [Kuratio Workloads](docs/workloads.md). Nothing changes for Kuratio in the cluster.
+- **One list of all your incidents** — in the web UI of Kuratio Workloads every user sees all namespaces that they may read, and nothing of the others. It signs in with OpenShift's own login, or with OIDC.
+
 ## [0.22.0] - 2026-12-29
 
 > The fault tests of the new and changed checks pass on kind. The other fault-injection suites, also the k3s lab, were **not run** for this release.

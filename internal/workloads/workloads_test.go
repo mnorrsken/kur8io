@@ -18,6 +18,7 @@ package workloads
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -577,12 +578,20 @@ func TestManager(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- mgr.Start(w.ctx) }()
 	for end := time.Now().Add(30 * time.Second); ; time.Sleep(200 * time.Millisecond) {
-		// The bundle is the last thing that is written.
+		// The bundle is the last thing that is written about the incident. Other
+		// checks and runbooks may still wait for their first turn.
+		var checks kur8iov1alpha1.CheckList
+		var runbooks kur8iov1alpha1.RunbookList
 		var incs kur8iov1alpha1.IncidentList
+		if err := errors.Join(admin.List(w.ctx, &checks, client.InNamespace(own)), admin.List(w.ctx, &runbooks, client.InNamespace(own))); err != nil {
+			t.Fatal(err)
+		}
+		waiting := slices.ContainsFunc(checks.Items, func(c kur8iov1alpha1.Check) bool { return len(c.Status.Conditions) == 0 }) ||
+			slices.ContainsFunc(runbooks.Items, func(r kur8iov1alpha1.Runbook) bool { return len(r.Status.Conditions) == 0 })
 		if err := admin.List(w.ctx, &incs, client.InNamespace(shopNS)); err != nil {
 			t.Fatal(err)
 		}
-		if len(incs.Items) == 1 && incs.Items[0].Status.Bundle != nil {
+		if !waiting && len(incs.Items) == 1 && incs.Items[0].Status.Bundle != nil {
 			if incs.Items[0].Status.Phase != kur8iov1alpha1.IncidentUndiagnosed || len(incs.Items[0].Status.Bundle.Errors) > 0 {
 				t.Errorf("incident: %+v", incs.Items[0].Status)
 			}
@@ -594,7 +603,7 @@ func TestManager(t *testing.T) {
 		default:
 		}
 		if time.Now().After(end) {
-			t.Fatalf("no incident with a bundle: %+v", incs.Items)
+			t.Fatalf("rules that did not run: %v, or no incident with a bundle: %+v", waiting, incs.Items)
 		}
 	}
 	w.sharedNamesNoTeam()

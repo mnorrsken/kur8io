@@ -2,8 +2,9 @@
 
 Offline-first Kubernetes operator that detects and repairs faults in cluster
 infrastructure (control plane, etcd, kubelet, runtime, CNI, DNS; later storage,
-capacity, networking) with built-in rules. Application workloads are out of scope,
-except PostgreSQL replicas run by CloudNativePG (domain `database`).
+capacity, networking) with built-in rules. Application workloads are out of its scope,
+except PostgreSQL replicas run by CloudNativePG (domain `database`): they have a program of
+their own, Kuratio Workloads (see below).
 
 The design in the Gypsum wiki is the source of truth: page `Kuratio` (overview,
 architecture, safety model, open questions, decisions) and `Kuratio Milestone 1
@@ -67,6 +68,19 @@ Read the page for the area you touch first. Wiki skills hold cross-repo rules.
   from the tokens in `web/src/app.css`, always next to a text (`Pill`).
 - `kur8io-ui` stays as the name in approvals (field manager), cookies and the browser's storage.
 
+## Kuratio Workloads (2026-12-31, `docs/workloads.md`, wiki `Kuratio Workloads`)
+
+- `cmd/workloads`, `internal/workloads`, chart `charts/kur8io-workloads`, group `workloads.kur8io.nlforge.se`, all kinds
+  namespaced. Same reconcilers: their namespace is empty for the cluster. No agent, plugins, host network or fixed user ID.
+- The program registers the Go types of `api/v1alpha1` under its own group. The narrow types in `api/workloads/v1alpha1` only
+  make the CRDs: a new field there must exist in both.
+- A team's namespace joins with the Policy `default`; the Policy `platform` in Kuratio's own namespace is the most that any may.
+  `internal/tenancy` decides both, for the controller and the UI. Shared rules live in Kuratio's own namespace.
+- Never: act outside the remediation's own namespace, read Secrets or ConfigMaps of teams, or write a team's name into a shared
+  object (Check, Runbook, platform Policy) or into a message that another team sees.
+- `cmd/ui -workloads`: what a user may see is asked with their own token, before anything is counted. What they may not see
+  answers the same as what does not exist. A login is required.
+
 ## Safety rules (never relax these)
 
 - **No LLM required.** Rules ship with the operator; no dependency outside the
@@ -104,7 +118,7 @@ bounded, redacted evidence bundle and a notification; then a human acts.
 
 ## Decisions (2026-12-14 to 20; the full list is on wiki `Kuratio`)
 
-- All seven kinds are cluster-scoped. No `RunJob`: a Job runs any command.
+- All seven kinds of `kur8io.nlforge.se` are cluster-scoped. No `RunJob`: a Job runs any command.
 - No admission webhooks: CRD CEL validation, CEL compiled by the controller
   with errors in status. A ValidatingAdmissionPolicy is not a webhook.
 - Controller and agent talk only through API objects. API down (5 min): the

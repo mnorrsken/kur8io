@@ -1,0 +1,151 @@
+# Kuratio Workloads
+
+Kuratio for the teams' own workloads on OpenShift or any other Kubernetes. It is a program and a
+chart of its own, from the same image as Kuratio for the cluster. It works with or without that
+one, and neither touches the objects of the other.
+
+- Everything is in the namespace where it happens: `Policy`, `Incident` and `Remediation`
+  (API group `workloads.kur8io.nlforge.se`).
+- Kubernetes RBAC decides who sees and repairs what. The usual roles `view`, `edit` and `admin`
+  in a namespace are enough.
+- It runs as one Deployment. No node agent, no plugins, no host network, no special rights on
+  OpenShift.
+
+A new install looks at nothing: a namespace joins when it gets a Policy.
+
+## Install
+
+```sh
+helm install kur8io-workloads oci://ghcr.io/mnorrsken/charts/kur8io-workloads --version <version> \
+  --namespace kur8io-workloads --create-namespace --set platform.mode=suggest
+```
+
+Give it a namespace of its own: everybody who is signed in may read the shared rules there. Helm
+installs the CRDs only the first time. Before an upgrade, apply those in the chart's folder `crds`.
+
+`platform` in [`values.yaml`](../charts/kur8io-workloads/values.yaml) makes the Policy named
+`platform`. It is the most that any namespace may, so the lower mode of the two counts:
+
+| Value | Default | Meaning |
+| --- | --- | --- |
+| `platform.mode` | `observe` | `observe` records only, `suggest` proposes repairs that wait for approval, `enforce` also runs low-risk repairs alone where the team wants that |
+| `platform.paused` | `false` | Stops the repairs in all namespaces |
+| `platform.maxActionsPerHour` | `30` | Repairs per hour, all namespaces together |
+| `platform.maintenanceWindows` | none | Times without repairs, everywhere |
+| `platform.notification` | none | Alertmanager or webhook for incidents that need a human. The notice has the label `namespace`, to route it to the team |
+
+## Join a namespace
+
+An `admin` of the namespace makes the Policy, always with the name `default`:
+
+```yaml
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Policy
+metadata:
+  name: default
+  namespace: shop
+spec:
+  defaultMode: suggest
+```
+
+Kuratio reads the workloads there from now on. It still cannot repair. For that, the same admin
+gives it the right to delete pods in this namespace:
+
+```sh
+oc create rolebinding kur8io-repair -n shop --clusterrole=kur8io-workloads-repair \
+  --serviceaccount=kur8io-workloads:kur8io-workloads
+```
+
+The condition `CanRepair` on the Policy says if that works. To leave, delete the Policy: the
+incidents and remediations go with it. Delete the RoleBinding too.
+
+`default`, `openshift`, everything that starts with `openshift-` or `kube-`, and Kuratio's own
+namespace can never join.
+
+`enforce` starts after 7 days in `suggest` without a failed or rejected repair (`soakPeriod`).
+The other fields are limits, windows, `paused` and `incidentRetention`: see
+`oc explain policies.workloads.kur8io.nlforge.se.spec`.
+
+## Who may do what
+
+| Role in the namespace | May |
+| --- | --- |
+| `view` | See incidents, remediations and the Policy |
+| `edit` | Also approve and reject repairs |
+| `admin` | Also make and change the Policy, and delete remediations |
+
+Nobody but Kuratio can make incidents or remediations. Kuratio itself may read pods, Deployments,
+Jobs, Events and the like in all namespaces, but no Secrets, ConfigMaps or logs. The only
+Secrets it can read are those in its own namespace, for the notices.
+
+To approve without the UI:
+
+```sh
+oc get wlincident,wlremediation -n shop
+oc patch wlremediation <name> -n shop --type merge -p '{"spec":{"approval":"Approved"}}'
+```
+
+## What it looks for
+
+| Check | Finds | For | Then |
+| --- | --- | --- | --- |
+| `workload-pod-not-ready` | A pod runs but is not ready, while another pod of the same ReplicaSet is | 10 min | `workload-restart-not-ready-pod` |
+| `workload-crash-loop` | A container that keeps ending | 5 min | report |
+| `workload-image-pull` | An image that cannot be pulled | 5 min | report |
+| `workload-pod-unschedulable` | A pod that fits on no node | 10 min | report |
+| `workload-pod-stuck-deleting` | A pod that should have been gone 10 minutes ago | - | report |
+| `workload-rollout-stuck` | A Deployment whose new version does not get ready in time (`progressDeadlineSeconds`) | - | report |
+| `workload-job-failed` | A failed Job, until it is deleted or a later one of the same CronJob works | - | report |
+| `workload-quota-blocks-pods` | A quota or limit that refuses new pods | 5 min | report |
+| `workload-route-not-admitted` | A Route that the router does not take | 5 min | report |
+
+All are `warning`. *Report* means an `Undiagnosed` incident: Kuratio has no repair, a human has
+to look. The exact conditions are in
+[`charts/kur8io-workloads/rules`](../charts/kur8io-workloads/rules).
+
+The only repair is to restart one pod of a ReplicaSet (low risk, once in 30 minutes for the same
+pod). It changes nothing that Git or another operator manages. One repair runs at a time in a
+namespace, and only in the namespace of the incident.
+
+## Web UI
+
+Every user signs in and sees the incidents, remediations and Policies of all namespaces that they
+may read, in one list. A filter narrows it to some of them. A namespace that you may not read is
+not shown, not counted and not named. Approve and Reject work with your own rights.
+
+On OpenShift, with its own login:
+
+```sh
+helm upgrade kur8io-workloads oci://ghcr.io/mnorrsken/charts/kur8io-workloads --version <version> \
+  --namespace kur8io-workloads --reset-then-reuse-values \
+  --set ui.enabled=true --set ui.host=kuratio.apps.example.com
+```
+
+This makes a Route and an `OAuthClient`, so it needs a cluster admin. The login asks for the
+scope `user:full`, because the UI approves as you. The token stays in your browser, encrypted, in
+cookies that scripts cannot read. The UI sends it only to the API server.
+
+- With Argo CD, or another tool that only renders the chart, set
+  `ui.auth.openshift.existingSecret` and make the `OAuthClient` and the Secret yourself.
+  Otherwise each sync makes a new secret.
+- Is the certificate of the OAuth route from a CA that the pods do not know? Put it in a
+  ConfigMap with the key `ca-bundle.crt`, named in `ui.auth.openshift.caConfigMap`.
+- Elsewhere, use `ui.auth.oidc` with `ui.auth.openshift.enabled=false`, and `ui.ingress` in place
+  of `ui.route`. The API server must trust the same issuer and client ID.
+
+To try it with a made-up cluster, run `make ui`, then `./bin/ui -fixture -workloads`, and open
+`/auth/login?user=anna@example.com`; `bo@`, `root@` and `eve@example.com` have other rights.
+
+## Limits
+
+- Teams cannot write their own checks and runbooks yet, and the UI cannot edit the Policy.
+- A new pod has a new name. The waiting time and the circuit breaker are per pod, so if every new
+  pod hangs too, only the limit per hour stops the restarts (6 in a namespace).
+- A Deployment that rolled out fine and later has no ready pod at all, while its pods run, is not
+  reported.
+- Somebody who loses access to a namespace can see it in the UI for up to 60 seconds more.
+- Signing out of the UI does not end the OpenShift token; it ends when OpenShift says so.
+- Every check reads every namespace that joined, each minute. That is fine up to about 200.
+
+Fault tests: `workloads_test.go` in [`test/fault`](../test/fault), `make test-fault-workloads` on
+kind and `make test-fault-workloads-okd` on an OKD lab VM.
