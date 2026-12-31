@@ -2,12 +2,25 @@
 
 ## [Unreleased]
 
+## [0.24.0-workloads.1] - 2026-12-31
+
+> A pre-release from the branch `workloads`, to try Kuratio Workloads. Only the chart `kur8io-workloads` is published; for Kuratio in the cluster use 0.23.0. All its fault tests pass on kind. **Not tried yet** on a real OpenShift: the login, the router and the metrics API there. The API can still change, so an upgrade to a later version may need a new install.
+
+### Added
+- **Kuratio Workloads** — Kuratio for the teams' own applications, on OpenShift or any other Kubernetes: a program and a chart of its own (`kur8io-workloads`), from the same image. Its Policy, incidents and remediations are in the namespace where things happen, and the usual roles `view`, `edit` and `admin` there decide who sees, approves and sets them. A namespace joins with a Policy, and lets Kuratio restart pods with a RoleBinding. 19 checks, one repair. They say why a container restarts, such as a slow Java start that its liveness probe never lets finish, and which `startupProbe` to add. They find PodDisruptionBudgets that block a drain or cover nothing, and CPU or memory with a wrong unit, such as `1M` cpu, `1m` memory or `10` instead of `10m`; the incident says what was probably meant. See [Kuratio Workloads](docs/workloads.md). Nothing changes for Kuratio in the cluster.
+- **One list of all your incidents** — in the web UI of Kuratio Workloads every user sees all namespaces that they may read, and nothing of the others. It signs in with OpenShift's own login, or with OIDC.
+
+## [0.23.0] - 2026-12-31
+
 > **[Apply the CRDs](README.md#upgrade) before the upgrade**: a `Check` and a `Runbook` have the new field `spec.description`. With the old CRDs, Helm 4 stops with `field not declared in schema`. Helm 3 goes on, but the rules then have no description, also after a later upgrade. If that happened: apply the CRDs, go back with `helm rollback`, and upgrade again.
+>
+> The fault-injection suites, also the k3s lab, were **not run** for this release: no rule, action or safety check changed.
 
 ### Added
 - **A description for every check and runbook** — the new field `spec.description` says in plain words what is wrong, or what a runbook does and what you notice of it. All built-in rules have one. The web UI shows it on the pages of checks, runbooks and incidents, and next to the Approve button. Notices have it too: `checkDescription` and `runbookDescription` in the webhook's JSON, `check_description` and `runbook_description` as annotations of the alert. It is for humans only: Kuratio never decides anything by it.
-- **Kuratio Workloads** — Kuratio for the teams' own applications, on OpenShift or any other Kubernetes: a program and a chart of its own (`kur8io-workloads`), from the same image. Its Policy, incidents and remediations are in the namespace where things happen, and the usual roles `view`, `edit` and `admin` there decide who sees, approves and sets them. A namespace joins with a Policy, and lets Kuratio restart pods with a RoleBinding. 19 checks, one repair. They say why a container restarts, such as a slow Java start that its liveness probe never lets finish, and which `startupProbe` to add. They find PodDisruptionBudgets that block a drain or cover nothing, and CPU or memory with a wrong unit, such as `1M` cpu, `1m` memory or `10` instead of `10m`; the incident says what was probably meant. See [Kuratio Workloads](docs/workloads.md). Nothing changes for Kuratio in the cluster.
-- **One list of all your incidents** — in the web UI of Kuratio Workloads every user sees all namespaces that they may read, and nothing of the others. It signs in with OpenShift's own login, or with OIDC.
+
+### Security
+- **OpenTelemetry 1.48.0**, for CVE-2026-162186, CVE-2026-162188 and CVE-2026-162195 (all medium). It is in the controller through the Kubernetes libraries. gRPC, which the plugins use, goes to 1.85.0 with it.
 
 ## [0.22.0] - 2026-12-29
 
