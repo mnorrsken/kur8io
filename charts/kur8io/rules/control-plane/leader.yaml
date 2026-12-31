@@ -19,6 +19,10 @@ kind: Check
 metadata:
   name: control-plane-no-leader
 spec:
+  description: >-
+    No scheduler, or no controller-manager, does its work. The evidence says which. Without a
+    scheduler new pods are not placed. Without a controller-manager Deployments and Services are not
+    updated.
   domain: control-plane
   severity: critical
   interval: 15s
@@ -46,6 +50,9 @@ kind: Runbook
 metadata:
   name: control-plane-restart-scheduler
 spec:
+  description: >-
+    Restarts the scheduler on the node that was last in charge, so that one takes over. Running pods
+    are not touched. New pods wait a moment longer.
   domain: control-plane
   diagnosis:
     name: scheduler-no-leader
@@ -69,6 +76,9 @@ kind: Runbook
 metadata:
   name: control-plane-restart-controller-manager
 spec:
+  description: >-
+    Restarts the controller-manager on the node that was last in charge, so that one takes over.
+    Running pods are not touched.
   domain: control-plane
   diagnosis:
     name: controller-manager-no-leader

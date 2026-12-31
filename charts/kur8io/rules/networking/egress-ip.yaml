@@ -31,6 +31,9 @@ kind: Check
 metadata:
   name: networking-egressip-not-assigned
 spec:
+  description: >-
+    No node holds this EgressIP. The pods leave the cluster with the address of their node instead,
+    so a firewall outside may block them, or let in what it should not.
   domain: networking
   severity: warning
   interval: 30s
@@ -76,6 +79,9 @@ kind: Check
 metadata:
   name: networking-egressip-partly-assigned
 spec:
+  description: >-
+    Some addresses of this EgressIP are on no node. It works with the others, but fewer nodes can
+    take over when one fails.
   domain: networking
   severity: warning
   interval: 1m
@@ -111,6 +117,9 @@ kind: Check
 metadata:
   name: networking-egressip-not-applied
 spec:
+  description: >-
+    This node should use an EgressIP for its pods, but has not set it up. Traffic leaves with the
+    wrong address or is lost. Nothing in the cluster's own status shows this.
   domain: networking
   severity: warning
   interval: 1m
@@ -137,6 +146,9 @@ kind: Runbook
 metadata:
   name: networking-restart-ovnkube-node-egressip
 spec:
+  description: >-
+    Restarts the OVN-Kubernetes pod on this node, which then sets the EgressIP up again. Connections
+    between pods go on. New connections to the outside can fail for about a second.
   domain: networking
   diagnosis:
     name: egressip-not-applied
@@ -165,6 +177,9 @@ kind: Check
 metadata:
   name: networking-egress-service-no-node
 spec:
+  description: >-
+    No node handles the outgoing traffic of this EgressService. Its pods leave the cluster with the
+    address of their node, not with that of their load balancer.
   domain: networking
   severity: warning
   interval: 1m

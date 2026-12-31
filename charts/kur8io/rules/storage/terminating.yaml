@@ -22,6 +22,9 @@ kind: Check
 metadata:
   name: storage-pvc-stuck-terminating
 spec:
+  description: >-
+    This claim was deleted more than an hour ago but is still there. Usually a pod still uses it.
+    The evidence names what holds it. Kuratio never removes finalizers.
   domain: storage
   severity: info
   interval: 5m
@@ -44,6 +47,9 @@ kind: Check
 metadata:
   name: storage-pv-stuck-terminating
 spec:
+  description: >-
+    This volume was deleted more than an hour ago but is still there. A claim still uses it, or the
+    storage has not deleted the data yet. Kuratio never removes finalizers.
   domain: storage
   severity: info
   interval: 5m
@@ -67,6 +73,9 @@ kind: Check
 metadata:
   name: storage-pv-delete-failing
 spec:
+  description: >-
+    This volume should be deleted, because its claim is gone, but the storage driver does not manage
+    it. It still takes up space. A human must say if the data may go.
   domain: storage
   severity: info
   interval: 5m

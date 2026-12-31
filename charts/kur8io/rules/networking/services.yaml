@@ -25,6 +25,9 @@ kind: Check
 metadata:
   name: networking-conntrack-stale
 spec:
+  description: >-
+    The node still sends UDP packets for a Service to a pod that is gone. Programs that keep sending
+    from the same port, such as log senders, never reach the new pod.
   domain: networking
   severity: warning
   interval: 2m
@@ -44,6 +47,9 @@ kind: Runbook
 metadata:
   name: networking-flush-stale-conntrack
 spec:
+  description: >-
+    Deletes the node's old connection entries (UDP only) that point to pods that are gone. The next
+    packet goes to a pod that runs. Other connections are not touched.
   domain: networking
   diagnosis:
     name: conntrack-entries-of-gone-pods
@@ -64,6 +70,9 @@ kind: Check
 metadata:
   name: networking-endpoints-missing
 spec:
+  description: >-
+    This Service has ready pods, but Kubernetes does not send traffic to any of them, so nobody
+    reaches it. The controller-manager does not do its work.
   domain: networking
   severity: critical
   interval: 1m
@@ -101,6 +110,9 @@ kind: Check
 metadata:
   name: networking-endpoints-stale
 spec:
+  description: >-
+    Kubernetes still sends traffic of a Service to a pod that is gone, so some connections fail. The
+    controller-manager does not do its work.
   domain: networking
   severity: warning
   interval: 1m

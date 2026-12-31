@@ -22,6 +22,9 @@ kind: Check
 metadata:
   name: control-plane-apiserver-throttling
 spec:
+  description: >-
+    The API server on this node turns requests away because it gets too many. Some program probably
+    asks too often. The evidence names the busiest group of requests.
   domain: control-plane
   severity: warning
   interval: 1m

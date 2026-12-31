@@ -18,6 +18,9 @@ kind: Check
 metadata:
   name: node-network-unavailable
 spec:
+  description: >-
+    The network plugin says that the pod network of this node does not work. No new pods are placed
+    there, and pods on it may not reach others.
   domain: cni
   severity: critical
   interval: 30s

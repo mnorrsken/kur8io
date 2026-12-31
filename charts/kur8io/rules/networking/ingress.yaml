@@ -22,6 +22,9 @@ kind: Check
 metadata:
   name: networking-ingress-controller-not-ready
 spec:
+  description: >-
+    A pod of Traefik or ingress-nginx runs but is not ready, so it gets no traffic. If it is the
+    only one, nobody reaches the applications behind it.
   domain: networking
   severity: warning
   interval: 30s
@@ -52,6 +55,8 @@ kind: Runbook
 metadata:
   name: networking-restart-ingress-controller
 spec:
+  description: >-
+    Restarts that one ingress pod. It gets no traffic now, so nothing is lost.
   domain: networking
   diagnosis:
     name: ingress-controller-pod-not-ready
@@ -72,6 +77,9 @@ kind: Check
 metadata:
   name: networking-openshift-router-not-ready
 spec:
+  description: >-
+    A router pod of OpenShift runs but is not ready, so it gets no traffic. Kuratio does not restart
+    it: the old pod can keep its ports for up to an hour, and the new one may not start until then.
   domain: networking
   severity: warning
   interval: 30s
@@ -103,6 +111,9 @@ kind: Check
 metadata:
   name: networking-openshift-route-not-admitted
 spec:
+  description: >-
+    The router does not accept this Route, for example because another namespace has the same host
+    name. Nobody reaches the application there. The evidence has the reason.
   domain: networking
   severity: warning
   interval: 1m
@@ -131,6 +142,9 @@ kind: Check
 metadata:
   name: networking-gateway-not-programmed
 spec:
+  description: >-
+    This Gateway, or one of its listeners, does not work. Its controller refuses it or cannot set it
+    up. The evidence has the reason.
   domain: networking
   severity: warning
   interval: 1m
@@ -168,6 +182,9 @@ kind: Check
 metadata:
   name: networking-route-not-programmed
 spec:
+  description: >-
+    The Gateway does not accept this HTTPRoute, or the Service it points to cannot be found. Its
+    traffic does not arrive. The evidence has the reason.
   domain: networking
   severity: warning
   interval: 1m
@@ -194,6 +211,9 @@ kind: Check
 metadata:
   name: networking-certificate-not-renewed
 spec:
+  description: >-
+    cert-manager could not make this certificate, or could not renew it in time. When the old one
+    expires, browsers and programs refuse the connection. The evidence has the error.
   domain: networking
   severity: warning
   interval: 5m

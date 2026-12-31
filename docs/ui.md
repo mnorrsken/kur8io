@@ -11,7 +11,7 @@ Kuratio does not need it, and it is off in the chart until you turn it on.
 - **Overview:** remediations waiting for approval or held by Kuratio, open and
   Undiagnosed incidents, each domain's mode, nodes in maintenance, checks and runbooks
   with errors, recently finished remediations.
-- **Incidents:** severity, evidence, diagnosis, history, the evidence bundle and
+- **Incidents:** what is wrong in plain words, severity, evidence, diagnosis, history, the evidence bundle and
   notification state, the runbook used and the other runbooks for the check, and
   what keeps the repair from going on.
 - **Incident groups:** incidents whose faults began at about the same time, the one seen
@@ -21,7 +21,7 @@ Kuratio does not need it, and it is off in the chart until you turn it on.
 - **Remediations:** the incidents one is for, why it
   waits or stopped, each runbook step with its status, target and node, who approved
   it, and Approve and Reject buttons when you turn them on.
-- **Checks and runbooks:** severity, source, `faultWhen`, variables, evidence rules, steps and
+- **Checks and runbooks:** a description, severity, source, `faultWhen`, variables, evidence rules, steps and
   preconditions, circuit breakers, and the objects they link to. For each
   runbook, what Kuratio does when it matches (records only, waits for approval,
   runs on its own, ...) and why, by Kuratio's own rules.

@@ -22,6 +22,10 @@ kind: Check
 metadata:
   name: backup-k8up-failing
 spec:
+  description: >-
+    The last backup, check, prune or archive of this K8up Schedule failed. Usual causes are the
+    storage, a wrong password, or a repository that is still locked. Kuratio never unlocks a
+    repository.
   domain: backup
   severity: warning
   interval: 1m
@@ -74,6 +78,9 @@ kind: Check
 metadata:
   name: backup-k8up-missing
 spec:
+  description: >-
+    This K8up Schedule has had no good backup for longer than its schedule allows. If data is lost
+    now, the newest copy is older than you expect.
   domain: backup
   severity: warning
   interval: 5m
@@ -135,6 +142,8 @@ kind: Check
 metadata:
   name: backup-operator-cannot-start
 spec:
+  description: >-
+    The operator of K8up or Velero does not start or keeps crashing, so no backup runs at all.
   domain: backup
   severity: warning
   interval: 30s

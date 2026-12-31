@@ -284,6 +284,36 @@ var _ = Describe("Notification Controller", func() {
 		Expect(am.got()[1]).To(ContainSubstring(`"endsAt":"` + end.UTC().Format(time.RFC3339)))
 	})
 
+	It("says what is wrong and what the held runbook does", func() {
+		withChannels()
+		check, rb := validCheck("described"), validRunbook("restart-described")
+		check.Spec.Description, rb.Spec.Description = "The kubelet does not answer.", "Restarts the kubelet."
+		create(ctx, check)
+		create(ctx, rb)
+		inc := faultyIncident(ctx, "notify-described", check.Name, testT0)
+		rem := &kur8iov1alpha1.Remediation{
+			Name: "notify-described-rem",
+			Spec: kur8iov1alpha1.RemediationSpec{IncidentRef: inc.Name, RunbookRef: rb.Name, RunbookGeneration: 1,
+				Risk: kur8iov1alpha1.RiskLow, Target: inc.Spec.Target, NodeName: inc.Spec.NodeName},
+		}
+		create(ctx, rem)
+		inc.Status.RemediationRef = rem.Name
+		Expect(k8sClient.Status().Update(ctx, inc)).To(Succeed())
+		clk.SetTime(rem.CreationTimestamp.Add(31 * time.Minute))
+		reconcileOnce(inc)
+		Expect(hook.got()).To(HaveLen(1))
+		Expect(hook.got()[0]).To(And(ContainSubstring(`"checkDescription":"The kubelet does not answer."`),
+			ContainSubstring(`"runbookDescription":"Restarts the kubelet."`)))
+
+		By("a check that is gone does not stop the notice")
+		Expect(k8sClient.Delete(ctx, check)).To(Succeed())
+		rem.Status.Phase = kur8iov1alpha1.RemediationRunning
+		Expect(k8sClient.Status().Update(ctx, rem)).To(Succeed())
+		reconcileOnce(inc)
+		Expect(hook.got()).To(HaveLen(2))
+		Expect(hook.got()[1]).NotTo(ContainSubstring("checkDescription"))
+	})
+
 	It("sends one notice for a held remediation that several incidents wait for", func() {
 		withChannels()
 		a := faultyIncident(ctx, "notify-shared-a", "kubelet-healthz", testT0)

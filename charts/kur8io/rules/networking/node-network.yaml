@@ -23,6 +23,9 @@ kind: Check
 metadata:
   name: networking-node-unreachable
 spec:
+  description: >-
+    This node gets no answer from another node that is ready. Pods on the two nodes cannot talk to
+    each other. The cause is a switch, a firewall or a route between them.
   domain: networking
   severity: critical
   interval: 1m
@@ -48,6 +51,9 @@ kind: Check
 metadata:
   name: networking-node-mtu
 spec:
+  description: >-
+    Large packets from this node to another one get lost, while small ones arrive. Connections open
+    and then hang when data flows. The MTU is set too high somewhere on the way.
   domain: networking
   severity: critical
   interval: 1m
@@ -69,6 +75,9 @@ kind: Check
 metadata:
   name: networking-node-test-blocked
 spec:
+  description: >-
+    The other nodes are there, but none answers Kuratio's network test. Probably a firewall blocks
+    its UDP port. Until that is open, Kuratio cannot see faults between the nodes.
   domain: networking
   severity: info
   interval: 1m

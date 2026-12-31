@@ -24,6 +24,9 @@ kind: Check
 metadata:
   name: control-plane-crash-loop
 spec:
+  description: >-
+    The API server, controller-manager or scheduler on this node keeps crashing. A restart does not
+    help. The evidence shows how it last ended, often a wrong flag or a missing file.
   domain: control-plane
   severity: critical
   interval: 30s

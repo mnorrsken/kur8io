@@ -18,6 +18,9 @@ kind: Check
 metadata:
   name: api-machinery-apiservice-unavailable
 spec:
+  description: >-
+    An API that a Service in the cluster provides, such as metrics-server, does not answer. kubectl
+    shows errors for it, and namespaces cannot be deleted while it is down.
   domain: api-machinery
   severity: warning
   interval: 30s
@@ -44,6 +47,9 @@ kind: Runbook
 metadata:
   name: api-machinery-restart-apiservice-pods
 spec:
+  description: >-
+    Restarts the pods behind the API, one at a time. Runs only when the Service has pods that do not
+    answer. The API is down already, so nothing more is lost.
   domain: api-machinery
   diagnosis:
     name: aggregated-api-not-answering

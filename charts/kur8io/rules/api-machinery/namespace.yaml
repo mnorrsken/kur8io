@@ -16,6 +16,10 @@ kind: Check
 metadata:
   name: api-machinery-namespace-stuck-terminating
 spec:
+  description: >-
+    A namespace is being deleted but does not go away. Something in it has a finalizer that nobody
+    removes, or the API server cannot list one kind of object. The evidence says which. Kuratio
+    never removes finalizers.
   domain: api-machinery
   severity: info
   interval: 1m

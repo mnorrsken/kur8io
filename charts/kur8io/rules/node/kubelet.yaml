@@ -15,6 +15,9 @@ kind: Check
 metadata:
   name: node-kubelet-healthz
 spec:
+  description: >-
+    The kubelet on this node does not answer. Its pods mostly run on, but Kubernetes can no longer
+    start, stop or check them, and soon moves them to other nodes.
   domain: node
   severity: critical
   interval: 15s
@@ -41,6 +44,8 @@ kind: Runbook
 metadata:
   name: node-restart-kubelet
 spec:
+  description: >-
+    Restarts the kubelet on this node. Running containers go on.
   domain: node
   diagnosis:
     name: kubelet-unresponsive

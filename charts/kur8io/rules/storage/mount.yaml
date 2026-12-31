@@ -22,6 +22,8 @@ kind: Check
 metadata:
   name: storage-mount-failing
 spec:
+  description: >-
+    A volume of this pod cannot be mounted, so the pod does not start. The evidence has the error.
   domain: storage
   severity: warning
   interval: 1m
@@ -47,6 +49,9 @@ kind: Runbook
 metadata:
   name: storage-recreate-pod-mount-failed
 spec:
+  description: >-
+    Deletes a pod that still waits for its volume although the storage of its node works again. Its
+    controller makes a new one. The pod has not started any container, and the volume stays.
   domain: storage
   diagnosis:
     name: pod-stuck-on-mount

@@ -21,6 +21,9 @@ kind: Check
 metadata:
   name: kube-proxy-crash-loop
 spec:
+  description: >-
+    kube-proxy on a node keeps crashing. The node does not learn of changes to Services, so
+    connections from there fail over time. The evidence shows how it last ended.
   domain: kube-proxy
   severity: warning
   interval: 30s

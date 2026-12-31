@@ -33,6 +33,9 @@ kind: Check
 metadata:
   name: dns-coredns-not-answering
 spec:
+  description: >-
+    A CoreDNS pod looks ready but does not answer requests. Part of all name lookups in the cluster,
+    or all of them, wait and fail.
   domain: dns
   severity: critical
   interval: 15s
@@ -62,6 +65,9 @@ kind: Runbook
 metadata:
   name: dns-restart-coredns-not-answering
 spec:
+  description: >-
+    Restarts that one CoreDNS pod. Runs only when the pod can be reached over the network but gives
+    no answer. With a single CoreDNS pod, DNS is away until the new one is ready.
   domain: dns
   diagnosis:
     name: coredns-not-answering
@@ -93,6 +99,10 @@ kind: Check
 metadata:
   name: dns-upstream-failing
 spec:
+  description: >-
+    CoreDNS answers for names in the cluster, but gets no answer from the DNS servers outside. Pods
+    cannot find anything on the internet or in your company's network by name. The fault is outside
+    the cluster.
   domain: dns
   severity: critical
   interval: 30s

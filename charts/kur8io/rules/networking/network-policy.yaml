@@ -22,6 +22,9 @@ kind: Check
 metadata:
   name: networking-policy-blocks-dns
 spec:
+  description: >-
+    This NetworkPolicy does not let infrastructure pods ask the cluster's DNS, so they find nothing
+    by name. Often a "deny all" policy has no second one that allows DNS.
   domain: networking
   severity: warning
   interval: 1m
@@ -44,6 +47,9 @@ kind: Check
 metadata:
   name: networking-policy-blocks-api
 spec:
+  description: >-
+    This NetworkPolicy does not let infrastructure pods connect to the API server. Operators and
+    controllers there cannot work.
   domain: networking
   severity: warning
   interval: 1m
@@ -66,6 +72,9 @@ kind: Check
 metadata:
   name: networking-policy-blocks-dns-server
 spec:
+  description: >-
+    This NetworkPolicy does not let the pods of the cluster reach the DNS server. Name lookups fail
+    for them.
   domain: networking
   severity: critical
   interval: 1m

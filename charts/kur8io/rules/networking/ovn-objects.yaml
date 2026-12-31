@@ -20,6 +20,9 @@ kind: Check
 metadata:
   name: networking-admin-policy-not-applied
 spec:
+  description: >-
+    Some nodes do not enforce this AdminNetworkPolicy, so traffic that it should block may pass. The
+    evidence has the reason.
   domain: networking
   severity: warning
   interval: 1m
@@ -44,6 +47,9 @@ kind: Check
 metadata:
   name: networking-baseline-policy-not-applied
 spec:
+  description: >-
+    Some nodes do not enforce the BaselineAdminNetworkPolicy, so traffic that it should block may
+    pass. The evidence has the reason.
   domain: networking
   severity: warning
   interval: 1m
@@ -68,6 +74,9 @@ kind: Check
 metadata:
   name: networking-egress-firewall-not-applied
 spec:
+  description: >-
+    Some nodes do not enforce this EgressFirewall as it is written. Pods may reach things outside
+    that they should not, or not reach what they need.
   domain: networking
   severity: warning
   interval: 1m
@@ -91,6 +100,8 @@ kind: Check
 metadata:
   name: networking-egress-qos-not-applied
 spec:
+  description: >-
+    Some nodes do not use this EgressQoS. Traffic goes out without the priority it should have.
   domain: networking
   severity: info
   interval: 1m
@@ -115,6 +126,9 @@ kind: Check
 metadata:
   name: networking-external-route-not-applied
 spec:
+  description: >-
+    Some nodes do not use this AdminPolicyBasedExternalRoute. Traffic of its pods leaves the cluster
+    the normal way, not through the gateways it names.
   domain: networking
   severity: warning
   interval: 1m
@@ -138,6 +152,9 @@ kind: Check
 metadata:
   name: networking-user-network-not-created
 spec:
+  description: >-
+    The network of this UserDefinedNetwork could not be made, so its pods cannot start or have no
+    network. The evidence has the reason.
   domain: networking
   severity: warning
   interval: 1m
@@ -162,6 +179,9 @@ kind: Check
 metadata:
   name: networking-cluster-user-network-not-created
 spec:
+  description: >-
+    The network of this ClusterUserDefinedNetwork could not be made in its namespaces, so pods there
+    cannot start or have no network. The evidence has the reason.
   domain: networking
   severity: warning
   interval: 1m

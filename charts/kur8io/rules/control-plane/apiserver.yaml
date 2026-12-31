@@ -24,6 +24,10 @@ kind: Check
 metadata:
   name: control-plane-apiserver-not-ready
 spec:
+  description: >-
+    The API server on this node runs but is not ready to answer. With several control plane nodes
+    the others take over. With only one, the cluster cannot be managed. The evidence shows how it
+    last ended.
   domain: control-plane
   severity: critical
   interval: 15s
@@ -58,6 +62,9 @@ kind: Runbook
 metadata:
   name: control-plane-restart-apiserver
 spec:
+  description: >-
+    Restarts the API server on this node only. With several control plane nodes the others go on
+    answering. With one, the API is away until it is back. Running pods are not touched.
   domain: control-plane
   diagnosis:
     name: apiserver-not-ready

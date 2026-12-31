@@ -26,6 +26,9 @@ kind: Check
 metadata:
   name: storage-attach-failing
 spec:
+  description: >-
+    A volume cannot be attached to the node of its pod, so the pod does not start. Often the volume
+    is still attached to another node. Kuratio does not force it off, because that can destroy data.
   domain: storage
   severity: warning
   interval: 1m
@@ -49,6 +52,9 @@ kind: Check
 metadata:
   name: storage-volumeattachment-node-gone
 spec:
+  description: >-
+    A volume is still marked as attached to a node that no longer exists, so it cannot be attached
+    anywhere else.
   domain: storage
   severity: warning
   interval: 1m
@@ -74,6 +80,9 @@ kind: Runbook
 metadata:
   name: storage-delete-stale-volumeattachment
 spec:
+  description: >-
+    Deletes the mark that the volume is attached to a node that no longer exists. Then another node
+    can use the volume. The data stays. Make sure that the old machine is really off.
   domain: storage
   diagnosis:
     name: volumeattachment-of-gone-node
@@ -94,6 +103,9 @@ kind: Check
 metadata:
   name: storage-volumeattachment-detach-stuck
 spec:
+  description: >-
+    A volume should be detached from a node, but that does not finish. The storage driver does not
+    answer or cannot do it. Kuratio does not force it, because that can destroy data.
   domain: storage
   severity: warning
   interval: 1m

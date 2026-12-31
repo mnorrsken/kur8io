@@ -23,6 +23,9 @@ kind: Check
 metadata:
   name: networking-metallb-not-ready
 spec:
+  description: >-
+    A pod of MetalLB runs but is not ready. Its node does not announce load balancer addresses, or
+    new Services get none.
   domain: networking
   severity: warning
   interval: 30s
@@ -53,6 +56,8 @@ kind: Runbook
 metadata:
   name: networking-restart-metallb-pod
 spec:
+  description: >-
+    Restarts that one MetalLB pod. Other nodes have taken over its addresses by then.
   domain: networking
   diagnosis:
     name: metallb-pod-not-ready
@@ -73,6 +78,9 @@ kind: Check
 metadata:
   name: networking-kube-vip-no-leader
 spec:
+  description: >-
+    No node answers for the shared address of the control plane (kube-vip). Everything that reaches
+    the API server through that address fails.
   domain: networking
   severity: critical
   interval: 30s
@@ -112,6 +120,9 @@ kind: Runbook
 metadata:
   name: networking-restart-kube-vip
 spec:
+  description: >-
+    Restarts the kube-vip pod on the node that last held the address, so that a node takes it again.
+    Pods and Services are not touched.
   domain: networking
   diagnosis:
     name: kube-vip-holder-hangs
@@ -138,6 +149,9 @@ kind: Check
 metadata:
   name: networking-service-no-address
 spec:
+  description: >-
+    This Service of type LoadBalancer has got no address, so nobody outside reaches it. Often the
+    address pool is empty, or no pool fits.
   domain: networking
   severity: warning
   interval: 1m
@@ -172,6 +186,9 @@ kind: Check
 metadata:
   name: networking-service-not-announced
 spec:
+  description: >-
+    This Service has an address, but no node announces it, so nobody outside reaches it. Usually no
+    advertisement in MetalLB covers its address pool.
   domain: networking
   severity: critical
   interval: 1m
@@ -212,6 +229,9 @@ kind: Check
 metadata:
   name: networking-metallb-config-invalid
 spec:
+  description: >-
+    MetalLB refuses its configuration. Changes since then do not work, and after a restart it may
+    announce nothing. The evidence has the error.
   domain: networking
   severity: warning
   interval: 1m

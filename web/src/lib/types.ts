@@ -256,6 +256,8 @@ export interface Detail<O = KObject> {
 	paused: boolean;
 	/** Set when the incident's node is in maintenance. */
 	maintenance?: NodeMaintenance;
+	/** What is wrong, on the page of an incident or a remediation. */
+	checkDescription?: string;
 	check?: CheckRow;
 	runbook?: RunbookRow;
 	incident?: IncidentRow;
@@ -325,6 +327,7 @@ export interface Step {
 
 export type RunbookObject = KObject<
 	{
+		description?: string;
 		domain?: string;
 		diagnosis?: { name?: string; checks?: string[]; when?: string };
 		risk?: string;
@@ -339,6 +342,7 @@ export type RunbookObject = KObject<
 
 export type CheckObject = KObject<
 	{
+		description?: string;
 		domain?: string;
 		severity?: string;
 		source?: { type?: string; [k: string]: unknown };

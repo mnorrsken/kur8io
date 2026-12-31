@@ -23,6 +23,9 @@ kind: Check
 metadata:
   name: storage-volume-nearly-full
 spec:
+  description: >-
+    This volume is nearly full, or will be within a day. When it is full, the application on it can
+    no longer write.
   domain: storage
   severity: warning
   interval: 1m
@@ -53,6 +56,9 @@ kind: Runbook
 metadata:
   name: storage-expand-pvc
 spec:
+  description: >-
+    Makes the volume half as large again (at least 1 GiB), up to the limit that you have set. The
+    application goes on. A volume cannot be made smaller again.
   domain: storage
   diagnosis:
     name: volume-nearly-full
@@ -75,6 +81,10 @@ kind: Runbook
 metadata:
   name: storage-expand-pvc-past-cap
 spec:
+  description: >-
+    Makes the volume half as large again (at least 1 GiB), which is more than the limit that you
+    have set, or no limit is set. The application goes on. A volume cannot be made smaller again. A
+    human approves it.
   domain: storage
   diagnosis:
     name: volume-full-at-cap

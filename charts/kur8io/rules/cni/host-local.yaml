@@ -22,6 +22,9 @@ kind: Check
 metadata:
   name: cni-host-local-stale
 spec:
+  description: >-
+    Some pod addresses on this node are still marked as used by containers that are gone, often
+    after a power loss. They cannot be given to new pods.
   domain: cni
   severity: warning
   interval: 1m
@@ -44,6 +47,9 @@ kind: Runbook
 metadata:
   name: cni-release-stale-ips
 spec:
+  description: >-
+    Frees the addresses that belong to containers that no longer exist. Addresses of running pods
+    are not touched.
   domain: cni
   diagnosis:
     name: host-local-stale-allocations
@@ -64,6 +70,9 @@ kind: Check
 metadata:
   name: cni-host-local-exhausted
 spec:
+  description: >-
+    This node has nearly no free pod addresses left. New pods there will fail with "no IP addresses
+    available". Give the node a larger range, or run fewer pods on it.
   domain: cni
   severity: warning
   interval: 1m

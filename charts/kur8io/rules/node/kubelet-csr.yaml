@@ -23,6 +23,9 @@ kind: Check
 metadata:
   name: node-kubelet-csr-pending
 spec:
+  description: >-
+    A kubelet has asked for a certificate, and nobody has approved it. Without it, kubectl logs and
+    exec may fail for this node, or the node can lose its connection later.
   domain: node
   severity: warning
   interval: 1m
@@ -47,6 +50,9 @@ kind: Runbook
 metadata:
   name: node-approve-kubelet-serving-csr
 spec:
+  description: >-
+    Approves the certificate that the kubelet asks for. Kuratio checks first that the node itself
+    asked, and only for its own names and addresses. A human approves it.
   domain: node
   diagnosis:
     name: kubelet-serving-csr-waiting

@@ -70,6 +70,10 @@ type Notice struct {
 	// their highest. Without a Severity the incident's own counts.
 	Incidents []string
 	Severity  kur8iov1alpha1.Severity
+	// CheckDescription says in plain words what is wrong, and for a held
+	// remediation RunbookDescription what it does. Empty if the rule has none.
+	CheckDescription   string
+	RunbookDescription string
 }
 
 func (n Notice) severity() kur8iov1alpha1.Severity {
@@ -103,6 +107,9 @@ type Payload struct {
 	// Incidents are all that wait for the held remediation, Incident first.
 	Incidents []string `json:"incidents,omitempty"`
 	Command   string   `json:"command"`
+	// What is wrong, and what the held remediation does, in plain words.
+	CheckDescription   string `json:"checkDescription,omitempty"`
+	RunbookDescription string `json:"runbookDescription,omitempty"`
 }
 
 // NewPayload builds the webhook body of a notice.
@@ -126,6 +133,8 @@ func NewPayload(n Notice) Payload {
 		Evidence:    st.Evidence,
 		Remediation: st.RemediationRef,
 		Command:     "kubectl get incident.kur8io.nlforge.se " + inc.Name + " -o yaml",
+
+		CheckDescription: n.CheckDescription, RunbookDescription: n.RunbookDescription,
 	}
 	if st.FirstSeenTime != nil {
 		t := st.FirstSeenTime.UTC()
@@ -214,6 +223,12 @@ func (s *Sender) Alert(ctx context.Context, baseURL string, n Notice, endsAt tim
 			annotations["description"] += "; it is for incidents " + strings.Join(n.Incidents, ", ")
 		}
 		annotations["command"] = "kubectl get remediation.kur8io.nlforge.se " + n.Remediation + " -o yaml"
+	}
+	if n.CheckDescription != "" {
+		annotations["check_description"] = n.CheckDescription
+	}
+	if n.RunbookDescription != "" {
+		annotations["runbook_description"] = n.RunbookDescription
 	}
 	a := alert{
 		Labels:      labels,

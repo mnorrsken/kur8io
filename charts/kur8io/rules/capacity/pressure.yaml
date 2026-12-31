@@ -23,6 +23,9 @@ kind: Check
 metadata:
   name: capacity-node-pressure
 spec:
+  description: >-
+    The node has been short of memory, disk or process IDs for some time. New pods stay away from
+    it, and the kubelet evicts pods that run there.
   domain: capacity
   severity: warning
   interval: 1m
@@ -46,6 +49,10 @@ kind: Check
 metadata:
   name: capacity-eviction-storm
 spec:
+  description: >-
+    At least 10 pods in the cluster were evicted within 30 minutes. Pods move from one full node to
+    the next, or come back and are evicted again. The cluster is probably too small for what runs in
+    it.
   domain: capacity
   severity: warning
   interval: 1m
@@ -80,6 +87,9 @@ kind: Check
 metadata:
   name: capacity-failed-pods-left
 spec:
+  description: >-
+    At least 10 failed pods are left over after their replacements were made. They do no harm, but
+    they fill lists and hide pods that need a look.
   domain: capacity
   severity: info
   interval: 5m
@@ -120,6 +130,10 @@ kind: Runbook
 metadata:
   name: capacity-remove-failed-pods
 spec:
+  description: >-
+    Deletes failed pods that ended more than an hour ago and that their ReplicaSet has replaced
+    already. Running pods and failed pods of Jobs are not touched. The logs of the deleted pods are
+    gone.
   domain: capacity
   diagnosis:
     name: failed-pods-left

@@ -26,6 +26,9 @@ kind: Check
 metadata:
   name: networking-bgp-node-lost-sessions
 spec:
+  description: >-
+    This node has lost its connection to a router that other nodes still reach. Traffic no longer
+    comes in through this node, or only through its other connections.
   domain: networking
   severity: warning
   interval: 30s
@@ -60,6 +63,9 @@ kind: Runbook
 metadata:
   name: networking-restart-routing-pod
 spec:
+  description: >-
+    Restarts the routing pod on this node. Runs only when the node has no connection to any router
+    left, so nothing more can be lost.
   domain: networking
   diagnosis:
     name: bgp-lost-on-one-node
@@ -86,6 +92,9 @@ kind: Check
 metadata:
   name: networking-bgp-router-down
 spec:
+  description: >-
+    No node has a connection to this router any more. Traffic that came through it does not arrive.
+    The fault is at the router, or on the way to it.
   domain: networking
   severity: critical
   interval: 1m
@@ -122,6 +131,9 @@ kind: Check
 metadata:
   name: networking-frr-config-not-applied
 spec:
+  description: >-
+    The routing program (FRR) on this node refuses its new configuration. It goes on with the old
+    one, or with none after a restart, so new addresses are not announced from here.
   domain: networking
   severity: warning
   interval: 1m

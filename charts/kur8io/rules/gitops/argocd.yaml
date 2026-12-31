@@ -30,6 +30,9 @@ kind: Check
 metadata:
   name: gitops-argocd-not-ready
 spec:
+  description: >-
+    A pod of Argo CD runs but is not ready. Applications may not be compared or synced, or the web
+    page does not work. What Argo CD has installed runs on.
   domain: gitops
   severity: warning
   interval: 30s
@@ -62,6 +65,9 @@ kind: Runbook
 metadata:
   name: gitops-restart-argocd-pod
 spec:
+  description: >-
+    Restarts that one Argo CD pod. Argo CD keeps its state in the cluster, and the applications run
+    on. Syncs wait until it is back.
   domain: gitops
   diagnosis:
     name: argocd-pod-not-ready
@@ -82,6 +88,9 @@ kind: Check
 metadata:
   name: gitops-argocd-controller-stuck
 spec:
+  description: >-
+    The Argo CD controller looks healthy but does nothing, although a sync, a refresh or a new
+    application waits for it. Changes in Git do not reach the cluster.
   domain: gitops
   severity: warning
   interval: 2m
@@ -131,6 +140,9 @@ kind: Runbook
 metadata:
   name: gitops-restart-argocd-controller
 spec:
+  description: >-
+    Restarts the Argo CD controller. The applications run on. It compares all of them again when it
+    starts, which can take some minutes.
   domain: gitops
   diagnosis:
     name: argocd-controller-stuck
@@ -151,6 +163,9 @@ kind: Check
 metadata:
   name: gitops-argocd-cannot-start
 spec:
+  description: >-
+    A pod of Argo CD does not start or keeps crashing. Changes in Git may not reach the cluster. The
+    evidence has the reason.
   domain: gitops
   severity: warning
   interval: 30s
@@ -203,6 +218,9 @@ kind: Check
 metadata:
   name: gitops-argocd-cannot-load
 spec:
+  description: >-
+    Argo CD cannot read the manifests of more than half of its applications. The cause is Git, the
+    network or the repo server, not the applications.
   domain: gitops
   severity: warning
   interval: 5m
@@ -240,6 +258,9 @@ kind: Check
 metadata:
   name: gitops-app-cannot-sync
 spec:
+  description: >-
+    An Argo CD application that installs infrastructure cannot be synced, or its sync does not end.
+    The cluster is not what Git says. The evidence has the error.
   domain: gitops
   severity: warning
   interval: 5m

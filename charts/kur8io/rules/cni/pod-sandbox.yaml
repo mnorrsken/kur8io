@@ -27,6 +27,9 @@ kind: Check
 metadata:
   name: cni-pod-sandbox-failing
 spec:
+  description: >-
+    The network of a pod cannot be set up, so the pod does not start. Usually the network plugin on
+    its node has a problem. The evidence holds the error.
   domain: cni
   severity: warning
   interval: 1m
@@ -56,6 +59,9 @@ kind: Runbook
 metadata:
   name: cni-recreate-stuck-pod
 spec:
+  description: >-
+    Deletes a pod that still waits although the network of its node works again. Its controller
+    makes a new one. The pod has not started any container, so nothing is lost.
   domain: cni
   diagnosis:
     name: pod-stuck-on-sandbox

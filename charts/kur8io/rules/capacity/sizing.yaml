@@ -18,6 +18,10 @@ kind: Check
 metadata:
   name: capacity-infra-oom-killed
 spec:
+  description: >-
+    A container of the infrastructure was killed again because it used more memory than its limit.
+    The limit is too low, or the program leaks memory. The evidence proposes a higher limit; Kuratio
+    does not set it.
   domain: capacity
   severity: warning
   interval: 1m
@@ -57,6 +61,9 @@ kind: Check
 metadata:
   name: capacity-infra-cpu-throttled
 spec:
+  description: >-
+    A container of the infrastructure is slow because it hits its CPU limit at least half of the
+    time. The evidence proposes a higher limit; Kuratio does not set it.
   domain: capacity
   severity: info
   interval: 5m

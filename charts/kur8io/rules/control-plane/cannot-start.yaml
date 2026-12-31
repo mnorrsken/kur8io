@@ -21,6 +21,10 @@ kind: Check
 metadata:
   name: control-plane-cannot-start
 spec:
+  description: >-
+    The API server, controller-manager or scheduler on this node cannot start, for example because
+    its image does not exist or a volume does not mount. The evidence has the reason. A human has to
+    correct its manifest.
   domain: control-plane
   severity: critical
   interval: 30s

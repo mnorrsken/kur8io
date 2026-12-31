@@ -32,6 +32,9 @@ kind: Check
 metadata:
   name: api-machinery-webhook-failing-closed
 spec:
+  description: >-
+    The API server cannot reach an admission webhook that must answer, so it refuses new pods or
+    ConfigMaps. Nothing that the webhook covers can be created or replaced until it works again.
   domain: api-machinery
   severity: critical
   interval: 1m
@@ -58,6 +61,9 @@ kind: Runbook
 metadata:
   name: api-machinery-restart-webhook-pods
 spec:
+  description: >-
+    Restarts the webhook's pods, one at a time. Runs only when its Service has pods but the call
+    fails. The webhook's configuration stays as it is.
   domain: api-machinery
   diagnosis:
     name: webhook-pods-not-answering
@@ -79,6 +85,10 @@ kind: Check
 metadata:
   name: api-machinery-webhook-broken
 spec:
+  description: >-
+    The API server cannot call this webhook, or does not trust its certificate. Often the product
+    was removed and left the webhook's configuration behind, or the CA in the configuration is old.
+    A human has to delete the leftover or renew the certificate.
   domain: api-machinery
   severity: warning
   interval: 5m

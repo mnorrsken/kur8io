@@ -28,6 +28,9 @@ kind: Check
 metadata:
   name: etcd-member-unhealthy
 spec:
+  description: >-
+    The etcd member on this node does not answer or is not healthy. etcd holds all data of the
+    cluster. If more than half of the members fail, nothing can be changed any more.
   domain: etcd
   severity: critical
   interval: 15s
@@ -57,6 +60,9 @@ kind: Check
 metadata:
   name: etcd-db-near-quota
 spec:
+  description: >-
+    The etcd database on this node has used 80% or more of its allowed size. When it is full, the
+    cluster accepts no more changes.
   domain: etcd
   severity: warning
   interval: 1m
@@ -86,6 +92,9 @@ kind: Check
 metadata:
   name: etcd-nospace
 spec:
+  description: >-
+    etcd is full and accepts no more changes. No pod can be created or moved until a human makes
+    room: compact, defragment, then clear the alarm.
   domain: etcd
   severity: critical
   interval: 15s
@@ -113,6 +122,9 @@ kind: Runbook
 metadata:
   name: etcd-restart-member
 spec:
+  description: >-
+    Restarts the etcd member on this node. It is broken already, and the others go on. Kuratio does
+    it only while enough other members are healthy.
   domain: etcd
   diagnosis:
     name: etcd-member-down
@@ -142,6 +154,9 @@ kind: Runbook
 metadata:
   name: etcd-restart-k3s-server
 spec:
+  description: >-
+    Restarts k3s on this server, because etcd runs inside it. The whole control plane on this node
+    is away for a short time. A human approves it.
   domain: etcd
   diagnosis:
     name: etcd-member-down-k3s
@@ -167,6 +182,10 @@ kind: Runbook
 metadata:
   name: etcd-defragment
 spec:
+  description: >-
+    Gives unused space in the etcd database of this member back. The member does not answer while
+    that runs, usually for some seconds. One member at a time, and only while enough others are
+    healthy.
   domain: etcd
   diagnosis:
     name: etcd-fragmented

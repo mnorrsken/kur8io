@@ -25,6 +25,9 @@ kind: Check
 metadata:
   name: etcd-slow-disk
 spec:
+  description: >-
+    The disk under etcd on this node is too slow. The API server gets slow, and etcd may change its
+    leader again and again. Give etcd a faster disk, or one of its own.
   domain: etcd
   severity: warning
   interval: 1m

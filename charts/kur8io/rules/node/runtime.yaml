@@ -18,6 +18,9 @@ kind: Check
 metadata:
   name: node-container-runtime
 spec:
+  description: >-
+    The container runtime on this node (containerd or CRI-O) does not answer. Running containers go
+    on, but none can be started or stopped there.
   domain: node
   severity: critical
   interval: 15s
@@ -45,6 +48,9 @@ kind: Runbook
 metadata:
   name: node-restart-containerd
 spec:
+  description: >-
+    Restarts containerd on this node. Running containers go on. If it hangs, it can take up to 90
+    seconds until it is stopped.
   domain: node
   diagnosis:
     name: containerd-unresponsive
@@ -72,6 +78,8 @@ kind: Runbook
 metadata:
   name: node-restart-crio
 spec:
+  description: >-
+    Restarts CRI-O on this node. Running containers go on.
   domain: node
   diagnosis:
     name: crio-unresponsive

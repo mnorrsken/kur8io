@@ -19,6 +19,9 @@ kind: Check
 metadata:
   name: dns-coredns-not-ready
 spec:
+  description: >-
+    A CoreDNS pod runs but is not ready, so it gets no requests. The cluster's DNS runs on fewer
+    pods than it should.
   domain: dns
   severity: warning
   interval: 30s
@@ -54,6 +57,9 @@ kind: Runbook
 metadata:
   name: dns-restart-coredns-pod
 spec:
+  description: >-
+    Restarts that one CoreDNS pod. It gets no requests now, so nothing is lost. Its Deployment makes
+    a new one.
   domain: dns
   diagnosis:
     name: coredns-pod-stuck-not-ready
