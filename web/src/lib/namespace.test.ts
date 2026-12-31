@@ -8,7 +8,7 @@ test('a link of a row leads to its page and its object', () => {
 	expect(namespaceOf(link)).toBe('shop');
 	expect(pagePath(link)).toBe('/incidents/crash%20loop');
 	expect(objectPath('incidents', 'crash loop', 'shop')).toBe('ns/shop/incidents/crash%20loop');
-	expect(pagePath('/p/shop/policy')).toBe('/team-policy');
+	expect(pagePath('/p/shop/policy')).toBe('/policies/team');
 });
 
 test('the addresses of the cluster version stay as they are', () => {

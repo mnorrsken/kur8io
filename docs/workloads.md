@@ -170,6 +170,10 @@ Every user signs in and sees the incidents, remediations and Policies of all nam
 may read, in one list. A filter narrows it to some of them. A namespace that you may not read is
 not shown, not counted and not named. Approve and Reject work with your own rights.
 
+- **Policies** lists the namespaces that Kuratio watches, with the mode in force, the mode that the
+  team asks for, and whether Kuratio can repair there.
+- **Catalog** says what the shared checks and runbooks can be built from, and which of them use it.
+
 On OpenShift, with its own login:
 
 ```sh

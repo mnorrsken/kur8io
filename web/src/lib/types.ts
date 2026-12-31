@@ -251,6 +251,19 @@ export interface NamespaceRow {
 	awaitingApproval: number;
 }
 
+/** The Policy of a team's namespace in Kuratio Workloads, and how the namespace stands. */
+export interface PolicyRow extends NamespaceRow {
+	/** The mode that the team asks for. Missing when it is not the same for all rules. */
+	asked?: string;
+	/** Whether the Policy is valid. Missing before Kuratio read it. */
+	ready?: Cond;
+	/** Missing when the Policy does not say. */
+	maxActionsPerHour?: number;
+	/** Names of the team's own maintenance windows. */
+	windows: string[];
+	created: string;
+}
+
 /** What a shared rule does in one namespace. */
 export interface RuleInNamespace {
 	namespace: string;

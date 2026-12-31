@@ -213,6 +213,20 @@ func (s *Server) snapshot(w http.ResponseWriter, r *http.Request) (*model.Snapsh
 	return snaps[0], true
 }
 
+// policies lists the Policies of the namespaces that the user may see: those
+// that Kuratio Workloads looks at.
+func (s *Server) policies(w http.ResponseWriter, r *http.Request) {
+	teams, ok := s.visible(w, r)
+	if !ok {
+		return
+	}
+	out := []model.PolicyRow{}
+	for _, t := range teams {
+		out = append(out, t.PolicyRow())
+	}
+	writeJSON(w, out)
+}
+
 // events lists the Events about an object in snap.
 func (s *Server) events(ctx context.Context, r *http.Request, snap *model.Snapshot, uid string) ([]model.Event, error) {
 	if s.tenants == nil {

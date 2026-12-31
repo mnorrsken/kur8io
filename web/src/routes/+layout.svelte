@@ -26,10 +26,11 @@
 		{ href: '/checks', label: 'Checks', workloads: true },
 		{ href: '/runbooks', label: 'Runbooks', workloads: true },
 		{ href: '/policy', label: 'Policy' },
-		{ href: '/catalog', label: 'Catalog' }
+		{ href: '/policies', label: 'Policies', workloads: true, cluster: false, namespaces: true },
+		{ href: '/catalog', label: 'Catalog', workloads: true }
 	];
 	const nav = $derived(all.filter((n) => n.workloads || !app.workloads));
-	const ruleNav = $derived(allRules.filter((n) => n.workloads || !app.workloads));
+	const ruleNav = $derived(allRules.filter((n) => (app.workloads ? n.workloads : n.cluster !== false)));
 	const query = $derived(app.workloads ? namespaceQuery(page.url.searchParams) : '');
 
 	function isActive(href: string, exact = false) {
@@ -96,7 +97,7 @@
 		<div class="navhead">Rules</div>
 		<ul>
 			{#each app.ready ? ruleNav : [] as n (n.href)}
-				<li><a href={n.href} class:active={isActive(n.href)}>{n.label}</a></li>
+				<li><a href={n.href + (n.namespaces ? query : '')} class:active={isActive(n.href)}>{n.label}</a></li>
 			{/each}
 		</ul>
 		{#if user}

@@ -3,6 +3,7 @@
 	import Mode from './Mode.svelte';
 	import Pill from './Pill.svelte';
 	import { qs } from '../format';
+	import { repairState } from '../status';
 	import type { NamespaceRow } from '../types';
 
 	let { rows }: { rows: NamespaceRow[] } = $props();
@@ -20,13 +21,12 @@
 			</thead>
 			<tbody>
 				{#each rows as r (r.name)}
+					{@const repairs = repairState(r)}
 					<tr>
 						<td><a class="link mono" href="/incidents{qs({ namespace: r.name, state: 'open' })}">{r.name}</a></td>
 						<td>{#if r.mode}<Mode mode={r.mode} />{:else}<span class="muted">by domain</span>{/if}</td>
 						<td>
-							{#if r.paused}<Pill tone="warn" text="paused" />
-							{:else if r.canRepair?.status === 'False'}<Pill tone="warn" text="no right to repair" title={r.canRepair.message} />
-							{:else if r.canRepair}<Pill tone="ok" text="possible" title={r.canRepair.message} />{/if}
+							{#if repairs}<Pill tone={repairs.tone} text={repairs.text} title={repairs.title} />{/if}
 						</td>
 						<td class="r num">{r.open || ''}</td>
 						<td class="r num">{r.critical || ''}</td>

@@ -35,7 +35,7 @@
 
 <svelte:head><title>{namespace} · Policy · Kuratio</title></svelte:head>
 
-<p class="crumb"><a href="/">Overview</a> /</p>
+<p class="crumb"><a href="/policies">Policies</a> /</p>
 <h1 class="page-title">Policy of <span class="mono">{namespace}</span></h1>
 <p class="prose-sm intro">
 	What Kuratio may do in this namespace. The platform's Policy sets the most that it allows, for all namespaces.

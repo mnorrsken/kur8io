@@ -1,7 +1,7 @@
 // Tones for status pills. Every pill shows its text too; the tone only adds
 // a colored dot.
 
-import type { ApprovedBy, Blocked, IncidentObject, NodeRow, NodeSummary, PolicyObject } from './types';
+import type { ApprovedBy, Blocked, IncidentObject, NamespaceRow, NodeRow, NodeSummary, PolicyObject } from './types';
 
 export type Tone = 'bad' | 'high' | 'warn' | 'info' | 'ok' | 'none';
 
@@ -146,6 +146,14 @@ export function nodeAgentOff(policy?: PolicyObject | null): string {
 /** Whether the Policy lets runbooks run this action of a plugin. */
 export function pluginActionAllowed(policy: PolicyObject, plugin: string, action: string): boolean {
 	return !!policy.spec?.plugins?.find((p) => p.name === plugin)?.actions?.includes(action);
+}
+
+/** Whether Kuratio can repair in a team's namespace; undefined before it has looked. */
+export function repairState(r: Pick<NamespaceRow, 'paused' | 'canRepair'>): { text: string; title?: string; tone: Tone } | undefined {
+	if (r.paused) return { text: 'paused', tone: 'warn' };
+	if (!r.canRepair) return undefined;
+	if (r.canRepair.status === 'False') return { text: 'no right to repair', title: r.canRepair.message, tone: 'warn' };
+	return { text: 'possible', title: r.canRepair.message, tone: 'ok' };
 }
 
 /** Says where a domain's mode comes from. */

@@ -67,11 +67,13 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/checks/{name}", s.check)
 	mux.HandleFunc("GET /api/v1/runbooks", s.runbooks)
 	mux.HandleFunc("GET /api/v1/runbooks/{name}", s.runbook)
+	mux.HandleFunc("GET /api/v1/catalog", s.catalog)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})
 	if s.tenants != nil {
 		const object = "/api/v1/ns/{namespace}/"
+		mux.HandleFunc("GET /api/v1/policies", s.policies)
 		mux.HandleFunc("GET "+object+"incidents/{name}", s.incident)
 		mux.HandleFunc("GET "+object+"remediations/{name}", s.remediation)
 		mux.HandleFunc("GET "+object+"policies/{name}", s.policy)
@@ -86,7 +88,6 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/nodes", s.nodes)
 	mux.HandleFunc("GET /api/v1/nodes/{name}", s.node)
 	mux.HandleFunc("GET /api/v1/policies/{name}", s.policy)
-	mux.HandleFunc("GET /api/v1/catalog", s.catalog)
 	mux.HandleFunc("GET /api/v1/schemas/{resource}", s.schema)
 	// Everything that uses the user's own token. The browser sends the token
 	// to these paths only (auth.TokenPath).
@@ -488,8 +489,16 @@ func (s *Server) policy(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, d)
 }
 
-func (s *Server) catalog(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, s.idx.Snapshot().Catalog())
+func (s *Server) catalog(w http.ResponseWriter, r *http.Request) {
+	snap := s.idx.Snapshot()
+	if s.tenants == nil {
+		writeJSON(w, snap.Catalog())
+		return
+	}
+	// It names the shared rules, which everybody may read who is signed in.
+	if _, ok := s.visible(w, r); ok {
+		writeJSON(w, snap.WorkloadsCatalog())
+	}
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

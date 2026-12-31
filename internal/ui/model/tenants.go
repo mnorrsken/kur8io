@@ -4,10 +4,12 @@ import (
 	"cmp"
 	"maps"
 	"slices"
+	"time"
 
 	kv1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	workloadsv1alpha1 "github.com/mnorrsken/kur8io/api/workloads/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/tenancy"
+	"github.com/mnorrsken/kur8io/pkg/decision"
 )
 
 // WorkloadResources are the resources of Kuratio Workloads.
@@ -166,6 +168,42 @@ func (s *Snapshot) NamespaceRow() NamespaceRow {
 		if blocked(&rem.Typed) == BlockedApproval {
 			r.AwaitingApproval++
 		}
+	}
+	return r
+}
+
+// PolicyRow is the Policy of a team's namespace, and how the namespace stands.
+type PolicyRow struct {
+	NamespaceRow
+	// Asked is the mode that the team's Policy asks for, or empty when it is not
+	// the same for all rules. The platform's Policy and the soak can hold it back.
+	Asked string `json:"asked,omitempty"`
+	// Ready says whether the Policy is valid; nil before the controller read it.
+	Ready *Cond `json:"ready,omitempty"`
+	// MaxActionsPerHour is 0 when the Policy does not say.
+	MaxActionsPerHour int32 `json:"maxActionsPerHour,omitempty"`
+	// Windows are the names of the team's own maintenance windows.
+	Windows []string  `json:"windows"`
+	Created time.Time `json:"created"`
+}
+
+// PolicyRow builds the row of a team's Policy.
+func (s *Snapshot) PolicyRow() PolicyRow {
+	r := PolicyRow{NamespaceRow: s.NamespaceRow(), Windows: []string{}}
+	o, ok := s.Policies[workloadsv1alpha1.TeamPolicyName]
+	if !ok {
+		return r
+	}
+	p := &o.Typed
+	var asked []string
+	for _, d := range s.domains() {
+		asked = append(asked, string(decision.SpecMode(p, kv1.Domain(d))))
+	}
+	r.Asked = common(asked)
+	r.Ready = cond(p.Status.Conditions, kv1.ConditionReady)
+	r.MaxActionsPerHour, r.Created = p.Spec.RateLimits.MaxActionsPerHour, p.CreationTimestamp.Time
+	for _, w := range p.Spec.MaintenanceWindows {
+		r.Windows = append(r.Windows, string(w.Name))
 	}
 	return r
 }

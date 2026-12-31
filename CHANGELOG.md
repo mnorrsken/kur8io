@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+- **The page Policies in the web UI of Kuratio Workloads** — one row for each namespace that Kuratio watches, of those that you may see: the mode in force, the mode that the team asks for, whether Kuratio can repair there, limits and windows.
+- **The page Catalog there too** — what the shared checks and runbooks can be built from. It has only what Kuratio Workloads can do, which is less than Kuratio for the cluster: `pkg/catalog` has the new function `Workloads`.
+
 ## [0.24.0-workloads.1] - 2026-12-31
 
 > A pre-release from the branch `workloads`, to try Kuratio Workloads. Only the chart `kur8io-workloads` is published; for Kuratio in the cluster use 0.23.0. All its fault tests pass on kind. **Not tried yet** on a real OpenShift: the login, the router and the metrics API there. The API can still change, so an upgrade to a later version may need a new install.

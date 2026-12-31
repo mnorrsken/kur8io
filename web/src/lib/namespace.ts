@@ -13,7 +13,7 @@ export function namespaceOf(pathname: string): string | undefined {
 export function pagePath(pathname: string): string {
 	const m = prefix.exec(pathname);
 	if (!m) return pathname;
-	return m[2] === '/policy' ? '/team-policy' : m[2];
+	return m[2] === '/policy' ? '/policies/team' : m[2];
 }
 
 /** The path of an object in the API, without /api/v1/. */

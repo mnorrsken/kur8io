@@ -98,7 +98,7 @@ var tenantUsers = []struct {
 func TestTenantsSeeTheirOwn(t *testing.T) {
 	s := newTenantServer(t, nil)
 	paths := []string{"overview", "overview?namespace=shop&namespace=billing&namespace=search&namespace=legacy", "incidents", "remediations",
-		"checks", "runbooks", "checks/workload-crash-loop", "checks/workload-rollout-stuck", "checks/workload-pod-not-ready",
+		"checks", "runbooks", "policies", "catalog", "checks/workload-crash-loop", "checks/workload-rollout-stuck", "checks/workload-pod-not-ready",
 		"runbooks/workload-restart-not-ready-pod"}
 	for _, u := range tenantUsers {
 		for _, p := range paths {
@@ -193,7 +193,7 @@ func TestTenantsHidden(t *testing.T) {
 		}
 	}
 	// The cluster version's pages are not there at all.
-	for _, p := range []string{"nodes", "groups", "catalog", "incidents/workload-crash-loop-api-3f1", "policies/cluster",
+	for _, p := range []string{"nodes", "groups", "incidents/workload-crash-loop-api-3f1", "policies/cluster",
 		"schemas/checks", "me/edit/policies/default"} {
 		if w := s.get(fixture.Root, "/api/v1/"+p); w.Code != 404 {
 			t.Errorf("%s: %d", p, w.Code)
@@ -211,6 +211,54 @@ func TestTenantDetails(t *testing.T) {
 	p := into[Detail](t, s.get(fixture.Root, "/api/v1/ns/search/policies/default"))
 	if !p.Paused || len(p.Domains) != 1 || p.Domains[0].Mode != "observe" {
 		t.Errorf("policy of search = %+v", p)
+	}
+}
+
+// The list of Policies is the list of namespaces that Kuratio looks at, of those
+// that the user may see.
+func TestTenantPolicies(t *testing.T) {
+	s := newTenantServer(t, nil)
+	for _, u := range tenantUsers {
+		w := s.get(u.user, "/api/v1/policies")
+		got := []string{}
+		for _, r := range into[[]model.PolicyRow](t, w) {
+			got = append(got, r.Name)
+		}
+		if !slices.Equal(got, u.sees) {
+			t.Errorf("%s sees the Policies of %v, want %v", u.user, got, u.sees)
+		}
+		if strings.Contains(w.Body.String(), "null") {
+			t.Errorf("%s: a list is null, which the page cannot loop over", u.user)
+		}
+	}
+	rows := into[[]model.PolicyRow](t, s.get(fixture.Root, "/api/v1/policies"))
+	billing, search := rows[0], rows[1]
+	// The team asks for enforce; the platform allows suggest.
+	if billing.Asked != "enforce" || billing.Mode != "suggest" || billing.CanRepair == nil || billing.CanRepair.Status != "False" ||
+		billing.Ready == nil || billing.Ready.Status != "True" || billing.MaxActionsPerHour != 6 ||
+		!slices.Equal(billing.Windows, []string{"nightly"}) || billing.Created.IsZero() || billing.Open != 2 {
+		t.Errorf("billing = %+v", billing)
+	}
+	if !search.Paused || search.Mode != "observe" {
+		t.Errorf("search = %+v", search)
+	}
+}
+
+// The catalog has what Kuratio Workloads can do, not what Kuratio for the cluster
+// can, and names the shared rules.
+func TestTenantCatalog(t *testing.T) {
+	s := newTenantServer(t, nil)
+	c := into[model.Catalog](t, s.get(fixture.Eve, "/api/v1/catalog"))
+	if len(c.Entries) != 2 || len(c.Expressions) != 3 {
+		t.Fatalf("catalog = %+v", c)
+	}
+	source, action := c.Entries[0], c.Entries[1]
+	if source.Name != "Kubernetes" || !source.Known || len(source.Checks) != 3 || source.Runbooks == nil {
+		t.Errorf("source = %+v", source)
+	}
+	if action.Name != "RestartPod" || !action.Known || len(action.Params) != 0 ||
+		!slices.Equal(action.Runbooks, []string{"workload-restart-not-ready-pod"}) {
+		t.Errorf("action = %+v", action)
 	}
 }
 
@@ -255,7 +303,7 @@ func TestTenantApproval(t *testing.T) {
 func TestTenantsNeedALogin(t *testing.T) {
 	s := newTenantServer(t, nil)
 	for _, user := range []string{"", "nobody@example.com"} {
-		for _, p := range []string{"overview", "incidents", "remediations", "checks", "runbooks", "checks/workload-crash-loop",
+		for _, p := range []string{"overview", "incidents", "remediations", "checks", "runbooks", "policies", "catalog", "checks/workload-crash-loop",
 			"runbooks/workload-restart-not-ready-pod", "ns/shop/incidents/workload-crash-loop-api-3f1", "ns/shop/policies/default"} {
 			w := s.get(user, "/api/v1/"+p)
 			if w.Code != 403 || !strings.Contains(w.Body.String(), `"signin":true`) || strings.Contains(w.Body.String(), "crash") {
