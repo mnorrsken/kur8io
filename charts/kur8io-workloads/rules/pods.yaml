@@ -181,6 +181,14 @@ spec:
         quantity(s.resources.requests.cpu).asApproximateFloat() * 1000.0 : 0.0).sum())) + 'm, memory ' +
         string(int(object.spec.containers.map(s, has(s.resources.requests) && has(s.resources.requests.memory) ?
         quantity(s.resources.requests.memory).asApproximateFloat() / 1048576.0 : 0.0).sum())) + 'Mi'
+    # The usual mistake: 10 where 10m was meant.
+    - name: hint
+      expression: >-
+        object.status.conditions.exists(c, c.type == 'PodScheduled' && has(c.message) && c.message.contains('Insufficient cpu')) ?
+        object.spec.containers.filter(s, has(s.resources.requests) && has(s.resources.requests.cpu) &&
+        s.resources.requests.cpu.matches('^[0-9]+$') && int(s.resources.requests.cpu) >= 2)
+        .map(s, s.name + ' asks for ' + s.resources.requests.cpu + ' cores; if ' + s.resources.requests.cpu +
+        'm was meant, write it with the m').join('; ') : ''
 ---
 # The deletionTimestamp is when the pod had to be gone, its grace period
 # included. A finalizer that nobody removes, or a node that does not answer,

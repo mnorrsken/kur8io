@@ -60,7 +60,8 @@ var (
 func TestMain(m *testing.M) {
 	os.Exit(func() int {
 		env := &envtest.Environment{CRDDirectoryPaths: []string{
-			filepath.Join("..", "..", "config", "crd", "workloads"), filepath.Join("testdata", "route-crd.yaml")},
+			filepath.Join("..", "..", "config", "crd", "workloads"), filepath.Join("testdata", "route-crd.yaml"),
+			filepath.Join("testdata", "podmetrics-crd.yaml")},
 			ErrorIfCRDPathMissing: true}
 		if dirs, _ := filepath.Glob(filepath.Join("..", "..", "bin", "k8s", "*")); len(dirs) > 0 {
 			env.BinaryAssetsDirectory = dirs[0]

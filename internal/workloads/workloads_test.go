@@ -28,11 +28,14 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -510,7 +513,7 @@ func TestRules(t *testing.T) {
 
 	event := func(name, message string) *corev1.Event {
 		return &corev1.Event{Namespace: ns, Name: name, Reason: "FailedCreate", Message: message, Type: corev1.EventTypeWarning,
-			LastTimestamp:  metav1.NewTime(w.clock.Now().Add(5 * time.Minute)),
+			LastTimestamp:  metav1.NewTime(w.clock.Now().Add(65 * time.Minute)),
 			InvolvedObject: corev1.ObjectReference{APIVersion: "apps/v1", Kind: "ReplicaSet", Namespace: ns, Name: "for-" + name}}
 	}
 	w.create(event("quota", `pods "x" is forbidden: exceeded quota: small, requested: pods=1, used: pods=2, limited: pods=2`))
@@ -525,8 +528,15 @@ func TestRules(t *testing.T) {
 	}
 	fault("workload-route-not-admitted", route("taken", "False"))
 	fine(route("ok", "True"))
+	w.budgets(ns, fault, fine)
+	hints := w.resources(ns, fault, fine)
+	// An empty selector covers all pods of the namespace, no selector none.
+	w.team(bankNS, kur8iov1alpha1.ModeObserve)
+	w.status(&policyv1.PodDisruptionBudget{Namespace: bankNS, Name: "everything",
+		Spec:   policyv1.PodDisruptionBudgetSpec{MaxUnavailable: new(intstr.FromInt32(1)), Selector: &metav1.LabelSelector{}},
+		Status: policyv1.PodDisruptionBudgetStatus{ExpectedPods: 0}})
 
-	w.run(12 * time.Minute)
+	w.run(75 * time.Minute)
 	var checks kur8iov1alpha1.CheckList
 	if err := admin.List(w.ctx, &checks, client.InNamespace(own)); err != nil {
 		t.Fatal(err)
@@ -550,8 +560,163 @@ func TestRules(t *testing.T) {
 				t.Errorf("%s: evidence %s: %s", i.Spec.CheckRef, e.Name, e.Value)
 			}
 		}
+		if want, ok := hints[i.Spec.Target.Name]; ok {
+			if got := fmt.Sprint(i.Status.Evidence); !strings.Contains(got, want) {
+				t.Errorf("%s about %s: evidence %s; want %q in it", i.Spec.CheckRef, i.Spec.Target.Name, got, want)
+			}
+			delete(hints, i.Spec.Target.Name)
+		}
+	}
+	if len(hints) > 0 {
+		t.Errorf("no incident about %v", hints)
+	}
+	if got := w.incidents(bankNS, ""); len(got) > 0 {
+		t.Errorf("incidents about a budget for all pods: %v", got)
 	}
 	w.sharedNamesNoTeam()
+}
+
+// budgets makes PodDisruptionBudgets, right and wrong ones.
+func (w *world) budgets(ns string, fault func(string, client.Object), fine func(client.Object)) {
+	w.Helper()
+	budget := func(name string, labels map[string]string, pods, desired int32) *policyv1.PodDisruptionBudget {
+		return &policyv1.PodDisruptionBudget{Namespace: ns, Name: name,
+			Spec: policyv1.PodDisruptionBudgetSpec{MinAvailable: new(intstr.FromInt32(desired)), Selector: &metav1.LabelSelector{MatchLabels: labels}},
+			Status: policyv1.PodDisruptionBudgetStatus{ExpectedPods: pods, CurrentHealthy: pods, DesiredHealthy: desired,
+				DisruptionsAllowed: max(0, pods-desired)}}
+	}
+	app := func(name string) map[string]string { return map[string]string{container: name} }
+
+	fault("workload-pdb-blocks-drain", budget("one-replica", app("one"), 1, 1))
+	fault("workload-pdb-blocks-drain", budget("too-many", app("many"), 3, 5))
+	fine(budget("right", app("right"), 3, 2))
+	// A pod is down now, but the budget is right.
+	sick := budget("one-sick", app("sick"), 3, 2)
+	sick.Status.CurrentHealthy, sick.Status.DisruptionsAllowed = 2, 0
+	fine(sick)
+	owned := budget("operators", app("owned"), 1, 1)
+	owned.OwnerReferences = []metav1.OwnerReference{{APIVersion: "example.com/v1", Kind: "Database", Name: "db", UID: "db", Controller: new(true)}}
+	fine(owned)
+
+	uncounted := budget("uncounted", app("uncounted"), 1, 0)
+	uncounted.Status.Conditions = []metav1.Condition{{Type: policyv1.DisruptionAllowedCondition, Status: metav1.ConditionFalse,
+		Reason: policyv1.SyncFailedReason, Message: "jobs do not have scale", LastTransitionTime: metav1.NewTime(w.clock.Now())}}
+	fault("workload-pdb-broken", uncounted)
+	fine(budget("shared-a", app("shared"), 3, 1))
+	fault("workload-pdb-broken", budget("shared-b", app("shared"), 3, 1))
+	// Kubernetes counts for one of the two only.
+	fine(w.deployment(ns, "stale", ""))
+	fine(budget("stale-a", app("stale"), 3, 1))
+	fault("workload-pdb-broken", budget("stale-b", app("stale"), 0, 0))
+
+	fault("workload-pdb-no-pods", budget("typo", app("wbe"), 0, 1))
+	none := budget("no-selector", nil, 0, 1)
+	none.Spec.Selector = nil
+	fault("workload-pdb-no-pods", none)
+	off := w.deployment(ns, "scaled-to-0", "")
+	off.Spec.Replicas = new(int32(0))
+	fine(off)
+	fine(budget("sleeps", app("scaled-to-0"), 0, 1))
+	fine(budget("sleeps-too", app("scaled-to-0"), 0, 1))
+	alone := pod(ns, "alone", nil, running(corev1.ConditionTrue))
+	alone.Labels = app("alone")
+	fine(alone)
+	fine(budget("no-controller", app("alone"), 0, 0))
+}
+
+// deployment asks for this much CPU.
+func (w *world) deployment(ns, name, cpu string) *appsv1.Deployment {
+	w.Helper()
+	labels := map[string]string{container: name}
+	d := &appsv1.Deployment{Namespace: ns, Name: name, Spec: appsv1.DeploymentSpec{Selector: &metav1.LabelSelector{MatchLabels: labels},
+		Template: corev1.PodTemplateSpec{Labels: labels, Spec: containers()}}}
+	if cpu != "" {
+		d.Spec.Template.Spec.Containers[0].Resources.Requests = corev1.ResourceList{corev1.ResourceCPU: resource.MustParse(cpu)}
+	}
+	return d
+}
+
+// resources makes workloads that ask for right and wrong amounts. It returns
+// what the evidence about some of them must say.
+func (w *world) resources(ns string, fault func(string, client.Object), fine func(client.Object)) map[string]string {
+	w.Helper()
+	const memory = corev1.ResourceMemory
+	million := w.deployment(ns, "million-cores", "1M")
+	fault("workload-wrong-unit-deployment", million)
+	fault("workload-wrong-unit-deployment", w.deployment(ns, "hundred-cores", "250"))
+	small := w.deployment(ns, "no-memory", "10m")
+	small.Spec.Template.Spec.Containers[0].Resources.Limits = corev1.ResourceList{memory: resource.MustParse("512m")}
+	fault("workload-wrong-unit-deployment", small)
+	right := w.deployment(ns, "right-values", "1500m")
+	right.Spec.Template.Spec.Containers[0].Resources.Limits = corev1.ResourceList{memory: resource.MustParse("1M"), corev1.ResourceCPU: resource.MustParse("64")}
+	right.Spec.Template.Spec.Containers = append(right.Spec.Template.Spec.Containers, corev1.Container{Name: "zero", Image: image,
+		Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{memory: resource.MustParse("0")}}})
+	fine(right)
+
+	stateful := func(name string, d *appsv1.Deployment) *appsv1.StatefulSet {
+		return &appsv1.StatefulSet{Namespace: ns, Name: name, Spec: appsv1.StatefulSetSpec{Selector: d.Spec.Selector, Template: d.Spec.Template}}
+	}
+	init := w.deployment(ns, "init", "")
+	init.Spec.Template.Spec.InitContainers = []corev1.Container{{Name: "prepare", Image: image,
+		Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{memory: resource.MustParse("1m")}}}}
+	fault("workload-wrong-unit-statefulset", stateful("init", init))
+	cron := &batchv1.CronJob{Namespace: ns, Name: "nightly-million", Spec: batchv1.CronJobSpec{Schedule: "@daily", Suspend: new(true),
+		JobTemplate: batchv1.JobTemplateSpec{Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: never()}}}}}
+	cron.Spec.JobTemplate.Spec.Template.Spec.Containers[0].Resources = million.Spec.Template.Spec.Containers[0].Resources
+	fault("workload-wrong-unit-cronjob", cron)
+
+	// uses makes a pod of an app, and what the metrics API says of it.
+	uses := func(app, name, cpu string) {
+		w.Helper()
+		p := pod(ns, app+"-"+name, nil, running(corev1.ConditionTrue))
+		p.Labels = map[string]string{container: app}
+		fine(p)
+		if cpu != "" {
+			m := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "metrics.k8s.io/v1beta1", "kind": "PodMetrics",
+				"containers": []any{map[string]any{"name": container, "usage": map[string]any{"cpu": cpu, "memory": "20Mi"}}}}}
+			m.SetNamespace(ns)
+			m.SetName(p.Name)
+			m.SetLabels(p.Labels)
+			w.create(m)
+		}
+	}
+	fault("workload-cpu-unused-deployment", w.deployment(ns, "ten-idle", "10"))
+	uses("ten-idle", "a", "4123456n")
+	uses("ten-idle", "b", "90m")
+	uses("ten-idle", "just-started", "")
+	fine(w.deployment(ns, "ten-busy", "10"))
+	uses("ten-busy", "a", "4m")
+	uses("ten-busy", "b", "3")
+	fine(w.deployment(ns, "two-quiet", "2"))
+	uses("two-quiet", "a", "21m")
+	fine(w.deployment(ns, "ten-unknown", "10"))
+	uses("ten-unknown", "a", "")
+	fine(w.deployment(ns, "one-idle", "1"))
+	uses("one-idle", "a", "1m")
+	limited := w.deployment(ns, "four-idle", "")
+	limited.Spec.Template.Spec.Containers[0].Resources.Limits = corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("4")}
+	fault("workload-cpu-unused-statefulset", stateful("four-idle", limited))
+	uses("four-idle", "a", "0")
+
+	big := pod(ns, "ten-cores", nil, corev1.PodStatus{Phase: corev1.PodPending, Conditions: []corev1.PodCondition{
+		{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: "Unschedulable", Message: "0/3 nodes are available: 3 Insufficient cpu."}}})
+	big.Spec.Containers[0].Resources.Requests = corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("10")}
+	fault("workload-pod-unschedulable", big)
+	return map[string]string{
+		"million-cores":   "requests cpu 1M is 1000000 cores, probably 1m",
+		"hundred-cores":   "requests cpu 250 is 250 cores, probably 250m",
+		"no-memory":       "limits memory 512m is less than 1M, probably 512Mi",
+		"init":            "prepare: requests memory 1m is less than 1M, probably 1Mi",
+		"nightly-million": "probably 1m",
+		"ten-idle":        "asks for 10 cores, uses at most 90m now; if 10m was meant",
+		"four-idle":       "asks for 4 cores, uses at most 0m",
+		"ten-cores":       "asks for 10 cores; if 10m was meant",
+		"one-replica":     "run 2 replicas with maxUnavailable: 1",
+		"too-many":        "maxUnavailable: 1",
+		"shared-b":        "shared-a",
+		"uncounted":       "do not have scale",
+		"typo":            "app=wbe",
+	}
 }
 
 // The program as it runs: with caches, watches and the chart's rights.

@@ -30,10 +30,13 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -71,7 +74,9 @@ func setupWorkloads(cfg *rest.Config, root string) error {
 	apply := []string{"--context", env.Context, "apply", "--server-side", "--force-conflicts",
 		"-f", filepath.Join(root, "charts", "kur8io-workloads", "crds")}
 	if env.Topology == topologyWorkloads {
-		apply = append(apply, "-f", filepath.Join(root, "internal", "workloads", "testdata", "route-crd.yaml"))
+		for _, crd := range []string{"route-crd.yaml", "podmetrics-crd.yaml"} {
+			apply = append(apply, "-f", filepath.Join(root, "internal", "workloads", "testdata", crd))
+		}
 	}
 	if out, err := run("kubectl", apply...); err != nil {
 		return fmt.Errorf("%w: %s", err, out)
@@ -402,5 +407,158 @@ func TestWorkloadRouteNotAdmitted(t *testing.T) {
 	evidenceSays(t, inc, "fault.example.com")
 	if inc := workloadIncident("workload-route-not-admitted", first)(); inc != nil {
 		t.Errorf("incident %s about the Route that the router took", inc.Name)
+	}
+}
+
+func teamBudget(ns, name, app string, spec policyv1.PodDisruptionBudgetSpec) *policyv1.PodDisruptionBudget {
+	spec.Selector = &metav1.LabelSelector{MatchLabels: map[string]string{"app": app}}
+	return &policyv1.PodDisruptionBudget{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name}, Spec: spec}
+}
+
+// asks is a container that sleeps and asks for this.
+func asks(requests corev1.ResourceList) corev1.Container {
+	return corev1.Container{Command: []string{"sleep", "infinity"}, Resources: corev1.ResourceRequirements{Requests: requests}}
+}
+
+// Four budgets, one for each mistake, and a right one. The API server has to
+// refuse the eviction of a pod that the first three cover, else the rules are
+// about nothing.
+func TestWorkloadBudgets(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ns := team(t, "budget", true)
+	one := intstr.FromInt32(1)
+	for app, replicas := range map[string]int32{"single": 1, "twice": 2, "right": 2} {
+		create(t, deployment(ns, app, replicas, asks(nil)))
+	}
+	// A Job has no number of replicas that Kubernetes could count from.
+	job := deployment(ns, "job", 1, asks(nil)).Spec.Template
+	job.Spec.RestartPolicy = corev1.RestartPolicyNever
+	create(t, &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "job"}, Spec: batchv1.JobSpec{Template: job}})
+	for _, b := range []*policyv1.PodDisruptionBudget{
+		teamBudget(ns, "single", "single", policyv1.PodDisruptionBudgetSpec{MinAvailable: &one}),
+		teamBudget(ns, "job", "job", policyv1.PodDisruptionBudgetSpec{MaxUnavailable: &one}),
+		teamBudget(ns, "twice-a", "twice", policyv1.PodDisruptionBudgetSpec{MaxUnavailable: &one}),
+		teamBudget(ns, "twice-b", "twice", policyv1.PodDisruptionBudgetSpec{MaxUnavailable: &one}),
+		teamBudget(ns, "typo", "rihgt", policyv1.PodDisruptionBudgetSpec{MaxUnavailable: &one}),
+		teamBudget(ns, "right", "right", policyv1.PodDisruptionBudgetSpec{MaxUnavailable: &one}),
+	} {
+		create(t, b)
+	}
+	start := time.Now()
+	found := func(check, name string) func() *kur8iov1alpha1.Incident {
+		return func() *kur8iov1alpha1.Incident {
+			var list kur8iov1alpha1.IncidentList
+			if err := env.Client.List(ctx, &list, client.InNamespace(ns)); err != nil {
+				return nil
+			}
+			for i := range list.Items {
+				if inc := &list.Items[i]; inc.Spec.CheckRef == check && inc.Spec.Target.Name == name {
+					return inc
+				}
+			}
+			return nil
+		}
+	}
+	for _, c := range []struct{ check, budget, says string }{
+		{"workload-pdb-blocks-drain", "single", "run 2 replicas"},
+		{"workload-pdb-broken", "job", "use minAvailable with a number"},
+		{"workload-pdb-broken", "twice-b", "twice-a"},
+		{"workload-pdb-no-pods", "typo", "app=rihgt"},
+	} {
+		evidenceSays(t, waitUndiagnosed(t, found(c.check, c.budget), start, 15*time.Minute), c.says)
+	}
+	var incs kur8iov1alpha1.IncidentList
+	if err := env.Client.List(ctx, &incs, client.InNamespace(ns)); err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range incs.Items {
+		if n := i.Spec.Target.Name; n == "right" || n == "twice-a" {
+			t.Errorf("%s about the budget %s", i.Spec.CheckRef, n)
+		}
+	}
+	// evict asks for the eviction of one pod of an app, as a drain does.
+	evict := func(app string) error {
+		var pods corev1.PodList
+		if err := env.Client.List(ctx, &pods, client.InNamespace(ns), client.MatchingLabels{"app": app}); err != nil || len(pods.Items) == 0 {
+			t.Fatalf("pods of %s: %d, %v", app, len(pods.Items), err)
+		}
+		return env.Client.SubResource("eviction").Create(ctx, &pods.Items[0], &policyv1.Eviction{})
+	}
+	for _, app := range []string{"single", "job", "twice"} {
+		if err := evict(app); err == nil {
+			t.Errorf("a pod of %s could be evicted", app)
+		}
+	}
+	if err := evict("right"); err != nil {
+		t.Errorf("evicting a pod with a right budget: %v", err)
+	}
+}
+
+func TestWorkloadWrongUnit(t *testing.T) {
+	t.Parallel()
+	ns := team(t, "unit", true)
+	million := deployment(ns, "million", 1, asks(corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1M")}))
+	create(t, million)
+	small := deployment(ns, "small", 1, asks(corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("1m")}))
+	create(t, &appsv1.StatefulSet{ObjectMeta: small.ObjectMeta,
+		Spec: appsv1.StatefulSetSpec{Selector: small.Spec.Selector, Template: small.Spec.Template}})
+	nightly := &batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "nightly"}, Spec: batchv1.CronJobSpec{Schedule: "0 0 1 1 *",
+		JobTemplate: batchv1.JobTemplateSpec{Spec: batchv1.JobSpec{Template: *million.Spec.Template.DeepCopy()}}}}
+	nightly.Spec.JobTemplate.Spec.Template.Spec.RestartPolicy = corev1.RestartPolicyNever
+	create(t, nightly)
+	start := time.Now()
+	for check, says := range map[string]string{
+		"workload-wrong-unit-deployment":  "cpu 1M is 1000000 cores, probably 1m",
+		"workload-wrong-unit-statefulset": "memory 1m is less than 1M, probably 1Mi",
+		"workload-wrong-unit-cronjob":     "probably 1m",
+	} {
+		evidenceSays(t, waitUndiagnosed(t, workloadIncident(check, ns), start, 6*time.Minute), says)
+	}
+	// The pod fits nowhere, which is what the team sees first.
+	waitUndiagnosed(t, workloadIncident("workload-pod-unschedulable", ns), start, 15*time.Minute)
+}
+
+// Two whole cores for a container that sleeps. On kind nothing measures the
+// pods, so the test writes what metrics-server would. The checks wait an hour;
+// here two minutes.
+func TestWorkloadCPUUnused(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ns := team(t, "unused", true)
+	for _, name := range []string{"workload-cpu-unused-deployment", "workload-cpu-unused-statefulset"} {
+		var chk kur8iov1alpha1.Check
+		if err := env.Client.Get(ctx, client.ObjectKey{Namespace: workloadsNamespace, Name: name}, &chk); err != nil {
+			t.Fatal(err)
+		}
+		was := chk.DeepCopy()
+		set := func(wait, interval time.Duration) error {
+			base := chk.DeepCopy()
+			chk.Spec.For, chk.Spec.Interval = metav1.Duration{Duration: wait}, metav1.Duration{Duration: interval}
+			return env.Client.Patch(ctx, &chk, client.MergeFrom(base))
+		}
+		if err := set(2*time.Minute, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := set(was.Spec.For.Duration, was.Spec.Interval.Duration); err != nil {
+				t.Errorf("setting the check back: %v", err)
+			}
+		})
+	}
+	cores := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2")}
+	create(t, deployment(ns, "web", 1, asks(cores)))
+	db := deployment(ns, "db", 1, asks(cores))
+	create(t, &appsv1.StatefulSet{ObjectMeta: db.ObjectMeta,
+		Spec: appsv1.StatefulSetSpec{Selector: db.Spec.Selector, Template: db.Spec.Template}})
+	if env.Topology == topologyWorkloads {
+		for _, app := range []string{"web", "db"} {
+			create(t, &unstructured.Unstructured{Object: map[string]any{"apiVersion": "metrics.k8s.io/v1beta1", "kind": "PodMetrics",
+				"metadata":   map[string]any{"namespace": ns, "name": app, "labels": map[string]any{"app": app}},
+				"containers": []any{map[string]any{"name": "main", "usage": map[string]any{"cpu": "31250n", "memory": "400Ki"}}}}})
+		}
+	}
+	for _, check := range []string{"workload-cpu-unused-deployment", "workload-cpu-unused-statefulset"} {
+		evidenceSays(t, waitUndiagnosed(t, workloadIncident(check, ns), time.Now(), 10*time.Minute), "asks for 2 cores, uses at most 0m")
 	}
 }

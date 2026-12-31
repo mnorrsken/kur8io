@@ -75,8 +75,9 @@ The other fields are limits, windows, `paused` and `incidentRetention`: see
 | `admin` | Also make and change the Policy, and delete remediations |
 
 Nobody but Kuratio can make incidents or remediations. Kuratio itself may read pods, Deployments,
-Jobs, Events and the like in all namespaces, but no Secrets, ConfigMaps or logs. The only
-Secrets it can read are those in its own namespace, for the notices.
+Jobs, Events, budgets, what the pods use of CPU and memory, and the like in all namespaces, but no
+Secrets, ConfigMaps or logs. The only Secrets it can read are those in its own namespace, for the
+notices.
 
 To approve without the UI:
 
@@ -98,14 +99,41 @@ oc patch wlremediation <name> -n shop --type merge -p '{"spec":{"approval":"Appr
 | `workload-job-failed` | A failed Job, until it is deleted or a later one of the same CronJob works | - | report |
 | `workload-quota-blocks-pods` | A quota or limit that refuses new pods | 5 min | report |
 | `workload-route-not-admitted` | A Route that the router does not take | 5 min | report |
+| `workload-pdb-blocks-drain` | A PodDisruptionBudget that never lets a pod go, such as `minAvailable: 1` with one replica | 10 min | report |
+| `workload-pdb-broken` | A budget whose pods Kubernetes cannot count, or a second budget for the same pods | 10 min | report |
+| `workload-pdb-no-pods` | A budget that covers no pods, mostly because of a wrong label | 10 min | report |
+| `workload-wrong-unit-deployment`, `-statefulset`, `-cronjob` | CPU of 100 cores or more, or memory below 1M | - | report |
+| `workload-cpu-unused-deployment`, `-statefulset` | 2 to 99 whole cores asked for, and less than 1% of them used in all pods | 1 h | report |
 
-All are `warning`. *Report* means an `Undiagnosed` incident: Kuratio has no repair, a human has
+All are `warning`, except `workload-cpu-unused-*`, which is `info`. *Report* means an `Undiagnosed` incident: Kuratio has no repair, a human has
 to look. The exact conditions are in
 [`charts/kur8io-workloads/rules`](../charts/kur8io-workloads/rules).
 
 The only repair is to restart one pod of a ReplicaSet (low risk, once in 30 minutes for the same
 pod). It changes nothing that Git or another operator manages. One repair runs at a time in a
 namespace, and only in the namespace of the incident.
+
+### Wrong budgets and resources
+
+A budget that never lets a pod go stops every drain of its node, and with it an upgrade of the
+cluster. The incident shows the value to set.
+
+For CPU and memory it shows what is written and what was probably meant:
+
+| Written | Is | Probably meant |
+| --- | --- | --- |
+| `cpu: 1M` | a million cores | `1m` |
+| `memory: 1m` | a thousandth of a byte | `1Mi` |
+| `memory: 512` | 512 bytes | `512Mi` |
+| `cpu: 10` | ten cores | `10m`, if the container uses almost nothing |
+
+Ten cores can also be right, so there Kuratio compares with what the pods use. That needs the
+metrics API, which OpenShift has; elsewhere install metrics-server. An application that is quiet
+at night can look the same for that time. If a pod with ten cores fits on no node,
+`workload-pod-unschedulable` shows the same hint.
+
+Kuratio never changes a budget, a request or a limit. Correct it where the application is
+defined, for example in Git.
 
 ## Web UI
 
@@ -143,6 +171,10 @@ To try it with a made-up cluster, run `make ui`, then `./bin/ui -fixture -worklo
   pod hangs too, only the limit per hour stops the restarts (6 in a namespace).
 - A Deployment that rolled out fine and later has no ready pod at all, while its pods run, is not
   reported.
+- Wrong CPU and memory values are found in Deployments, StatefulSets and CronJobs, not in
+  DaemonSets, single Jobs or pods, OpenShift's DeploymentConfigs, or defaults from a LimitRange.
+- `workload-pdb-no-pods` knows an application without pods only if it is a Deployment or a
+  StatefulSet. One of another kind, scaled to 0, is reported.
 - Somebody who loses access to a namespace can see it in the UI for up to 60 seconds more.
 - Signing out of the UI does not end the OpenShift token; it ends when OpenShift says so.
 - Every check reads every namespace that joined, each minute. That is fine up to about 200.

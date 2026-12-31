@@ -1,0 +1,255 @@
+# Built-in rules: CPU and memory that somebody wrote with a wrong unit, or with
+# none. Kubernetes takes these values: 1M cpu is a million cores, 1m memory a
+# thousandth of a byte, and 10 cpu are ten cores.
+#
+# workload-wrong-unit-*: a value that cannot be right, whatever the application
+# does: 100 cores or more, or less than 1M of memory. The evidence says what
+# was probably meant. A pod with too much CPU fits on no node, one with too
+# little memory does not start, or is placed on a node that has no room for it.
+#
+# workload-cpu-unused-*: 10 where 10m was meant can also be right, so this one
+# looks at what the containers use: 2 whole cores or more, and less than
+# 1% of that in all pods for an hour. An application with a quiet night can
+# look the same, so it is only info. It needs the metrics API (metrics-server;
+# OpenShift has it) and passes without. A pod that fits on no node because of it
+# is reported by workload-pod-unschedulable, with the same hint.
+#
+# One check for each kind of workload, so that the incident is on the object
+# that has to be corrected. All of them are only reported (decided
+# 2026-12-31): what was meant is a guess, and a change starts new pods.
+#
+# Fault tests: test/fault/workloads_test.go (kind, make test-fault-workloads).
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: workload-wrong-unit-deployment
+spec:
+  description: >-
+    A CPU or memory value in this Deployment has a wrong unit, such as 1M cpu (a million cores) or
+    1m memory (less than one byte). Its pods do not start, or get far too little. The evidence says
+    what was probably meant.
+  domain: workloads
+  severity: warning
+  interval: 1m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: apps/v1
+      kind: Deployment
+  variables:
+    - name: containers
+      expression: >-
+        (has(object.spec.template.spec.initContainers) ? object.spec.template.spec.initContainers : []) +
+        object.spec.template.spec.containers
+    - name: cpu
+      expression: >-
+        variables.containers.map(c, ['requests', 'limits'].filter(r, has(c.resources) && r in c.resources &&
+        'cpu' in c.resources[r] && quantity(c.resources[r].cpu).asApproximateFloat() >= 100.0)
+        .map(r, c.name + ': ' + r + ' cpu ' + c.resources[r].cpu + ' is ' +
+        string(int(quantity(c.resources[r].cpu).asApproximateFloat())) + ' cores, probably ' +
+        c.resources[r].cpu.find('^[0-9]+') + 'm').join('; ')).filter(s, s != '')
+    - name: memory
+      expression: >-
+        variables.containers.map(c, ['requests', 'limits'].filter(r, has(c.resources) && r in c.resources &&
+        'memory' in c.resources[r] && quantity(c.resources[r].memory).isGreaterThan(quantity('0')) &&
+        quantity(c.resources[r].memory).isLessThan(quantity('1M')))
+        .map(r, c.name + ': ' + r + ' memory ' + c.resources[r].memory + ' is less than 1M, probably ' +
+        c.resources[r].memory.find('^[0-9]+') + 'Mi').join('; ')).filter(s, s != '')
+  faultWhen: "!has(object.metadata.deletionTimestamp) && size(variables.cpu) + size(variables.memory) > 0"
+  evidence:
+    - name: cpu
+      expression: variables.cpu.join('; ')
+    - name: memory
+      expression: variables.memory.join('; ')
+---
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: workload-wrong-unit-statefulset
+spec:
+  description: >-
+    A CPU or memory value in this StatefulSet has a wrong unit, such as 1M cpu (a million cores) or
+    1m memory (less than one byte). Its pods do not start, or get far too little. The evidence says
+    what was probably meant.
+  domain: workloads
+  severity: warning
+  interval: 1m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: apps/v1
+      kind: StatefulSet
+  variables:
+    - name: containers
+      expression: >-
+        (has(object.spec.template.spec.initContainers) ? object.spec.template.spec.initContainers : []) +
+        object.spec.template.spec.containers
+    - name: cpu
+      expression: >-
+        variables.containers.map(c, ['requests', 'limits'].filter(r, has(c.resources) && r in c.resources &&
+        'cpu' in c.resources[r] && quantity(c.resources[r].cpu).asApproximateFloat() >= 100.0)
+        .map(r, c.name + ': ' + r + ' cpu ' + c.resources[r].cpu + ' is ' +
+        string(int(quantity(c.resources[r].cpu).asApproximateFloat())) + ' cores, probably ' +
+        c.resources[r].cpu.find('^[0-9]+') + 'm').join('; ')).filter(s, s != '')
+    - name: memory
+      expression: >-
+        variables.containers.map(c, ['requests', 'limits'].filter(r, has(c.resources) && r in c.resources &&
+        'memory' in c.resources[r] && quantity(c.resources[r].memory).isGreaterThan(quantity('0')) &&
+        quantity(c.resources[r].memory).isLessThan(quantity('1M')))
+        .map(r, c.name + ': ' + r + ' memory ' + c.resources[r].memory + ' is less than 1M, probably ' +
+        c.resources[r].memory.find('^[0-9]+') + 'Mi').join('; ')).filter(s, s != '')
+  faultWhen: "!has(object.metadata.deletionTimestamp) && size(variables.cpu) + size(variables.memory) > 0"
+  evidence:
+    - name: cpu
+      expression: variables.cpu.join('; ')
+    - name: memory
+      expression: variables.memory.join('; ')
+---
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: workload-wrong-unit-cronjob
+spec:
+  description: >-
+    A CPU or memory value in this CronJob has a wrong unit, such as 1M cpu (a million cores) or 1m
+    memory (less than one byte). Its pods do not start, or get far too little. The evidence says
+    what was probably meant.
+  domain: workloads
+  severity: warning
+  interval: 1m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: batch/v1
+      kind: CronJob
+  variables:
+    - name: containers
+      expression: >-
+        (has(object.spec.jobTemplate.spec.template.spec.initContainers) ? object.spec.jobTemplate.spec.template.spec.initContainers : []) +
+        object.spec.jobTemplate.spec.template.spec.containers
+    - name: cpu
+      expression: >-
+        variables.containers.map(c, ['requests', 'limits'].filter(r, has(c.resources) && r in c.resources &&
+        'cpu' in c.resources[r] && quantity(c.resources[r].cpu).asApproximateFloat() >= 100.0)
+        .map(r, c.name + ': ' + r + ' cpu ' + c.resources[r].cpu + ' is ' +
+        string(int(quantity(c.resources[r].cpu).asApproximateFloat())) + ' cores, probably ' +
+        c.resources[r].cpu.find('^[0-9]+') + 'm').join('; ')).filter(s, s != '')
+    - name: memory
+      expression: >-
+        variables.containers.map(c, ['requests', 'limits'].filter(r, has(c.resources) && r in c.resources &&
+        'memory' in c.resources[r] && quantity(c.resources[r].memory).isGreaterThan(quantity('0')) &&
+        quantity(c.resources[r].memory).isLessThan(quantity('1M')))
+        .map(r, c.name + ': ' + r + ' memory ' + c.resources[r].memory + ' is less than 1M, probably ' +
+        c.resources[r].memory.find('^[0-9]+') + 'Mi').join('; ')).filter(s, s != '')
+  faultWhen: "!has(object.metadata.deletionTimestamp) && size(variables.cpu) + size(variables.memory) > 0"
+  evidence:
+    - name: cpu
+      expression: variables.cpu.join('; ')
+    - name: memory
+      expression: variables.memory.join('; ')
+---
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: workload-cpu-unused-deployment
+spec:
+  description: >-
+    This Deployment asks for whole CPU cores and uses almost nothing of them. Often 10 was written
+    where 10m was meant. The cores are kept free for it, so other pods may find no room.
+  domain: workloads
+  severity: info
+  interval: 5m
+  for: 1h
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: apps/v1
+      kind: Deployment
+      related:
+        - {name: usage, apiVersion: metrics.k8s.io/v1beta1, kind: PodMetrics}
+  variables:
+    # What each container asks for. One with only a limit asks for that.
+    - name: asks
+      expression: >-
+        object.spec.template.spec.containers.map(c, {'name': c.name, 'cpu':
+        has(c.resources) && has(c.resources.requests) && has(c.resources.requests.cpu) ? c.resources.requests.cpu :
+        (has(c.resources) && has(c.resources.limits) && has(c.resources.limits.cpu) ? c.resources.limits.cpu : '')})
+    - name: big
+      expression: >-
+        variables.asks.filter(c, c.cpu.matches('^[0-9]{1,2}$') && int(c.cpu) >= 2)
+    # The metrics of a pod have the pod's labels.
+    - name: usage
+      expression: >-
+        'usage' in related && has(object.spec.selector.matchLabels) && !has(object.spec.selector.matchExpressions) ?
+        related.usage.filter(m, has(m.metadata.labels) && has(m.containers) && m.containers != null &&
+        object.spec.selector.matchLabels.all(k, k in m.metadata.labels &&
+        m.metadata.labels[k] == object.spec.selector.matchLabels[k])) : []
+    # In every pod that has numbers.
+    - name: unused
+      expression: >-
+        variables.big.filter(c, variables.usage.exists(m, m.containers.exists(u, u.name == c.name)) &&
+        variables.usage.all(m, m.containers.all(u, u.name != c.name ||
+        quantity(u.usage.cpu).asApproximateFloat() * 100.0 < double(int(c.cpu)))))
+  faultWhen: "!has(object.metadata.deletionTimestamp) && size(variables.unused) > 0"
+  evidence:
+    - name: cpu
+      expression: >-
+        variables.unused.map(c, c.name + ': asks for ' + c.cpu + ' cores, uses at most ' +
+        string(int(variables.usage.filter(m, m.containers.exists(u, u.name == c.name))
+        .map(m, m.containers.filter(u, u.name == c.name).map(u, quantity(u.usage.cpu).asApproximateFloat()).max()).max() * 1000.0)) +
+        'm now; if ' + c.cpu + 'm was meant, write it with the m').join('; ')
+    - name: pods
+      expression: size(variables.usage)
+---
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: workload-cpu-unused-statefulset
+spec:
+  description: >-
+    This StatefulSet asks for whole CPU cores and uses almost nothing of them. Often 10 was written
+    where 10m was meant. The cores are kept free for it, so other pods may find no room.
+  domain: workloads
+  severity: info
+  interval: 5m
+  for: 1h
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: apps/v1
+      kind: StatefulSet
+      related:
+        - {name: usage, apiVersion: metrics.k8s.io/v1beta1, kind: PodMetrics}
+  variables:
+    # What each container asks for. One with only a limit asks for that.
+    - name: asks
+      expression: >-
+        object.spec.template.spec.containers.map(c, {'name': c.name, 'cpu':
+        has(c.resources) && has(c.resources.requests) && has(c.resources.requests.cpu) ? c.resources.requests.cpu :
+        (has(c.resources) && has(c.resources.limits) && has(c.resources.limits.cpu) ? c.resources.limits.cpu : '')})
+    - name: big
+      expression: >-
+        variables.asks.filter(c, c.cpu.matches('^[0-9]{1,2}$') && int(c.cpu) >= 2)
+    # The metrics of a pod have the pod's labels.
+    - name: usage
+      expression: >-
+        'usage' in related && has(object.spec.selector.matchLabels) && !has(object.spec.selector.matchExpressions) ?
+        related.usage.filter(m, has(m.metadata.labels) && has(m.containers) && m.containers != null &&
+        object.spec.selector.matchLabels.all(k, k in m.metadata.labels &&
+        m.metadata.labels[k] == object.spec.selector.matchLabels[k])) : []
+    # In every pod that has numbers.
+    - name: unused
+      expression: >-
+        variables.big.filter(c, variables.usage.exists(m, m.containers.exists(u, u.name == c.name)) &&
+        variables.usage.all(m, m.containers.all(u, u.name != c.name ||
+        quantity(u.usage.cpu).asApproximateFloat() * 100.0 < double(int(c.cpu)))))
+  faultWhen: "!has(object.metadata.deletionTimestamp) && size(variables.unused) > 0"
+  evidence:
+    - name: cpu
+      expression: >-
+        variables.unused.map(c, c.name + ': asks for ' + c.cpu + ' cores, uses at most ' +
+        string(int(variables.usage.filter(m, m.containers.exists(u, u.name == c.name))
+        .map(m, m.containers.filter(u, u.name == c.name).map(u, quantity(u.usage.cpu).asApproximateFloat()).max()).max() * 1000.0)) +
+        'm now; if ' + c.cpu + 'm was meant, write it with the m').join('; ')
+    - name: pods
+      expression: size(variables.usage)
