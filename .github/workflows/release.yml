@@ -5,6 +5,10 @@ run-name: Release ${{ github.ref_name }}
 # main, then the Helm chart, then the GitHub release. Nothing is built or
 # tested again, and nothing publishes unless that CI run was green. Tag and
 # main may be pushed together: the first job waits for CI.
+#
+# A tag such as v0.24.0-workloads.1 is a pre-release of the branch workloads:
+# its CI run is on that branch, only the chart kur8io-workloads is published,
+# and neither `latest` nor the tags of a real version move.
 on:
   push:
     tags:
@@ -15,7 +19,8 @@ permissions: {}
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
-  CHARTS: charts/kur8io charts/kur8io-workloads
+  BRANCH: ${{ contains(github.ref_name, '-workloads.') && 'workloads' || 'main' }}
+  CHARTS: ${{ contains(github.ref_name, '-workloads.') && 'charts/kur8io-workloads' || 'charts/kur8io charts/kur8io-workloads' }}
 
 jobs:
   image:
@@ -41,12 +46,12 @@ jobs:
         id: ci
         run: |
           for _ in $(seq 20); do
-            run="$(gh run list --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" \
+            run="$(gh run list --workflow ci.yml --branch "$BRANCH" --event push --commit "$GITHUB_SHA" \
               --limit 1 --json databaseId --jq '.[].databaseId')"
             [ -z "$run" ] || break
             sleep 15
           done
-          [ -n "$run" ] || { echo "No CI run on main for $GITHUB_SHA" >&2; exit 1; }
+          [ -n "$run" ] || { echo "No CI run on $BRANCH for $GITHUB_SHA" >&2; exit 1; }
           echo "run=$run" >> "$GITHUB_OUTPUT"
           until result="$(gh run view "$run" --json status,conclusion --jq '.status + " " + .conclusion')"
             [[ "$result" == completed* ]]; do
@@ -75,7 +80,9 @@ jobs:
         run: |
           skopeo login ghcr.io -u "$ACTOR" --password-stdin <<< "$GH_TOKEN"
           v="${GITHUB_REF_NAME#v}"
-          for tag in "$v" "${v%.*}" "${v%%.*}" latest; do
+          tags="$v ${v%.*} ${v%%.*} latest"
+          [ "$BRANCH" = main ] || tags="$v"
+          for tag in $tags; do
             skopeo copy --all --preserve-digests oci-archive:image.tar "docker://$REGISTRY/$IMAGE_NAME:$tag"
           done
 
@@ -153,6 +160,8 @@ jobs:
             found                    { print }
           ' CHANGELOG.md > notes.md
           [ -s notes.md ] || { echo "No CHANGELOG section for $VERSION_NO_V" >&2; exit 1; }
+          name=kur8io namespace=kur8io-system
+          [ "$BRANCH" = main ] || { name=kur8io-workloads; namespace=kur8io-workloads; }
           cat >> notes.md <<EOF
 
           ## Install
@@ -160,8 +169,8 @@ jobs:
           Container image: \`ghcr.io/${GITHUB_REPOSITORY}:${VERSION_NO_V}\` (linux/amd64, linux/arm64).
 
           \`\`\`sh
-          helm install kur8io oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts/kur8io --version ${VERSION_NO_V} \\
-            --namespace kur8io-system --create-namespace
+          helm install $name oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts/$name --version ${VERSION_NO_V} \\
+            --namespace $namespace --create-namespace
           \`\`\`
 
           The \`kur8io-ui\` files are the web UI for outside the cluster, with your kubeconfig. In the
@@ -189,4 +198,7 @@ jobs:
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "$GITHUB_REF_NAME" --title "Release $GITHUB_REF_NAME" --notes-file notes.md dist/*
+        run: |
+          pre=()
+          [ "$BRANCH" = main ] || pre=(--prerelease --latest=false)
+          gh release create "$GITHUB_REF_NAME" --title "Release $GITHUB_REF_NAME" --notes-file notes.md "${pre[@]}" dist/*
