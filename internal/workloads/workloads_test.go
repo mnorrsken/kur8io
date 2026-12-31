@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -530,6 +531,7 @@ func TestRules(t *testing.T) {
 	fine(route("ok", "True"))
 	w.budgets(ns, fault, fine)
 	hints := w.resources(ns, fault, fine)
+	maps.Copy(hints, w.restarts(ns, fault, fine))
 	// An empty selector covers all pods of the namespace, no selector none.
 	w.team(bankNS, kur8iov1alpha1.ModeObserve)
 	w.status(&policyv1.PodDisruptionBudget{Namespace: bankNS, Name: "everything",
@@ -554,21 +556,19 @@ func TestRules(t *testing.T) {
 	if err := admin.List(w.ctx, &incs, client.InNamespace(ns)); err != nil {
 		t.Fatal(err)
 	}
+	evidence := map[string]string{}
 	for _, i := range incs.Items {
+		evidence[i.Spec.Target.Name] += fmt.Sprint(i.Status.Evidence)
 		for _, e := range i.Status.Evidence {
 			if strings.Contains(e.Value, "error:") {
 				t.Errorf("%s: evidence %s: %s", i.Spec.CheckRef, e.Name, e.Value)
 			}
 		}
-		if want, ok := hints[i.Spec.Target.Name]; ok {
-			if got := fmt.Sprint(i.Status.Evidence); !strings.Contains(got, want) {
-				t.Errorf("%s about %s: evidence %s; want %q in it", i.Spec.CheckRef, i.Spec.Target.Name, got, want)
-			}
-			delete(hints, i.Spec.Target.Name)
-		}
 	}
-	if len(hints) > 0 {
-		t.Errorf("no incident about %v", hints)
+	for name, want := range hints {
+		if !strings.Contains(evidence[name], want) {
+			t.Errorf("evidence about %s: %s; want %q in it", name, evidence[name], want)
+		}
 	}
 	if got := w.incidents(bankNS, ""); len(got) > 0 {
 		t.Errorf("incidents about a budget for all pods: %v", got)
@@ -716,6 +716,73 @@ func (w *world) resources(ns string, fault func(string, client.Object), fine fun
 		"shared-b":        "shared-a",
 		"uncounted":       "do not have scale",
 		"typo":            "app=wbe",
+	}
+}
+
+// restarts makes pods whose containers start again and again. It returns what
+// the evidence about some of them must say.
+func (w *world) restarts(ns string, fault func(string, client.Object), fine func(client.Object)) map[string]string {
+	w.Helper()
+	const byProbe, often = "workload-probe-restarts", "workload-restarts-often"
+	// The checks run at the start and from 72 to 75 minutes later.
+	end := w.clock.Now().Add(65 * time.Minute)
+	ran := func(d time.Duration, restarts, exit int32, at time.Time) corev1.PodStatus {
+		s := running(corev1.ConditionTrue)
+		s.StartTime = new(metav1.NewTime(at.Add(-100 * 24 * time.Hour)))
+		s.ContainerStatuses[0].RestartCount = restarts
+		s.ContainerStatuses[0].LastTerminationState.Terminated = &corev1.ContainerStateTerminated{ExitCode: exit, Reason: "Error",
+			StartedAt: metav1.NewTime(at.Add(-d)), FinishedAt: metav1.NewTime(at)}
+		return s
+	}
+	probe := func(delay, failures int32) *corev1.Probe {
+		return &corev1.Probe{InitialDelaySeconds: delay, PeriodSeconds: 10, FailureThreshold: failures, TimeoutSeconds: 1,
+			Exec: &corev1.ExecAction{Command: []string{"true"}}}
+	}
+	java := func(name string, liveness, startup *corev1.Probe, status corev1.PodStatus) *corev1.Pod {
+		p := pod(ns, name, nil, status)
+		p.Spec.Containers[0].LivenessProbe, p.Spec.Containers[0].StartupProbe = liveness, startup
+		return p
+	}
+	killed := func(p *corev1.Pod, message string, count int32, at time.Time) {
+		w.create(&corev1.Event{Namespace: ns, Name: "killing-" + p.Name, Reason: "Killing", Message: message, Type: corev1.EventTypeNormal,
+			Count: count, LastTimestamp: metav1.NewTime(at),
+			InvolvedObject: corev1.ObjectReference{APIVersion: "v1", Kind: kindPod, Namespace: ns, Name: p.Name, UID: p.UID}})
+	}
+	const liveness, startup = "Container app failed liveness probe, will be restarted", "Container app failed startup probe, will be restarted"
+
+	slow := java("java-slow", probe(30, 3), nil, ran(75*time.Second, 4, 143, end))
+	fault(byProbe, slow)
+	killed(slow, liveness, 4, end)
+	slower := java("java-slower", probe(0, 3), probe(0, 30), ran(301*time.Second, 2, 143, end))
+	fault(byProbe, slower)
+	killed(slower, startup, 2, end)
+	hangs := java("java-hangs", probe(0, 3), probe(0, 30), ran(200*time.Second, 2, 137, end))
+	fault(byProbe, hangs)
+	killed(hangs, liveness, 2, end)
+	once := java("java-once", probe(0, 3), nil, ran(40*time.Second, 1, 143, end))
+	fine(once)
+	killed(once, liveness, 1, end)
+	before := java("java-before", probe(0, 3), nil, ran(40*time.Second, 2, 143, end.Add(-40*time.Minute)))
+	fine(before)
+	killed(before, liveness, 5, end.Add(-40*time.Minute))
+	stopped := java("java-stopped", nil, nil, running(corev1.ConditionTrue))
+	fine(stopped)
+	killed(stopped, "Stopping container app", 5, end)
+
+	fault(often, java("half-hourly", nil, nil, ran(29*time.Minute, 3, 1, end)))
+	hungry := ran(5*time.Hour, 6, 137, end.Add(-3*time.Hour))
+	hungry.StartTime = new(metav1.NewTime(end.Add(-30 * time.Hour)))
+	hungry.ContainerStatuses[0].LastTerminationState.Terminated.Reason = "OOMKilled"
+	fault(often, java("hungry", nil, nil, hungry))
+	fine(java("rarely", nil, nil, ran(5*time.Hour, 6, 1, end.Add(-3*time.Hour))))
+	fine(java("twice", nil, nil, ran(29*time.Minute, 2, 1, end)))
+	fine(java("quick-job", nil, nil, ran(time.Minute, 3, 0, end)))
+	return map[string]string{
+		"java-slow":   "still starting: it ran for 75 s, the liveness probe allows 60 s of failures from the start} {proposed add a startupProbe",
+		"java-slower": "startupProbe: periodSeconds: 10, failureThreshold: 60 (600 s)",
+		"java-hangs":  "find out why it stops answering",
+		"half-hourly": "Error exit 1 after 29 min",
+		"hungry":      "used more memory than its limit",
 	}
 }
 

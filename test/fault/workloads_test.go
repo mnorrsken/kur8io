@@ -519,31 +519,40 @@ func TestWorkloadWrongUnit(t *testing.T) {
 	waitUndiagnosed(t, workloadIncident("workload-pod-unschedulable", ns), start, 15*time.Minute)
 }
 
+// changeSharedCheck changes a built-in check until the test ends, mostly so
+// that it waits less.
+func changeSharedCheck(t *testing.T, name string, change func(*kur8iov1alpha1.CheckSpec)) {
+	t.Helper()
+	ctx := context.Background()
+	var chk kur8iov1alpha1.Check
+	if err := env.Client.Get(ctx, client.ObjectKey{Namespace: workloadsNamespace, Name: name}, &chk); err != nil {
+		t.Fatal(err)
+	}
+	was := chk.DeepCopy()
+	set := func(change func(*kur8iov1alpha1.CheckSpec)) error {
+		base := chk.DeepCopy()
+		change(&chk.Spec)
+		return env.Client.Patch(ctx, &chk, client.MergeFrom(base))
+	}
+	if err := set(change); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := set(func(s *kur8iov1alpha1.CheckSpec) { *s = was.Spec }); err != nil {
+			t.Errorf("setting the check %s back: %v", name, err)
+		}
+	})
+}
+
 // Two whole cores for a container that sleeps. On kind nothing measures the
 // pods, so the test writes what metrics-server would. The checks wait an hour;
 // here two minutes.
 func TestWorkloadCPUUnused(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 	ns := team(t, "unused", true)
 	for _, name := range []string{"workload-cpu-unused-deployment", "workload-cpu-unused-statefulset"} {
-		var chk kur8iov1alpha1.Check
-		if err := env.Client.Get(ctx, client.ObjectKey{Namespace: workloadsNamespace, Name: name}, &chk); err != nil {
-			t.Fatal(err)
-		}
-		was := chk.DeepCopy()
-		set := func(wait, interval time.Duration) error {
-			base := chk.DeepCopy()
-			chk.Spec.For, chk.Spec.Interval = metav1.Duration{Duration: wait}, metav1.Duration{Duration: interval}
-			return env.Client.Patch(ctx, &chk, client.MergeFrom(base))
-		}
-		if err := set(2*time.Minute, time.Minute); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			if err := set(was.Spec.For.Duration, was.Spec.Interval.Duration); err != nil {
-				t.Errorf("setting the check back: %v", err)
-			}
+		changeSharedCheck(t, name, func(s *kur8iov1alpha1.CheckSpec) {
+			s.For, s.Interval = metav1.Duration{Duration: 2 * time.Minute}, metav1.Duration{Duration: time.Minute}
 		})
 	}
 	cores := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2")}
@@ -561,4 +570,67 @@ func TestWorkloadCPUUnused(t *testing.T) {
 	for _, check := range []string{"workload-cpu-unused-deployment", "workload-cpu-unused-statefulset"} {
 		evidenceSays(t, waitUndiagnosed(t, workloadIncident(check, ns), time.Now(), 10*time.Minute), "asks for 2 cores, uses at most 0m")
 	}
+}
+
+// An application that needs 45 seconds to start, with a liveness probe that
+// waits 15. It can never start, until it gets what the incident proposes.
+func TestWorkloadSlowStart(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ns := team(t, "slow", true)
+	up := corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"test", "-e", "/tmp/up"}}}
+	d := deployment(ns, "java", 1, corev1.Container{
+		Command:        []string{"sh", "-c", "trap 'exit 143' TERM; sleep 45 & wait $!; touch /tmp/up; sleep infinity & wait $!"},
+		ReadinessProbe: &corev1.Probe{ProbeHandler: up, PeriodSeconds: 5},
+		LivenessProbe:  &corev1.Probe{ProbeHandler: up, InitialDelaySeconds: 5, PeriodSeconds: 5, FailureThreshold: 2}})
+	create(t, d)
+	find := workloadIncident("workload-probe-restarts", ns)
+	inc := waitUndiagnosed(t, find, time.Now(), 6*time.Minute)
+	for _, want := range []string{"failed liveness probe", "still starting", "the liveness probe allows 15 s", "add a startupProbe",
+		"periodSeconds: 10, failureThreshold: 30", "asks for none"} {
+		evidenceSays(t, inc, want)
+	}
+	base := d.DeepCopy()
+	d.Spec.Template.Spec.Containers[0].StartupProbe = &corev1.Probe{ProbeHandler: up, PeriodSeconds: 10, FailureThreshold: 30}
+	if err := env.Client.Patch(ctx, d, client.StrategicMergeFrom(base)); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "it starts with the proposed startupProbe", 4*time.Minute, func() (bool, string) {
+		if err := env.Client.Get(ctx, client.ObjectKeyFromObject(d), d); err != nil {
+			return false, err.Error()
+		}
+		s := d.Status
+		return s.ObservedGeneration == d.Generation && s.UpdatedReplicas == 1 && s.Replicas == 1 && s.AvailableReplicas == 1, fmt.Sprintf("%+v", s)
+	})
+	waitCleared(t, find, 4*time.Minute)
+}
+
+func TestWorkloadStartupProbe(t *testing.T) {
+	t.Parallel()
+	ns := team(t, "startup", true)
+	create(t, deployment(ns, "java", 1, corev1.Container{Command: []string{"sleep", "infinity"},
+		StartupProbe: &corev1.Probe{PeriodSeconds: 5, FailureThreshold: 2,
+			ProbeHandler: corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"false"}}}}}))
+	inc := waitUndiagnosed(t, workloadIncident("workload-probe-restarts", ns), time.Now(), 6*time.Minute)
+	evidenceSays(t, inc, "failed startup probe")
+	evidenceSays(t, inc, "startupProbe: periodSeconds: 10, failureThreshold: 30")
+}
+
+// A container that works for a while and then ends. The check wants it to run
+// for 5 minutes and waits an hour; here 20 seconds and 2 minutes.
+func TestWorkloadRestartsOften(t *testing.T) {
+	t.Parallel()
+	const check = "workload-restarts-often"
+	ns := team(t, "often", true)
+	changeSharedCheck(t, check, func(s *kur8iov1alpha1.CheckSpec) {
+		s.For, s.Interval = metav1.Duration{Duration: 2 * time.Minute}, metav1.Duration{Duration: time.Minute}
+		for i := range s.Variables {
+			v := &s.Variables[i]
+			v.Expression = kur8iov1alpha1.CELExpression(strings.ReplaceAll(string(v.Expression), "duration('5m')", "duration('20s')"))
+		}
+	})
+	create(t, deployment(ns, "web", 1, corev1.Container{Command: []string{"sh", "-c", "sleep 25; exit 7"}}))
+	inc := waitUndiagnosed(t, workloadIncident(check, ns), time.Now(), 12*time.Minute)
+	evidenceSays(t, inc, "Error exit 7")
+	evidenceSays(t, inc, "ended by itself with an error")
 }

@@ -92,6 +92,8 @@ oc patch wlremediation <name> -n shop --type merge -p '{"spec":{"approval":"Appr
 | --- | --- | --- | --- |
 | `workload-pod-not-ready` | A pod runs but is not ready, while another pod of the same ReplicaSet is | 10 min | `workload-restart-not-ready-pod` |
 | `workload-crash-loop` | A container that keeps ending | 5 min | report |
+| `workload-probe-restarts` | A container that Kubernetes killed at least twice because its liveness or startup probe failed, the last time in the last 30 minutes | - | report |
+| `workload-restarts-often` | A container that runs 5 minutes or more and then ends, again and again | 1 h | report |
 | `workload-image-pull` | An image that cannot be pulled | 5 min | report |
 | `workload-pod-unschedulable` | A pod that fits on no node | 10 min | report |
 | `workload-pod-stuck-deleting` | A pod that should have been gone 10 minutes ago | - | report |
@@ -112,6 +114,33 @@ to look. The exact conditions are in
 The only repair is to restart one pod of a ReplicaSet (low risk, once in 30 minutes for the same
 pod). It changes nothing that Git or another operator manages. One repair runs at a time in a
 namespace, and only in the namespace of the incident.
+
+### Containers that restart
+
+A slow start is a common cause, for example Java on a full node: it gets little CPU, needs longer
+than the liveness probe allows, is killed and has to begin again. `workload-probe-restarts`
+compares how long the container ran with how long its probe waits, and shows:
+
+- If it was probably still starting, the `startupProbe` to add or to make longer. The liveness
+  probe waits until the startup probe has worked once.
+- If it had started and stopped answering later, that this has to be found out: too little CPU, a
+  long garbage collection, a lock.
+- How much CPU it asks for. A container that asks for none gets almost nothing on a full node.
+
+`workload-restarts-often` finds what Kubernetes does not show: for a container that ran 10 minutes
+there is no `CrashLoopBackOff`. *Often* means twice in two hours, or on average once in 8 hours
+since the pod started, and at least 3 times.
+
+`workload-restarts-often` and `workload-crash-loop` say what the last exit usually means:
+
+| Exit | Usually |
+| --- | --- |
+| `OOMKilled` | More memory used than the limit |
+| 143 | Told to stop, mostly because a probe failed |
+| 137 | Killed, mostly because a probe failed and it did not stop in time |
+| others | The application ended by itself |
+
+A pod can have two incidents: one for what happens, one for why.
 
 ### Wrong budgets and resources
 
@@ -171,6 +200,10 @@ To try it with a made-up cluster, run `make ui`, then `./bin/ui -fixture -worklo
   pod hangs too, only the limit per hour stops the restarts (6 in a namespace).
 - A Deployment that rolled out fine and later has no ready pod at all, while its pods run, is not
   reported.
+- A container that handles the signal to stop can end with another exit code than 143. The hint is
+  then wrong, but `workload-probe-restarts` is right: it goes by the kubelet's Event. Events are
+  gone after about an hour, so a container that a probe kills less often than that is only found by
+  `workload-restarts-often`.
 - Wrong CPU and memory values are found in Deployments, StatefulSets and CronJobs, not in
   DaemonSets, single Jobs or pods, OpenShift's DeploymentConfigs, or defaults from a LimitRange.
 - `workload-pdb-no-pods` knows an application without pods only if it is a Deployment or a
