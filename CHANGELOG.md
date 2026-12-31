@@ -21,6 +21,13 @@
 - **Kuratio Workloads** — Kuratio for the teams' own applications, on OpenShift or any other Kubernetes: a program and a chart of its own (`kur8io-workloads`), from the same image. Its Policy, incidents and remediations are in the namespace where things happen, and the usual roles `view`, `edit` and `admin` there decide who sees, approves and sets them. A namespace joins with a Policy, and lets Kuratio restart pods with a RoleBinding. 19 checks, one repair. They say why a container restarts, such as a slow Java start that its liveness probe never lets finish, and which `startupProbe` to add. They find PodDisruptionBudgets that block a drain or cover nothing, and CPU or memory with a wrong unit, such as `1M` cpu, `1m` memory or `10` instead of `10m`; the incident says what was probably meant. See [Kuratio Workloads](docs/workloads.md). Nothing changes for Kuratio in the cluster.
 - **One list of all your incidents** — in the web UI of Kuratio Workloads every user sees all namespaces that they may read, and nothing of the others. It signs in with OpenShift's own login, or with OIDC.
 
+## [0.23.1] - 2026-12-31
+
+> The kind and k3s lab fault-injection suites were run on v0.22.0. Every test that failed was at fault itself, not Kuratio; the repaired tests pass on v0.23.0. The test of the changed check passes on kind. The OKD suite was **not run**.
+
+### Fixed
+- **`capacity-pdb-broken` missed some budgets that cover the same pods** — when a pod changes, Kubernetes updates the numbers of only one of them. When the other one still said 0 pods, the check could stay silent. It now looks at the numbers of all of them.
+
 ## [0.23.0] - 2026-12-31
 
 > **[Apply the CRDs](README.md#upgrade) before the upgrade**: a `Check` and a `Runbook` have the new field `spec.description`. With the old CRDs, Helm 4 stops with `field not declared in schema`. Helm 3 goes on, but the rules then have no description, also after a later upgrade. If that happened: apply the CRDs, go back with `helm rollback`, and upgrade again.

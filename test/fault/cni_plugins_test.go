@@ -31,6 +31,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -495,37 +496,41 @@ func TestFlannelInterfaceDown(t *testing.T) {
 }
 
 // TestNetworkUnavailable sets a k3s agent's NetworkUnavailable condition,
-// as a CNI does when the node's network is gone. Restarting k3s-agent
-// starts Flannel again, which sets it back to False.
+// as a CNI does when the node's network is gone. Kuratio restarts k3s-agent.
+// k3s starts its own Flannel without the code that sets the condition, so
+// the test does the CNI's part and sets it back once k3s-agent is new.
 func TestNetworkUnavailable(t *testing.T) {
 	needTopology(t, topologyK3s)
 	needCNI(t, "flannel")
 	ctx := context.Background()
 	defer dump(t)
 	agent := k3sAgentNode(t)
-	var n corev1.Node
-	if err := env.Client.Get(ctx, client.ObjectKey{Name: agent}, &n); err != nil {
-		t.Fatal(err)
+	set := func(status corev1.ConditionStatus) error {
+		n := corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: agent}}
+		return env.Client.Status().Patch(ctx, &n, client.RawPatch(types.StrategicMergePatchType, fmt.Appendf(nil,
+			`{"status":{"conditions":[{"type":"NetworkUnavailable","status":%q,"reason":"KuratioFaultTest","lastTransitionTime":%q}]}}`,
+			status, time.Now().UTC().Format(time.RFC3339))))
 	}
-	set := false
-	for i, c := range n.Status.Conditions {
-		if c.Type == corev1.NodeNetworkUnavailable {
-			n.Status.Conditions[i].Status, n.Status.Conditions[i].Reason = corev1.ConditionTrue, "KuratioFaultTest"
-			n.Status.Conditions[i].LastTransitionTime = metav1.Now()
-			set = true
-		}
+	pid := func() string {
+		out, _ := onNode(agent, "systemctl", "show", "-P", "MainPID", "k3s-agent")
+		return strings.TrimSpace(out)
 	}
-	if !set {
-		n.Status.Conditions = append(n.Status.Conditions, corev1.NodeCondition{Type: corev1.NodeNetworkUnavailable,
-			Status: corev1.ConditionTrue, Reason: "KuratioFaultTest", LastTransitionTime: metav1.Now()})
-	}
-	if err := env.Client.Status().Update(ctx, &n); err != nil {
+	before := pid()
+	t.Cleanup(func() { _ = set(corev1.ConditionFalse) })
+	if err := set(corev1.ConditionTrue); err != nil {
 		t.Fatal(err)
 	}
 	made := time.Now()
+	eventually(t, "k3s-agent restarted", 6*time.Minute, func() (bool, string) {
+		now := pid()
+		return now != "" && now != "0" && now != before, "MainPID " + before + ", now " + now
+	})
+	if err := set(corev1.ConditionFalse); err != nil {
+		t.Fatal(err)
+	}
 	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident {
 		return incidentFor(ctx, "node-network-unavailable", agent)
-	}, made, 8*time.Minute)
+	}, made, 4*time.Minute)
 	if rem.Spec.RunbookRef != "cni-restart-k3s-agent" {
 		t.Fatalf("runbook %s ran; want cni-restart-k3s-agent", rem.Spec.RunbookRef)
 	}

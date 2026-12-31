@@ -132,31 +132,10 @@ func emptyFill(ctx context.Context) error {
 	return env.Client.DeleteAllOf(ctx, &corev1.ConfigMap{}, client.InNamespace(fillNamespace))
 }
 
-// patchCheck changes a check for the test and puts it back afterwards.
-func patchCheck(t *testing.T, name string, mut func(*kur8iov1alpha1.CheckSpec)) {
-	t.Helper()
-	ctx := context.Background()
-	var c kur8iov1alpha1.Check
-	if err := env.Client.Get(ctx, client.ObjectKey{Name: name}, &c); err != nil {
-		t.Fatal(err)
-	}
-	was := c.Spec.DeepCopy()
-	mut(&c.Spec)
-	if err := env.Client.Update(ctx, &c); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := env.Client.Get(ctx, client.ObjectKey{Name: name}, &c); err == nil {
-			c.Spec = *was
-			_ = env.Client.Update(ctx, &c)
-		}
-	})
-}
-
 // fragmentedOn makes the quota check fault on one node as soon as 40 MiB of
 // its member's file is free, instead of at 80% of a 2 GiB quota.
 func fragmentedOn(t *testing.T, node string) {
-	patchCheck(t, quotaCheck, func(s *kur8iov1alpha1.CheckSpec) {
+	changeCheck(t, quotaCheck, func(s *kur8iov1alpha1.CheckSpec) {
 		s.FaultWhen = "result.ok && result.dbSizeBytes - result.dbSizeInUseBytes > 40 * 1048576"
 		s.Interval = metav1.Duration{Duration: 15 * time.Second}
 		s.For = metav1.Duration{Duration: 15 * time.Second}
@@ -349,8 +328,9 @@ func TestK3sEtcdUnreachable(t *testing.T) {
 }
 
 // TestK3sEtcdFragmented: as TestEtcdDefragment, on the k3s server. k3s has
-// no etcdctl, so the API server's own compaction (every 5 minutes) frees
-// the space. Kuratio must pick etcd-defragment, and the gate must hold it on
+// no etcdctl, so the API server's own compaction frees the space: every 5
+// minutes, up to where etcd was 5 minutes before, so 5 to 10 minutes after
+// the delete. Kuratio must pick etcd-defragment, and the gate must hold it on
 // the only member.
 func TestK3sEtcdFragmented(t *testing.T) {
 	needTopology(t, topologyK3s)
@@ -369,7 +349,7 @@ func TestK3sEtcdFragmented(t *testing.T) {
 	}
 	fragmentedOn(t, server)
 	size := etcdMetric(t, server, "etcd_mvcc_db_total_size_in_bytes")
-	heldFor(ctx, t, quotaCheck, server, "etcd-defragment", 9*time.Minute)
+	heldFor(ctx, t, quotaCheck, server, "etcd-defragment", 13*time.Minute)
 	if after := etcdMetric(t, server, "etcd_mvcc_db_total_size_in_bytes"); after < size {
 		t.Fatalf("etcd shrank from %d to %d MiB; the defragmentation must have been held", size>>20, after>>20)
 	}
@@ -393,6 +373,8 @@ func heldFor(ctx context.Context, t *testing.T, check, node, runbook string, tim
 			t.Fatalf("runbook %s; want %s", rem.Spec.RunbookRef, runbook)
 		}
 		switch rem.Status.Phase {
+		case "": // just made
+			return false, "remediation has no phase yet"
 		case kur8iov1alpha1.RemediationPending, kur8iov1alpha1.RemediationAwaitingApproval:
 		default:
 			t.Fatalf("remediation on the only server is %s: %+v", rem.Status.Phase, rem.Status.Steps)

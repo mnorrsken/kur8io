@@ -80,27 +80,17 @@ func waitHogHolds(t *testing.T, node string, before int64) int64 {
 	return held
 }
 
-// faultBelow makes the memory check see a fault while MemAvailable is under
-// threshold, for 30s instead of 2m, and restores the check afterwards. The
-// real thresholds (pressure, 3% left) would need the node to thrash.
-func faultBelow(t *testing.T, threshold int64) {
+// faultBelow makes the memory check see a fault on node while MemAvailable is
+// under threshold, for 30s instead of 2m, and restores the check afterwards.
+// The real thresholds (pressure, 3% left) would need the node to thrash. The
+// other nodes do not run the check meanwhile: they may have less memory free
+// than the threshold and would lose pods.
+func faultBelow(t *testing.T, node string, threshold int64) {
 	t.Helper()
-	ctx := context.Background()
-	var c kur8iov1alpha1.Check
-	if err := env.Client.Get(ctx, client.ObjectKey{Name: memoryCheck}, &c); err != nil {
-		t.Fatal(err)
-	}
-	was := c.Spec.DeepCopy()
-	c.Spec.FaultWhen = kur8iov1alpha1.CELExpression(fmt.Sprintf("result.ok && result.memAvailableBytes < %d", threshold))
-	c.Spec.For = metav1.Duration{Duration: 30 * time.Second}
-	if err := env.Client.Update(ctx, &c); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := env.Client.Get(ctx, client.ObjectKey{Name: memoryCheck}, &c); err == nil {
-			c.Spec = *was
-			_ = env.Client.Update(ctx, &c)
-		}
+	changeCheck(t, memoryCheck, func(s *kur8iov1alpha1.CheckSpec) {
+		s.FaultWhen = kur8iov1alpha1.CELExpression(fmt.Sprintf("result.ok && result.memAvailableBytes < %d", threshold))
+		s.For = metav1.Duration{Duration: 30 * time.Second}
+		s.Source.Node.NodeSelector = &metav1.LabelSelector{MatchLabels: map[string]string{corev1.LabelHostname: node}}
 	})
 }
 
@@ -131,7 +121,7 @@ func TestMemoryHogKilled(t *testing.T) {
 		t.Fatal(err)
 	}
 	held := waitHogHolds(t, node, before)
-	faultBelow(t, (before+held)/2)
+	faultBelow(t, node, (before+held)/2)
 	start := time.Now()
 
 	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, memoryCheck, node) },
@@ -190,7 +180,7 @@ func TestK3sRebootWithoutAPI(t *testing.T) {
 	t.Cleanup(func() { _, _ = onNode(agent, "systemctl", "stop", "kur8io-fault-hog") })
 	held := waitHogHolds(t, agent, before)
 	threshold := (before + held) / 2
-	faultBelow(t, threshold)
+	faultBelow(t, agent, threshold)
 	eventually(t, "agent cached the changed check", time.Minute, func() (bool, string) {
 		_, err := onNode(agent, "grep", "-q", strconv.FormatInt(threshold, 10), "/var/lib/kur8io/snapshot.json")
 		if err != nil {
@@ -243,7 +233,7 @@ func TestK3sNodeRecoveryPack(t *testing.T) {
 	nodeExec(t, agent, "systemd-run", "--unit", "kur8io-fault-hog", "--collect", "sh", "-c", hogScript(hogMiB()))
 	t.Cleanup(func() { _, _ = onNode(agent, "systemctl", "stop", "kur8io-fault-hog") })
 	held := waitHogHolds(t, agent, before)
-	faultBelow(t, (before+held)/2)
+	faultBelow(t, agent, (before+held)/2)
 	start := time.Now()
 
 	waitRebooted(t, agent, boot, 15*time.Minute)
@@ -267,7 +257,9 @@ func TestK3sNodeRecoveryPack(t *testing.T) {
 }
 
 // usePolicyPack puts the spec of one of the chart's Policy packs on the
-// cluster's Policy for one test, and the suite's own back afterwards.
+// cluster's Policy for one test, and the suite's own back afterwards. The
+// suite's rate limits stay: the tests before this one may have used up the
+// default ones.
 func usePolicyPack(t *testing.T, pack string) {
 	t.Helper()
 	ctx := context.Background()
@@ -284,15 +276,18 @@ func usePolicyPack(t *testing.T, pack string) {
 	if err := env.Client.Get(ctx, key, &pol); err != nil {
 		t.Fatal(err)
 	}
-	was := pol.Spec.DeepCopy()
+	was := pol.DeepCopy()
 	pol.Spec = want.Spec
-	if err := env.Client.Update(ctx, &pol); err != nil {
+	pol.Spec.RateLimits = was.Spec.RateLimits
+	// A patch, as in changeCheck.
+	if err := env.Client.Patch(ctx, &pol, client.MergeFrom(was)); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		if err := env.Client.Get(ctx, key, &pol); err == nil {
-			pol.Spec = *was
-			_ = env.Client.Update(ctx, &pol)
+			base := pol.DeepCopy()
+			pol.Spec = was.Spec
+			_ = env.Client.Patch(ctx, &pol, client.MergeFrom(base))
 		}
 	})
 }

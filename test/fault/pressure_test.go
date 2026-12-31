@@ -66,15 +66,17 @@ func changeRunbook(t *testing.T, name string, change func(*kur8iov1alpha1.Runboo
 	if err := env.Client.Get(ctx, client.ObjectKey{Name: name}, &rb); err != nil {
 		t.Fatal(err)
 	}
-	was := rb.Spec.DeepCopy()
+	was := rb.DeepCopy()
 	change(&rb.Spec)
-	if err := env.Client.Update(ctx, &rb); err != nil {
+	// A patch, as in changeCheck.
+	if err := env.Client.Patch(ctx, &rb, client.MergeFrom(was)); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		if err := env.Client.Get(ctx, client.ObjectKey{Name: name}, &rb); err == nil {
-			rb.Spec = *was
-			_ = env.Client.Update(ctx, &rb)
+			base := rb.DeepCopy()
+			rb.Spec = was.Spec
+			_ = env.Client.Patch(ctx, &rb, client.MergeFrom(base))
 		}
 	})
 }
@@ -178,7 +180,7 @@ func TestCapacityNodePressure(t *testing.T) {
 	changeCheck(t, check, func(s *kur8iov1alpha1.CheckSpec) {
 		s.For, s.Interval = metav1.Duration{Duration: 30 * time.Second}, metav1.Duration{Duration: 15 * time.Second}
 	})
-	nodeExec(t, node, "sh", "-c", fmt.Sprintf(`cp %[1]s %[1]s.fault && printf 'evictionSoft:\n  memory.available: "99%%%%"\n`+
+	nodeExec(t, node, "sh", "-c", fmt.Sprintf(`cp %[1]s %[1]s.fault && printf 'evictionSoft:\n  memory.available: "99.99%%%%"\n`+
 		`evictionSoftGracePeriod:\n  memory.available: 2h0m0s\n' >> %[1]s && systemctl restart kubelet`, config))
 	t.Cleanup(func() {
 		_, _ = onNode(node, "sh", "-c", fmt.Sprintf("mv %[1]s.fault %[1]s && systemctl restart kubelet", config))
