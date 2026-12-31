@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.23.1] - 2026-12-31
+
+> The kind and k3s lab fault-injection suites were run on v0.22.0. Every test that failed was at fault itself, not Kuratio; the repaired tests pass on v0.23.0. The test of the changed check passes on kind. The OKD suite was **not run**.
+
 ### Fixed
 - **`capacity-pdb-broken` missed some budgets that cover the same pods** — when a pod changes, Kubernetes updates the numbers of only one of them. When the other one still said 0 pods, the check could stay silent. It now looks at the numbers of all of them.
 
