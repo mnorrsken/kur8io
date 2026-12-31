@@ -1,10 +1,16 @@
 # Kuratio documentation
 
+This repository has two applications, each with its own chart, API group and rules:
+
+- **Kuratio** (chart `kur8io`) looks after the cluster itself. Everything here is about it,
+  except the page below.
+- **Kuratio Workloads** (chart `kur8io-workloads`) looks after the teams' own applications.
+  All about it is on one page: [Kuratio Workloads](workloads.md).
+
+## Kuratio
+
 Install, Policy, safety rules and daily use are in the [main README](../README.md).
 This folder describes the rules, one folder per domain, and the [web UI](ui.md).
-
-For the teams' own workloads, in their own namespaces, there is
-[Kuratio Workloads](workloads.md): its own chart, rules and rights.
 
 To add your own, see [Write your own checks and runbooks](write-rules.md). The reference
 lists what they can use: [check sources and variables](reference/sources.md),

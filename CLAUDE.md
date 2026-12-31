@@ -1,5 +1,8 @@
 # Kuratio (kur8io)
 
+Two applications in one repository, with one image and one version: **Kuratio** (chart `kur8io`, the cluster) and
+**Kuratio Workloads** (chart `kur8io-workloads`, the teams' applications; see below). Docs always say which one they mean.
+
 Offline-first Kubernetes operator that detects and repairs faults in cluster
 infrastructure (control plane, etcd, kubelet, runtime, CNI, DNS; later storage,
 capacity, networking) with built-in rules. Application workloads are out of its scope,
@@ -30,7 +33,7 @@ Read the page for the area you touch first. Wiki skills hold cross-repo rules.
 - CI (`ci.yml`: main, PRs) builds the image once; all tests and scans use it.
   `make scan`: Trivy, local.
 - Release: a `v*` tag runs `release.yml`: it waits for a green CI run of that commit
-  on main and publishes its image (kept 30 days), then the chart and the UI's Linux binaries out of the image. The commit needs
+  on main and publishes its image (kept 30 days), then both charts and the UI's Linux binaries out of the image. The commit needs
   the CHANGELOG heading `## [X.Y.Z] - YYYY-MM-DD`: the image takes its version from it.
 - For now (2026-12-22) releases are semi-internal builds and do not wait for the
   fault suites (`make test-fault*`, or `gh workflow run ci.yml`); the CHANGELOG says so.
@@ -82,6 +85,7 @@ Read the page for the area you touch first. Wiki skills hold cross-repo rules.
   object (Check, Runbook, platform Policy) or into a message that another team sees.
 - `cmd/ui -workloads`: what a user may see is asked with their own token, before anything is counted. What they may not see
   answers the same as what does not exist. A login is required.
+- Both charts use the same value names for the same things; `TestSameKeysAsTheClusterChart` lists the only differences.
 
 ## Safety rules (never relax these)
 

@@ -27,9 +27,13 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/yaml"
 )
 
-const group = "workloads.kur8io.nlforge.se"
+const (
+	group      = "workloads.kur8io.nlforge.se"
+	deployment = "Deployment"
+)
 
 func roles(t *testing.T, args ...string) map[string][]rbacv1.PolicyRule {
 	t.Helper()
@@ -86,7 +90,7 @@ func TestControllerRights(t *testing.T) {
 // The UI has every team's objects, so it may only read them, and nothing else.
 // Without a login it would show them to everybody.
 func TestUIRights(t *testing.T) {
-	r := roles(t, "--set", "ui.enabled=true,ui.host=ui.example.com")
+	r := roles(t, "--set", "ui.enabled=true,ui.route.host=ui.example.com")
 	for role, want := range map[string][]string{
 		"ClusterRole/-ui": {"incidents", "remediations", "policies"},
 		"Role/-ui":        {"checks", "runbooks"},
@@ -97,12 +101,12 @@ func TestUIRights(t *testing.T) {
 		}
 	}
 	client := false
-	for _, u := range chart(t, "--set", "ui.enabled=true,ui.host=ui.example.com") {
+	for _, u := range chart(t, "--set", "ui.enabled=true,ui.route.host=ui.example.com") {
 		switch u.GetKind() {
 		case "OAuthClient":
 			uris, _, _ := unstructured.NestedStringSlice(u.Object, "redirectURIs")
 			client = slices.Equal(uris, []string{"https://ui.example.com/auth/callback"}) && u.Object["secret"] != ""
-		case "Deployment":
+		case deployment:
 			pod, _, _ := unstructured.NestedMap(u.Object, "spec", "template", "spec", "securityContext")
 			if _, fixed := pod["runAsUser"]; fixed {
 				t.Errorf("%s has a fixed user ID, which OpenShift refuses", u.GetName())
@@ -119,11 +123,91 @@ func TestUINeedsALogin(t *testing.T) {
 	if err != nil {
 		t.Skip("helm is not installed")
 	}
-	for _, set := range []string{"ui.auth.openshift.enabled=false", "ui.auth.oidc.enabled=true", "ui.host="} {
-		if out, err := exec.Command(helm, "template", own, "../../charts/kur8io-workloads", "--set", "ui.enabled=true,ui.host=ui.example.com",
+	for _, set := range []string{"ui.auth.openshift.enabled=false", "ui.auth.oidc.enabled=true", "ui.route.host=", "ui.route.enabled=false",
+		"ui.route.enabled=false,ui.ingress.enabled=true"} {
+		if out, err := exec.Command(helm, "template", own, "../../charts/kur8io-workloads", "--set", "ui.enabled=true,ui.route.host=ui.example.com",
 			"--set", set).CombinedOutput(); err == nil {
 			t.Errorf("%s: rendered\n%s", set, out)
 		}
+	}
+}
+
+// The provider sends people back to the host that they opened: that of the Route,
+// or else of the Ingress, unless redirectURL says another.
+func TestUICallback(t *testing.T) {
+	oidc := "ui.enabled=true,ui.auth.openshift.enabled=false,ui.auth.oidc.enabled=true,ui.auth.oidc.issuerURL=https://idp.example.com," +
+		"ui.auth.oidc.clientID=c,ui.auth.oidc.clientSecret=s,ui.route.host=route.example.com"
+	ingress := ",ui.route.enabled=false,ui.ingress.enabled=true,ui.ingress.hosts[0].host=in.example.com," +
+		"ui.ingress.hosts[0].paths[0].path=/,ui.ingress.hosts[0].paths[0].pathType=Prefix"
+	for set, want := range map[string]string{
+		oidc:           "https://route.example.com/auth/callback",
+		oidc + ingress: "https://in.example.com/auth/callback",
+		oidc + ingress + ",ui.auth.oidc.redirectURL=https://x.example.com/auth/callback":                  "https://x.example.com/auth/callback",
+		oidc + ",ui.route.enabled=false,ui.auth.oidc.redirectURL=https://proxy.example.com/auth/callback": "https://proxy.example.com/auth/callback",
+	} {
+		got := ""
+		for _, u := range chart(t, "--set", set) {
+			if u.GetKind() != deployment || u.GetName() != own+"-ui" {
+				continue
+			}
+			cs, _, _ := unstructured.NestedSlice(u.Object, "spec", "template", "spec", "containers")
+			envs, _, _ := unstructured.NestedSlice(cs[0].(map[string]any), "env")
+			for _, e := range envs {
+				if e := e.(map[string]any); e["name"] == "OIDC_REDIRECT_URL" {
+					got, _ = e["value"].(string)
+				}
+			}
+		}
+		if got != want {
+			t.Errorf("%s: callback %q, want %q", set, got, want)
+		}
+	}
+}
+
+// Both charts have the same keys for the same things, and these are the only
+// differences.
+func TestSameKeysAsTheClusterChart(t *testing.T) {
+	onlyCluster := []string{"agent", "apiServer", "manager.hostNetwork", "manager.priorityClassName", "plugins",
+		"podSecurityContext.runAsGroup", "podSecurityContext.runAsUser", "policyPack",
+		// Everybody signs in with their own rights there, and may approve.
+		"ui.auth.oidc.approvals", "ui.auth.oidc.editing"}
+	onlyWorkloads := []string{"extraReadRules", "manager.apiQPS", "platform", "ui.auth.openshift", "ui.route"}
+
+	values := func(chart string) map[string]any {
+		raw, err := os.ReadFile(filepath.Join("../../charts", chart, "values.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v map[string]any
+		if err := yaml.Unmarshal(raw, &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	var missing func(in, from map[string]any, path string) []string
+	missing = func(in, from map[string]any, path string) (out []string) {
+		for k, v := range in {
+			other, ok := from[k]
+			if !ok {
+				out = append(out, path+k)
+				continue
+			}
+			a, isMap := v.(map[string]any)
+			b, isMapToo := other.(map[string]any)
+			if isMap != isMapToo {
+				t.Errorf("%s%s is not of the same type in both charts", path, k)
+			}
+			out = append(out, missing(a, b, path+k+".")...)
+		}
+		slices.Sort(out)
+		return out
+	}
+	cluster, teams := values("kur8io"), values(own)
+	if got := missing(cluster, teams, ""); !slices.Equal(got, onlyCluster) {
+		t.Errorf("only in the chart kur8io: %v, want %v", got, onlyCluster)
+	}
+	if got := missing(teams, cluster, ""); !slices.Equal(got, onlyWorkloads) {
+		t.Errorf("only in the chart %s: %v, want %v", own, got, onlyWorkloads)
 	}
 }
 

@@ -2,6 +2,30 @@
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-31
+
+> **There are two applications now.** Kuratio (chart `kur8io`) looks after the cluster, as before. The new Kuratio Workloads (chart `kur8io-workloads`) looks after the teams' own applications. Install one or both. Upgrading Kuratio needs no new CRDs and no new values, and its rules did not change.
+>
+> **If you use a pre-release of `kur8io-workloads`**, some values have other names now: see *Changed*.
+
+### Added
+- **Kuratio Workloads** — finds and repairs faults in the teams' own applications, on OpenShift or any other Kubernetes. A namespace joins with a Policy, and the usual roles `view`, `edit` and `admin` there decide who sees, approves and sets what. 19 checks, one repair: restart a pod that is stuck. In its web UI every user sees the incidents of all namespaces that they may read, and nothing of the others. See [Kuratio Workloads](docs/workloads.md), and the pre-releases below for more. Not tried yet on a real OpenShift: the login, the router and the metrics API there.
+
+### Changed
+- **The chart `kur8io-workloads` has the same value names as the chart `kur8io`.** Since 0.24.0-workloads.2:
+
+  | Old | New |
+  | --- | --- |
+  | `ui.host` | `ui.route.host`, or `ui.ingress.hosts` with an Ingress |
+  | `ui.ingress.tlsSecretName` | `ui.ingress.tls` |
+  | `nodeSelector`, `tolerations`, `affinity`, for the UI too | the same names under `ui`, for the UI |
+
+  New there, as in the other chart: `ui.service`, `ui.podLabels`, and `redirectURL`, `groupsClaim`, `allowedGroups`, `allowedEmails` and `sessionKey` under `ui.auth.oidc`. The container of the controller is named `manager`.
+- **The documentation says which of the two applications it is about**, starting with the [README](README.md).
+
+### Fixed
+- **Pages of the web UI that stayed on "Loading…"** — each page kept its connection for live updates after it was left, and a browser opens only six to a host over HTTP/1.1. Now only a page that can be seen has one. This is in the UI of both applications.
+
 ## [0.24.0-workloads.2] - 2026-12-31
 
 > A pre-release from the branch `workloads`. Only the chart `kur8io-workloads` is published. No rule, action or safety check changed.

@@ -15,8 +15,7 @@ user's token.
 {{- if eq (ternary 1 0 $os.enabled) (ternary 1 0 $oidc.enabled) }}
 {{- fail "the UI needs one login: enable either ui.auth.openshift or ui.auth.oidc" }}
 {{- end }}
-{{- $host := required "ui.host is required: the host name that people open" $ui.host }}
-{{- $callback := printf "https://%s/auth/callback" $host }}
+{{- $callback := printf "%s/auth/callback" (include "kur8io-workloads.uiURL" .) }}
 {{- $login := ternary $os $oidc $os.enabled }}
 {{- $secret := $login.existingSecret | default (printf "%s-login" $full) }}
 apiVersion: v1
@@ -83,10 +82,12 @@ subjects:
 {{- /* Made once, and read back from the cluster after that. */}}
 {{- $old := (lookup "v1" "Secret" .Release.Namespace $secret).data | default dict }}
 {{- $clientSecret := "" }}
+{{- $sessionKey := index $old "session-key" | default "" | b64dec | default (randAlphaNum 48) }}
 {{- if $os.enabled }}
 {{- $clientSecret = index $old "client-secret" | default "" | b64dec | default (randAlphaNum 48) }}
 {{- else }}
 {{- $clientSecret = required "ui.auth.oidc.clientSecret or existingSecret is required" $oidc.clientSecret }}
+{{- $sessionKey = $oidc.sessionKey | default $sessionKey }}
 {{- end }}
 ---
 apiVersion: v1
@@ -98,7 +99,7 @@ metadata:
 type: Opaque
 stringData:
   client-secret: {{ $clientSecret | quote }}
-  session-key: {{ index $old "session-key" | default "" | b64dec | default (randAlphaNum 48) | quote }}
+  session-key: {{ $sessionKey | quote }}
 {{- if $os.enabled }}
 ---
 # The login with OpenShift's own OAuth server. The token may do what the user may,
@@ -132,13 +133,19 @@ spec:
       {{- $sel | nindent 6 }}
   template:
     metadata:
-      {{- with $ui.podAnnotations }}
       annotations:
+        {{- if and $oidc.enabled (not $oidc.existingSecret) }}
+        checksum/oidc: {{ printf "%s/%s" $oidc.clientSecret $oidc.sessionKey | sha256sum }}
+        {{- end }}
+        {{- with $ui.podAnnotations }}
         {{- toYaml . | nindent 8 }}
-      {{- end }}
+        {{- end }}
       labels:
         {{- $sel | nindent 8 }}
         app.kubernetes.io/part-of: kuratio
+        {{- with $ui.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
     spec:
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
@@ -179,9 +186,15 @@ spec:
             - name: OIDC_CLIENT_ID
               value: {{ required "ui.auth.oidc.clientID is required" $oidc.clientID | quote }}
             - name: OIDC_REDIRECT_URL
-              value: {{ $callback | quote }}
+              value: {{ $oidc.redirectURL | default $callback | quote }}
             - name: OIDC_SCOPES
               value: {{ $oidc.scopes | quote }}
+            - name: OIDC_GROUPS_CLAIM
+              value: {{ $oidc.groupsClaim | quote }}
+            - name: OIDC_ALLOWED_GROUPS
+              value: {{ join "," $oidc.allowedGroups | quote }}
+            - name: OIDC_ALLOWED_EMAILS
+              value: {{ join "," $oidc.allowedEmails | quote }}
             {{- end }}
             - name: {{ ternary "OPENSHIFT_CLIENT_SECRET" "OIDC_CLIENT_SECRET" $os.enabled }}
               valueFrom:
@@ -221,15 +234,15 @@ spec:
           configMap:
             name: {{ $os.caConfigMap }}
       {{- end }}
-      {{- with .Values.nodeSelector }}
+      {{- with $ui.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.affinity }}
+      {{- with $ui.affinity }}
       affinity:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.tolerations }}
+      {{- with $ui.tolerations }}
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -241,9 +254,10 @@ metadata:
   labels:
     {{- $labels | nindent 4 }}
 spec:
+  type: {{ $ui.service.type }}
   ports:
     - name: http
-      port: 80
+      port: {{ $ui.service.port }}
       targetPort: http
       protocol: TCP
   selector:
@@ -264,7 +278,7 @@ metadata:
     {{- toYaml . | nindent 4 }}
     {{- end }}
 spec:
-  host: {{ $host }}
+  host: {{ $ui.route.host }}
   to:
     kind: Service
     name: {{ $full }}
@@ -291,21 +305,24 @@ spec:
   {{- with $ui.ingress.className }}
   ingressClassName: {{ . }}
   {{- end }}
+  {{- with $ui.ingress.tls }}
   tls:
-    - hosts: [{{ $host | quote }}]
-      {{- with $ui.ingress.tlsSecretName }}
-      secretName: {{ . }}
-      {{- end }}
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   rules:
-    - host: {{ $host | quote }}
+    {{- range $ui.ingress.hosts }}
+    - host: {{ .host | quote }}
       http:
         paths:
-          - path: /
-            pathType: Prefix
+          {{- range .paths }}
+          - path: {{ .path }}
+            pathType: {{ .pathType }}
             backend:
               service:
                 name: {{ $full }}
                 port:
                   name: http
+          {{- end }}
+    {{- end }}
 {{- end }}
 {{- end }}

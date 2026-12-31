@@ -1,5 +1,7 @@
-# Kuratio Workloads. A namespace joins when it has a Policy named default:
-# see docs/workloads.md.
+# Kuratio Workloads, for the teams' own applications (docs/workloads.md). A
+# namespace joins when it has a Policy named default. Kuratio for the cluster
+# itself is another application, with the chart kur8io. A key that both charts
+# have means the same in both.
 
 # One replica works; a second one only takes over when it is gone.
 replicaCount: 1
@@ -7,7 +9,7 @@ replicaCount: 1
 image:
   repository: ghcr.io/mnorrsken/kur8io
   pullPolicy: IfNotPresent
-  # Empty uses the chart's appVersion.
+  # Defaults to the chart's appVersion.
   tag: ""
 
 imagePullSecrets: []
@@ -17,6 +19,7 @@ fullnameOverride: ""
 serviceAccount:
   create: true
   annotations: {}
+  # Defaults to the full name.
   name: ""
 
 podAnnotations: {}
@@ -44,10 +47,26 @@ nodeSelector: {}
 tolerations: []
 affinity: {}
 
+# Prometheus metrics: controller-runtime's and Kuratio's own (kur8io_*),
+# served over HTTPS with a self-signed certificate. A scraper needs a token
+# that may GET /metrics; bind it to the <fullname>-metrics-reader ClusterRole
+# (kube-prometheus-stack's Prometheus already has this right).
+metrics:
+  enabled: false
+  port: 8443
+  serviceMonitor:
+    # Needs the Prometheus Operator CRDs.
+    enabled: false
+    interval: 30s
+    labels: {}
+
+# Kuratio-specific settings.
 manager:
+  # Leader election lets more than one replica run safely.
   leaderElect: true
-  # debug, info or error.
+  # Log level for the zap logger: debug, info or error.
   logLevel: info
+  # /healthz and /readyz listen at this port.
   healthPort: 8081
   # Requests per second to the API server at most. Every check reads every
   # namespace that joined.
@@ -71,9 +90,9 @@ platform:
   # Alertmanager have the label namespace, to route them to the teams.
   notification: {}
 
-rules:
-  # The built-in checks and runbooks.
-  enabled: true
+# More kinds that your own checks read, in all namespaces. Never Secrets.
+# Such as: [{apiGroups: [kafka.strimzi.io], resources: [kafkatopics]}]
+extraReadRules: []
 
 # The web UI: every user sees the incidents of all namespaces that they may read,
 # in one list, and approves with their own rights. Needs a login.
@@ -82,9 +101,33 @@ ui:
   replicaCount: 1
   # debug, info, warn or error
   logLevel: info
-  # The host name that people open, such as kuratio.apps.example.com. Always
-  # with https.
-  host: ""
+  service:
+    type: ClusterIP
+    port: 80
+  # OpenShift's Route, always with https.
+  route:
+    enabled: true
+    # The host name that people open, such as kuratio.apps.example.com.
+    host: ""
+    annotations: {}
+  # Elsewhere, with route.enabled: false. It must serve https, because the login
+  # needs it.
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+    hosts: []
+    #  - host: kuratio.example.com
+    #    paths:
+    #      - path: /
+    #        pathType: Prefix
+    tls: []
+    #  - secretName: kur8io-workloads-ui-tls
+    #    hosts:
+    #      - kuratio.example.com
+  # One of the two. The provider sends people back to
+  # https://<host>/auth/callback, with the host of the Route, or else the
+  # first one of the Ingress.
   auth:
     # Login with OpenShift's own OAuth server. The chart makes an OAuthClient,
     # which needs cluster-admin to install.
@@ -107,35 +150,33 @@ ui:
       enabled: false
       issuerURL: ""
       clientID: ""
+      # External URL of the callback, when it is not the one above.
+      redirectURL: ""
       scopes: "openid profile email"
-      # Secret with the keys "client-secret" and "session-key".
+      groupsClaim: groups
+      # Only these groups or emails may sign in. Empty allows every user the
+      # provider authenticates; each sees only what Kubernetes lets them read.
+      allowedGroups: []
+      allowedEmails: []
+      # Secret with keys "client-secret" and "session-key" (32+ random bytes).
       existingSecret: ""
-      # Lab use only: create the secret from this value.
+      # Lab use only: create the secret from these values. Without sessionKey the
+      # chart makes one.
       clientSecret: ""
-  route:
-    enabled: true
-    annotations: {}
-  ingress:
-    enabled: false
-    className: ""
-    annotations: {}
-    tlsSecretName: ""
+      sessionKey: ""
   podAnnotations: {}
+  podLabels: {}
   resources:
     requests:
       cpu: 10m
       memory: 64Mi
     limits:
       memory: 256Mi
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
 
-# More kinds that your own checks read, in all namespaces. Never Secrets.
-# Such as: [{apiGroups: [kafka.strimzi.io], resources: [kafkatopics]}]
-extraReadRules: []
-
-metrics:
-  enabled: false
-  port: 8443
-  serviceMonitor:
-    enabled: false
-    interval: 30s
-    labels: {}
+# Built-in rules (Checks and Runbooks from the chart's rules/ folder). They are in
+# Kuratio's own namespace and count for every namespace that joined.
+rules:
+  enabled: true

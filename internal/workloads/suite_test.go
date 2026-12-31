@@ -136,7 +136,7 @@ func install(t *testing.T, args ...string) *world {
 		t.Fatal(err)
 	}
 	for _, u := range chart(t, args...) {
-		if u.GetKind() == "Deployment" {
+		if u.GetKind() == deployment {
 			continue
 		}
 		if m, err := admin.RESTMapper().RESTMapping(u.GroupVersionKind().GroupKind(), u.GroupVersionKind().Version); err != nil {

@@ -4,6 +4,9 @@ A `Check` says what to look at and when it is a fault. A `Runbook` says what to 
 it. Both are normal Kubernetes objects: apply yours next to the built-in ones. A check
 without a runbook is fine too: it then only reports.
 
+This is for Kuratio, which looks after the cluster. In [Kuratio Workloads](workloads.md) teams
+cannot write their own yet.
+
 What you can use in them:
 
 | Page | What it lists |

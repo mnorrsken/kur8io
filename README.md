@@ -1,9 +1,22 @@
 # Kuratio (kur8io)
 
-Kuratio is an offline-first Kubernetes operator that detects and repairs faults
-in cluster infrastructure: nodes, the control plane, etcd, the CNI, kube-proxy,
-DNS, admission webhooks and storage. It works from built-in rules and needs
-nothing outside the cluster. Application workloads are out of scope.
+Offline-first Kubernetes operators that detect and repair faults. They work from built-in
+rules and need nothing outside the cluster. This repository has **two applications**:
+
+| | Kuratio | Kuratio Workloads |
+| --- | --- | --- |
+| Looks after | The cluster itself: nodes, the control plane, etcd, the CNI, kube-proxy, DNS, admission webhooks and storage | The teams' own applications, in the namespaces that join |
+| For | Those who run the cluster | Those who run applications in it, on OpenShift or any other Kubernetes |
+| Helm chart | `kur8io` | `kur8io-workloads` |
+| API group | `kur8io.nlforge.se`, cluster-scoped | `workloads.kur8io.nlforge.se`, in each namespace |
+| Runs as | A controller, and an agent on every node | One Deployment, with no access to the nodes |
+| Documentation | This page and [`docs`](docs/README.md) | [Kuratio Workloads](docs/workloads.md) |
+
+Install one of them or both: neither needs the other, and neither touches the objects of the
+other. They share the image and the version number.
+
+**The rest of this page is about Kuratio for the cluster.** The applications of the teams are out
+of its scope.
 
 > **Status: pre-alpha.** The API (`kur8io.nlforge.se/v1alpha1`) may still
 > change. The rules for nodes, control plane, etcd, CNI, kube-proxy, DNS and API
@@ -43,10 +56,6 @@ every repair, and what to do about the faults Kuratio only reports.
 Supported distributions: **kubeadm** and **k3s**. CNIs with their own rules:
 **Flannel**, **Cilium** and **OVN-Kubernetes** as OKD runs it (the domains `cni` and
 `networking` only: the others do [not support OKD](docs/cni/ovn-kubernetes.md) yet).
-
-For the teams' own applications there is a program of its own, with a chart of its own:
-[Kuratio Workloads](docs/workloads.md). Its objects are in the teams' namespaces, and Kubernetes
-RBAC decides who sees and repairs what.
 
 ## How it works
 
@@ -106,6 +115,9 @@ The seven kinds, all cluster-scoped:
 Examples are in [`config/samples`](config/samples).
 
 ## Install
+
+This is the chart `kur8io`. For the other one see
+[Install Kuratio Workloads](docs/workloads.md#install).
 
 ```sh
 kubectl create namespace kur8io-system
@@ -700,13 +712,15 @@ No rule is merged without a test that causes the real fault:
 | `make test-fault-platform` | kind with cert-manager, Argo CD, K8up and Velero; not in CI |
 | `make test-fault-k3s` | k3s on lab VMs, with Rook-Ceph; not in CI |
 | `make test-fault-okd` | OKD on a lab VM, the OVN-Kubernetes and OpenShift network rules only; not in CI |
+| `make test-fault-workloads` | kind, for Kuratio Workloads |
+| `make test-fault-workloads-okd` | OKD on a lab VM, for Kuratio Workloads; not in CI |
 
 `FAULT_ARGS='-run TestName'` runs a part of `test-fault`.
 
 On GitHub, the workflow `CI` builds the image once for each commit on `main` and each
 pull request, and runs all tests and scans on it. The kind fault tests run only when you
 start it by hand (`gh workflow run ci.yml`). A `v*` tag builds nothing: it publishes the
-image of that commit's green CI run, then the chart.
+image of that commit's green CI run, then both charts.
 
 ## License
 

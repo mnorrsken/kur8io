@@ -2,7 +2,7 @@ name: Release
 run-name: Release ${{ github.ref_name }}
 
 # A v* tag publishes the image that CI built and tested for the same commit on
-# main, then the Helm chart, then the GitHub release. Nothing is built or
+# main, then the Helm charts, then the GitHub release. Nothing is built or
 # tested again, and nothing publishes unless that CI run was green. Tag and
 # main may be pushed together: the first job waits for CI.
 #
@@ -160,8 +160,13 @@ jobs:
             found                    { print }
           ' CHANGELOG.md > notes.md
           [ -s notes.md ] || { echo "No CHANGELOG section for $VERSION_NO_V" >&2; exit 1; }
-          name=kur8io namespace=kur8io-system
-          [ "$BRANCH" = main ] || { name=kur8io-workloads; namespace=kur8io-workloads; }
+          chart="oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts"
+          cluster="# Kuratio, for the cluster itself
+          helm install kur8io $chart/kur8io --version ${VERSION_NO_V} \\
+            --namespace kur8io-system --create-namespace
+
+          "
+          [ "$BRANCH" = main ] || cluster=""
           cat >> notes.md <<EOF
 
           ## Install
@@ -169,8 +174,9 @@ jobs:
           Container image: \`ghcr.io/${GITHUB_REPOSITORY}:${VERSION_NO_V}\` (linux/amd64, linux/arm64).
 
           \`\`\`sh
-          helm install $name oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts/$name --version ${VERSION_NO_V} \\
-            --namespace $namespace --create-namespace
+          ${cluster}# Kuratio Workloads, for the teams' own applications
+          helm install kur8io-workloads $chart/kur8io-workloads --version ${VERSION_NO_V} \\
+            --namespace kur8io-workloads --create-namespace
           \`\`\`
 
           The \`kur8io-ui\` files are the web UI for outside the cluster, with your kubeconfig. In the

@@ -336,11 +336,12 @@ helm-lint: helm-sync ## Lint the charts and check that they render.
 	helm lint $(WORKLOADS_CHART)
 	helm template kur8io-workloads $(WORKLOADS_CHART) --namespace kur8io-workloads > /dev/null
 	helm template kur8io-workloads $(WORKLOADS_CHART) --namespace kur8io-workloads \
-		--set ui.enabled=true,ui.host=ui.example.com > /dev/null
+		--set ui.enabled=true,ui.route.host=ui.example.com > /dev/null
 	helm template kur8io-workloads $(WORKLOADS_CHART) --namespace kur8io-workloads \
-		--set ui.enabled=true,ui.host=ui.example.com,ui.auth.openshift.enabled=false,ui.route.enabled=false \
+		--set ui.enabled=true,ui.auth.openshift.enabled=false,ui.route.enabled=false \
 		--set ui.auth.oidc.enabled=true,ui.auth.oidc.issuerURL=https://idp.example.com,ui.auth.oidc.clientID=c \
-		--set ui.auth.oidc.clientSecret=s,ui.ingress.enabled=true > /dev/null
+		--set ui.auth.oidc.clientSecret=s,ui.ingress.enabled=true,ui.ingress.hosts[0].host=ui.example.com \
+		--set ui.ingress.hosts[0].paths[0].path=/,ui.ingress.hosts[0].paths[0].pathType=Prefix > /dev/null
 
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint linter

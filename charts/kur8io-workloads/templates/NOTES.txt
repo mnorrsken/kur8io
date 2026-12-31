@@ -22,7 +22,7 @@ See what it found:
   oc get wlincident,wlremediation -n <namespace>
 {{- if .Values.ui.enabled }}
 
-The web UI: https://{{ .Values.ui.host }}
+The web UI: {{ include "kur8io-workloads.uiURL" . }}/
 {{- end }}
 
 CRDs are installed from the chart's crds/ folder on first install only. Helm

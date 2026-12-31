@@ -41,3 +41,26 @@ app.kubernetes.io/managed-by: {{ $root.Release.Service }}
 {{- default "default" .Values.serviceAccount.name }}
 {{- end }}
 {{- end }}
+
+{{/*
+Where people open the UI: the host of the Route, or else the first one of the
+Ingress.
+*/}}
+{{- define "kur8io-workloads.uiURL" -}}
+{{- $ui := .Values.ui }}
+{{- $host := "" }}
+{{- if $ui.route.enabled }}
+{{- $host = required "ui.route.host is required: the host name that people open" $ui.route.host }}
+{{- else if $ui.ingress.enabled }}
+{{- if not $ui.ingress.hosts }}
+{{- fail "ui.ingress.hosts is required: the host names that people open" }}
+{{- end }}
+{{- $host = (first $ui.ingress.hosts).host }}
+{{- else }}
+{{- $host = trimSuffix "/auth/callback" ($ui.auth.oidc.redirectURL | default "") | trimPrefix "https://" }}
+{{- if not $host }}
+{{- fail "enable ui.route or ui.ingress, or set ui.auth.oidc.redirectURL: the login needs to know where people open the UI" }}
+{{- end }}
+{{- end }}
+{{- printf "https://%s" $host }}
+{{- end }}

@@ -1,10 +1,11 @@
 apiVersion: v2
 name: kur8io-workloads
 description: >-
-  Kuratio Workloads, which finds and repairs faults in the teams' own
-  workloads. Everything is in the namespaces where it happens, and Kubernetes
-  RBAC decides who sees and repairs it. Pre-alpha: the API may still change. A
-  new install changes nothing in the cluster.
+  Kuratio Workloads, an operator that detects and repairs faults in the teams'
+  own applications. Everything is in the namespaces where it happens, and
+  Kubernetes RBAC decides who sees and repairs it. For the cluster itself there
+  is another chart, kur8io; neither needs the other. Pre-alpha: the API may
+  still change. A new install changes nothing in the cluster.
 type: application
 # version and appVersion are set from the git tag by CI. Do not bump by hand.
 version: 0.0.0

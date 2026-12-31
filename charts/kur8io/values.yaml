@@ -1,3 +1,7 @@
+# Kuratio, for the cluster itself (README.md). Kuratio Workloads, for the teams'
+# own applications, is another application, with the chart kur8io-workloads. A
+# key that both charts have means the same in both.
+
 # The controller runs on control-plane nodes, one replica per node, with
 # leader election. With two, a replica whose local API server is down loses
 # the lease and the other takes over. Set 1 on a single control-plane node.

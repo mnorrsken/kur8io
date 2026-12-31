@@ -6,8 +6,9 @@ can approve or reject a remediation, or change checks, runbooks and the Policy.
 
 Kuratio does not need it, and it is off in the chart until you turn it on.
 
-This page is about the UI of Kuratio for the cluster. In
-[Kuratio Workloads](workloads.md#web-ui) each user sees only their own namespaces.
+This page is about the UI of Kuratio for the cluster, in the chart `kur8io`. The other
+application, [Kuratio Workloads](workloads.md#web-ui), has a UI of its own, where each user sees
+only their own namespaces.
 
 ## What it shows
 

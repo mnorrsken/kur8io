@@ -1,8 +1,10 @@
 # Kuratio Workloads
 
-Kuratio for the teams' own workloads on OpenShift or any other Kubernetes. It is a program and a
-chart of its own, from the same image as Kuratio for the cluster. It works with or without that
-one, and neither touches the objects of the other.
+Kuratio Workloads finds and repairs faults in the teams' own applications, on OpenShift or any
+other Kubernetes. It is one of the two applications in this repository. The other one,
+[Kuratio](../README.md), looks after the cluster itself. Each has a chart of its own, and they
+share the image and the version number. One works without the other, and neither touches the
+objects of the other.
 
 - Everything is in the namespace where it happens: `Policy`, `Incident` and `Remediation`
   (API group `workloads.kur8io.nlforge.se`).
@@ -13,6 +15,8 @@ one, and neither touches the objects of the other.
 
 A new install looks at nothing: a namespace joins when it gets a Policy.
 
+The commands below use `oc`. `kubectl` takes the same ones.
+
 ## Install
 
 ```sh
@@ -21,7 +25,18 @@ helm install kur8io-workloads oci://ghcr.io/mnorrsken/charts/kur8io-workloads --
 ```
 
 Give it a namespace of its own: everybody who is signed in may read the shared rules there. Helm
-installs the CRDs only the first time. Before an upgrade, apply those in the chart's folder `crds`.
+installs the CRDs only the first time, so apply them by hand before an upgrade:
+
+```sh
+helm pull oci://ghcr.io/mnorrsken/charts/kur8io-workloads --version <version> --untar
+oc apply --server-side --force-conflicts -f kur8io-workloads/crds/
+helm upgrade kur8io-workloads oci://ghcr.io/mnorrsken/charts/kur8io-workloads --version <version> \
+  --namespace kur8io-workloads --reset-then-reuse-values
+```
+
+The values have the same names as in the chart `kur8io`, wherever both have the same thing: image,
+resources, metrics, the UI and its OIDC login. What only this chart has is `platform`,
+`extraReadRules`, `ui.route` and `ui.auth.openshift`.
 
 `platform` in [`values.yaml`](../charts/kur8io-workloads/values.yaml) makes the Policy named
 `platform`. It is the most that any namespace may, so the lower mode of the two counts:
@@ -179,7 +194,7 @@ On OpenShift, with its own login:
 ```sh
 helm upgrade kur8io-workloads oci://ghcr.io/mnorrsken/charts/kur8io-workloads --version <version> \
   --namespace kur8io-workloads --reset-then-reuse-values \
-  --set ui.enabled=true --set ui.host=kuratio.apps.example.com
+  --set ui.enabled=true --set ui.route.host=kuratio.apps.example.com
 ```
 
 This makes a Route and an `OAuthClient`, so it needs a cluster admin. The login asks for the
@@ -191,8 +206,34 @@ cookies that scripts cannot read. The UI sends it only to the API server.
   Otherwise each sync makes a new secret.
 - Is the certificate of the OAuth route from a CA that the pods do not know? Put it in a
   ConfigMap with the key `ca-bundle.crt`, named in `ui.auth.openshift.caConfigMap`.
-- Elsewhere, use `ui.auth.oidc` with `ui.auth.openshift.enabled=false`, and `ui.ingress` in place
-  of `ui.route`. The API server must trust the same issuer and client ID.
+
+Elsewhere, use OIDC and an Ingress. The API server must trust the same issuer and client ID, and
+the provider must allow the callback `https://<host>/auth/callback`:
+
+```yaml
+ui:
+  enabled: true
+  route:
+    enabled: false
+  ingress:
+    enabled: true
+    hosts:
+      - host: kuratio.example.com
+        paths:
+          - path: /
+            pathType: Prefix
+    tls:
+      - secretName: kuratio-tls
+        hosts: [kuratio.example.com]
+  auth:
+    openshift:
+      enabled: false
+    oidc:
+      enabled: true
+      issuerURL: https://idp.example.com
+      clientID: kuratio-workloads
+      existingSecret: kuratio-login   # keys client-secret and session-key
+```
 
 To try it with a made-up cluster, run `make ui`, then `./bin/ui -fixture -workloads`, and open
 `/auth/login?user=anna@example.com`; `bo@`, `root@` and `eve@example.com` have other rights.
