@@ -96,6 +96,9 @@ export function qs(params: Record<string, string | number | undefined>): string 
 	return s ? '?' + s : '';
 }
 
-export function href(kind: 'incidents' | 'groups' | 'remediations' | 'checks' | 'runbooks' | 'nodes', name: string): string {
-	return `/${kind}/${encodeURIComponent(name)}`;
+/** The page of an object. Only what belongs to a team in Kuratio Workloads has a namespace. */
+export function href(kind: 'incidents' | 'remediations', name: string, namespace?: string): string;
+export function href(kind: 'groups' | 'checks' | 'runbooks' | 'nodes', name: string): string;
+export function href(kind: string, name: string, namespace?: string): string {
+	return `${namespace ? '/p/' + encodeURIComponent(namespace) : ''}/${kind}/${encodeURIComponent(name)}`;
 }

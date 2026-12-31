@@ -15,7 +15,9 @@
 	import Section from '#lib/components/Section.svelte';
 	import Time from '#lib/components/Time.svelte';
 	import Yaml from '#lib/components/Yaml.svelte';
+	import RuleNamespaces from '#lib/components/RuleNamespaces.svelte';
 	import { api } from '#lib/api.ts';
+	import { app } from '#lib/app.svelte.ts';
 	import { Fetcher } from '#lib/fetcher.svelte.ts';
 	import { duration, href } from '#lib/format.ts';
 	import { live } from '#lib/live.svelte.ts';
@@ -155,6 +157,7 @@
 			</Section>
 		{/if}
 
+		{#if app.workloads}<RuleNamespaces rows={d.namespaces ?? []} />{/if}
 		<Section title="Checks" count={d.checks?.length ?? 0} flush><CheckTable rows={d.checks ?? []} /></Section>
 		<Section title="Incidents it diagnosed" count={d.incidents?.length ?? 0} flush>
 			<IncidentTable rows={d.incidents ?? []} />
@@ -163,7 +166,9 @@
 			<RemediationTable rows={d.remediations ?? []} />
 		</Section>
 		<Section title="Conditions"><Conditions conditions={st.conditions} /></Section>
-		<Section title="Events" count={d.events.length}><Events events={d.events} error={d.eventsError} /></Section>
+		{#if !app.workloads}
+			<Section title="Events" count={d.events.length}><Events events={d.events} error={d.eventsError} /></Section>
+		{/if}
 		<Yaml yaml={d.yaml} />
 	{/if}
 </Loading>

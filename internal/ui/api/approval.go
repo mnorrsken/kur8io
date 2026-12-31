@@ -18,7 +18,7 @@ import (
 
 // accessor asks what a user may do, with their own token.
 type accessor interface {
-	Access(ctx context.Context, token, verb, resource, name string) (model.Access, error)
+	Access(ctx context.Context, token string, ask model.Ask) (model.Access, error)
 }
 
 // Approver sets approvals with a user's own token.
@@ -45,16 +45,16 @@ type UserState struct {
 }
 
 // approvalState asks whether the user can answer a remediation.
-func (s *Server) approvalState(r *http.Request, name string) (UserState, string) {
+func (s *Server) approvalState(r *http.Request, namespace, name string) (UserState, string) {
 	if s.approver == nil {
 		return UserState{State: "off"}, ""
 	}
-	return s.userState(r, s.approver, "patch", model.Remediations, name)
+	return s.userState(r, s.approver, model.Ask{Verb: "patch", Resource: model.Remediations, Namespace: namespace, Name: name})
 }
 
 // userState asks for the user's access to an object. The token is empty unless
 // the state is ok.
-func (s *Server) userState(r *http.Request, a accessor, verb, resource, name string) (UserState, string) {
+func (s *Server) userState(r *http.Request, a accessor, ask model.Ask) (UserState, string) {
 	tok, err := s.token(r)
 	if errors.Is(err, auth.ErrSignIn) {
 		return UserState{State: "signin", Message: err.Error()}, ""
@@ -63,7 +63,7 @@ func (s *Server) userState(r *http.Request, a accessor, verb, resource, name str
 		slog.Warn("reading the user's token", "err", err)
 		return UserState{State: "signin", Message: "the login could not be read"}, ""
 	}
-	acc, err := a.Access(r.Context(), tok, verb, resource, name)
+	acc, err := a.Access(r.Context(), tok, ask)
 	switch {
 	case apierrors.IsUnauthorized(err):
 		slog.Warn("the API server does not accept the user's token; does it trust this issuer and client ID?", "err", err)
@@ -72,13 +72,13 @@ func (s *Server) userState(r *http.Request, a accessor, verb, resource, name str
 		slog.Warn("asking for the user's access", "err", err)
 		return UserState{State: "denied", Message: "the Kubernetes API server could not say whether you may do this"}, ""
 	case !acc.Allowed:
-		return UserState{State: "denied", User: acc.User, Message: "Kubernetes RBAC does not let " + acc.User + " " + verb + " " + resource}, ""
+		return UserState{State: "denied", User: acc.User, Message: "Kubernetes RBAC does not let " + acc.User + " " + ask.Verb + " " + ask.Resource}, ""
 	}
 	return UserState{State: "ok", User: acc.User}, tok
 }
 
 func (s *Server) approval(w http.ResponseWriter, r *http.Request) {
-	st, _ := s.approvalState(r, r.PathValue("name"))
+	st, _ := s.approvalState(r, r.PathValue("namespace"), r.PathValue("name"))
 	writeJSON(w, st)
 }
 
@@ -123,7 +123,10 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
-	snap := s.idx.Snapshot()
+	snap, ok := s.snapshot(w, r)
+	if !ok {
+		return
+	}
 	o, ok := snap.Remediations[name]
 	if !ok {
 		writeError(w, http.StatusNotFound, "remediation not found")
@@ -137,14 +140,14 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "this remediation does not wait for approval any more")
 		return
 	}
-	st, tok := s.approvalState(r, name)
+	st, tok := s.approvalState(r, snap.Namespace, name)
 	if st.State != "ok" {
 		writeError(w, http.StatusForbidden, st.Message)
 		return
 	}
-	err := s.approver.Approve(r.Context(), tok, model.Decision{Name: name, UID: in.UID, Approval: in.Approval, User: st.User})
+	err := s.approver.Approve(r.Context(), tok, model.Decision{Namespace: snap.Namespace, Name: name, UID: in.UID, Approval: in.Approval, User: st.User})
 	if err != nil {
-		slog.Warn("setting an approval failed", "remediation", name, "approval", in.Approval, "user", st.User, "err", err)
+		slog.Warn("setting an approval failed", "namespace", snap.Namespace, "remediation", name, "approval", in.Approval, "user", st.User, "err", err)
 		switch {
 		case apierrors.IsForbidden(err), apierrors.IsUnauthorized(err):
 			writeError(w, http.StatusForbidden, err.Error())
@@ -158,6 +161,6 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	slog.Info("approval set", "remediation", name, "uid", in.UID, "approval", in.Approval, "user", st.User)
+	slog.Info("approval set", "namespace", snap.Namespace, "remediation", name, "uid", in.UID, "approval", in.Approval, "user", st.User)
 	w.WriteHeader(http.StatusNoContent)
 }

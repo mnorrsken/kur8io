@@ -32,7 +32,7 @@ type fakeApprover struct {
 	token      string
 }
 
-func (f *fakeApprover) Access(context.Context, string, string, string, string) (model.Access, error) {
+func (f *fakeApprover) Access(context.Context, string, model.Ask) (model.Access, error) {
 	return f.access, f.accessErr
 }
 

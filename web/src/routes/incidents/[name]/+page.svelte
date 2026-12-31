@@ -16,15 +16,17 @@
 	import { Fetcher } from '#lib/fetcher.svelte.ts';
 	import { datetime, href, targetText } from '#lib/format.ts';
 	import { live } from '#lib/live.svelte.ts';
+	import { namespaceOf, objectPath } from '#lib/namespace.ts';
 	import { maintenanceReason, tone, undiagnosedText } from '#lib/status.ts';
 	import type { Detail, IncidentObject } from '#lib/types.ts';
 
 	const name = $derived(page.params.name ?? '');
+	const namespace = $derived(namespaceOf(page.url.pathname));
 	const f = new Fetcher<Detail<IncidentObject>>();
 	$effect(() => {
 		live.cluster;
-		const n = name;
-		f.run(() => api<Detail<IncidentObject>>('incidents/' + encodeURIComponent(n)), n);
+		const n = objectPath('incidents', name, namespace);
+		f.run(() => api<Detail<IncidentObject>>(n), n);
 	});
 	const d = $derived(f.data);
 	const o = $derived(d?.object);
@@ -46,6 +48,11 @@
 
 <p class="crumb"><a href="/incidents">Incidents</a> /</p>
 <h1 class="page-title mono">{name}</h1>
+{#if namespace}
+	<p class="prose-sm muted">
+		in namespace <a class="link mono" href="/p/{encodeURIComponent(namespace)}/policy">{namespace}</a>
+	</p>
+{/if}
 
 <Loading {f}>
 	{#if d && o}
@@ -69,7 +76,7 @@
 		{/if}
 		{#if current && current.incident !== name && st.phase !== 'Resolved'}
 			<p class="banner info">
-				Shares the remediation of <a class="link mono" href={href('incidents', current.incident)}>{current.incident}</a>,
+				Shares the remediation of <a class="link mono" href={href('incidents', current.incident, namespace)}>{current.incident}</a>,
 				which does the same on the same target.
 			</p>
 		{/if}
@@ -215,7 +222,7 @@
 					<dt>About</dt>
 					<dd>
 						{#if st.notification.remediation}
-							remediation <a class="link mono" href={href('remediations', st.notification.remediation)}
+							remediation <a class="link mono" href={href('remediations', st.notification.remediation, namespace)}
 								>{st.notification.remediation}</a
 							> held by the safety gate
 						{:else}

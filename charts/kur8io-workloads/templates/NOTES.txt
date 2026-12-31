@@ -20,6 +20,10 @@ repair with a RoleBinding. The platform allows at most: {{ .Values.platform.mode
 See what it found:
 
   oc get wlincident,wlremediation -n <namespace>
+{{- if .Values.ui.enabled }}
+
+The web UI: https://{{ .Values.ui.host }}
+{{- end }}
 
 CRDs are installed from the chart's crds/ folder on first install only. Helm
 does not upgrade or delete them; apply them by hand after an upgrade that

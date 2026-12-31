@@ -75,6 +75,59 @@ rules:
   # The built-in checks and runbooks.
   enabled: true
 
+# The web UI: every user sees the incidents of all namespaces that they may read,
+# in one list, and approves with their own rights. Needs a login.
+ui:
+  enabled: false
+  replicaCount: 1
+  # debug, info, warn or error
+  logLevel: info
+  # The host name that people open, such as kuratio.apps.example.com. Always
+  # with https.
+  host: ""
+  auth:
+    # Login with OpenShift's own OAuth server. The chart makes an OAuthClient,
+    # which needs cluster-admin to install.
+    openshift:
+      enabled: true
+      # Name of the OAuthClient. Empty: made from the release name.
+      clientID: ""
+      # The secret is made on the first install and read back on an upgrade. A
+      # tool that only renders the chart (Argo CD, helm template) would make a
+      # new one each time: there, make the OAuthClient and a Secret with the
+      # keys "client-secret" and "session-key" (32+ random bytes) yourself.
+      existingSecret: ""
+      # ConfigMap with the key ca-bundle.crt: more CAs to trust for the OAuth
+      # server's route. Only needed when its certificate is from a CA of your own
+      # that the cluster's pods do not know.
+      caConfigMap: ""
+    # Login with OpenID Connect, where the API server trusts the same issuer
+    # and client ID.
+    oidc:
+      enabled: false
+      issuerURL: ""
+      clientID: ""
+      scopes: "openid profile email"
+      # Secret with the keys "client-secret" and "session-key".
+      existingSecret: ""
+      # Lab use only: create the secret from this value.
+      clientSecret: ""
+  route:
+    enabled: true
+    annotations: {}
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+    tlsSecretName: ""
+  podAnnotations: {}
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
 # More kinds that your own checks read, in all namespaces. Never Secrets.
 # Such as: [{apiGroups: [kafka.strimzi.io], resources: [kafkatopics]}]
 extraReadRules: []

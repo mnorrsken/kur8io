@@ -16,6 +16,8 @@ export interface Cond {
 
 export interface IncidentRow {
 	name: string;
+	/** In Kuratio Workloads. */
+	namespace?: string;
 	domain: string;
 	check: string;
 	target: Target;
@@ -105,6 +107,8 @@ export interface NodeSummary {
 
 export interface RemediationRow {
 	name: string;
+	/** In Kuratio Workloads. */
+	namespace?: string;
 	/** The incident it was made for. */
 	incident: string;
 	/** The others that wait for the same repair. */
@@ -196,6 +200,7 @@ export interface Condition {
 
 export interface Meta {
 	name: string;
+	namespace?: string;
 	uid?: string;
 	generation?: number;
 	creationTimestamp?: string;
@@ -225,8 +230,33 @@ export interface Overview {
 	checksFailing: CheckRow[];
 	runbooksFailing: RunbookRow[];
 	policy: PolicyObject | null;
+	/** Kuratio Workloads: how each namespace stands, and all that the user may see. */
+	namespaces?: NamespaceRow[];
+	allNamespaces?: string[];
 	synced: boolean;
 	installed: boolean;
+}
+
+/** How a team's namespace stands in Kuratio Workloads. */
+export interface NamespaceRow {
+	name: string;
+	/** Missing when it is not the same for all rules. */
+	mode?: string;
+	paused?: boolean;
+	/** Whether the team gave Kuratio the right to repair. */
+	canRepair?: Cond;
+	open: number;
+	critical: number;
+	undiagnosed: number;
+	awaitingApproval: number;
+}
+
+/** What a shared rule does in one namespace. */
+export interface RuleInNamespace {
+	namespace: string;
+	mode: string;
+	paused?: boolean;
+	next?: Next;
 }
 
 export interface NodeMaintenance {
@@ -269,6 +299,9 @@ export interface Detail<O = KObject> {
 	node?: NodeRow;
 	/** Of the node's checks, or of the check on all nodes. */
 	results?: NodeResult[];
+	/** Kuratio Workloads: what a shared rule does in each namespace, and the modes in force in that of a Policy. */
+	namespaces?: RuleInNamespace[];
+	domains?: DomainRow[];
 }
 
 /** `incident` is the one it was made for, `incidents` are the others that share it. */

@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { facetValues, type Facet } from '../filter';
+	import MultiSelect from './MultiSelect.svelte';
 
 	let { rows, facets, shown }: { rows: unknown[]; facets: Facet<any>[]; shown: number } = $props();
 
@@ -22,6 +23,9 @@
 		oninput={(e) => set('q', e.currentTarget.value)}
 	/>
 	{#each facets as f (f.key)}
+		{#if f.multi}
+			<MultiSelect key={f.key} label={f.label} values={facetValues(rows, f)} />
+		{:else}
 		<label>
 			<span class="muted">{f.label}</span>
 			<select value={page.url.searchParams.get(f.key) ?? ''} onchange={(e) => set(f.key, e.currentTarget.value)}>
@@ -31,6 +35,7 @@
 				{/each}
 			</select>
 		</label>
+		{/if}
 	{/each}
 	<span class="muted num count">{shown} of {rows.length}</span>
 	{#if active}<a class="link clear" href={page.url.pathname}>Clear</a>{/if}

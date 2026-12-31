@@ -1,0 +1,628 @@
+# A made-up cluster with Kuratio Workloads, for fixture mode and tests. All names
+# are invented; never paste real cluster data here. Times are as in cluster.yaml.
+#
+# shop and billing are teams, each with an incident of the same name. search is
+# paused. legacy has an incident but no Policy, and kube-system may never join.
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Policy
+metadata:
+  name: platform
+  namespace: kur8io-workloads
+  uid: pol-platform
+  generation: 1
+  creationTimestamp: "2025-12-01T09:00:00Z"
+spec:
+  defaultMode: suggest
+  rateLimits:
+    maxActionsPerHour: 30
+  notification:
+    alertmanagerURL: http://alertmanager.monitoring.svc:9093
+---
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Policy
+metadata:
+  name: default
+  namespace: shop
+  uid: pol-shop
+  generation: 1
+  creationTimestamp: "2025-12-10T09:00:00Z"
+spec:
+  defaultMode: suggest
+  soakPeriod: 168h0m0s
+  rateLimits:
+    maxActionsPerHour: 6
+  maintenanceWindows:
+  - name: nightly
+    schedule: "0 2 * * *"
+    duration: 1h0m0s
+status:
+  observedGeneration: 1
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Valid
+    message: policy is valid
+    lastTransitionTime: "2025-12-10T09:00:00Z"
+  - type: CanRepair
+    status: "True"
+    reason: RightGiven
+    message: Kuratio may delete pods in this namespace
+    lastTransitionTime: "2025-12-10T09:00:00Z"
+  domains:
+  - name: "*"
+    mode: suggest
+    sinceTime: "2025-12-10T09:00:00Z"
+---
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Policy
+metadata:
+  name: default
+  namespace: billing
+  uid: pol-billing
+  generation: 1
+  creationTimestamp: "2025-12-10T09:00:00Z"
+spec:
+  defaultMode: enforce
+  soakPeriod: 168h0m0s
+  rateLimits:
+    maxActionsPerHour: 6
+  maintenanceWindows:
+  - name: nightly
+    schedule: "0 2 * * *"
+    duration: 1h0m0s
+status:
+  observedGeneration: 1
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Valid
+    message: policy is valid
+    lastTransitionTime: "2025-12-10T09:00:00Z"
+  - type: CanRepair
+    status: "False"
+    reason: RightMissing
+    message: Kuratio only reads here. To let it repair, bind the ClusterRole for repairs to its ServiceAccount
+    lastTransitionTime: "2025-12-10T09:00:00Z"
+  domains:
+  - name: "*"
+    mode: suggest
+    sinceTime: "2025-12-10T09:00:00Z"
+---
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Policy
+metadata:
+  name: default
+  namespace: search
+  uid: pol-search
+  generation: 1
+  creationTimestamp: "2025-12-10T09:00:00Z"
+spec:
+  defaultMode: observe
+  paused: true
+  soakPeriod: 168h0m0s
+  rateLimits:
+    maxActionsPerHour: 6
+  maintenanceWindows:
+  - name: nightly
+    schedule: "0 2 * * *"
+    duration: 1h0m0s
+status:
+  observedGeneration: 1
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Valid
+    message: policy is valid
+    lastTransitionTime: "2025-12-10T09:00:00Z"
+  - type: CanRepair
+    status: "False"
+    reason: RightMissing
+    message: Kuratio only reads here. To let it repair, bind the ClusterRole for repairs to its ServiceAccount
+    lastTransitionTime: "2025-12-10T09:00:00Z"
+  domains:
+  - name: "*"
+    mode: observe
+    sinceTime: "2025-12-10T09:00:00Z"
+---
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Policy
+metadata:
+  name: default
+  namespace: kube-system
+  uid: pol-kube
+  generation: 1
+  creationTimestamp: "2025-12-10T09:00:00Z"
+spec:
+  defaultMode: enforce
+  soakPeriod: 168h0m0s
+  rateLimits:
+    maxActionsPerHour: 6
+  maintenanceWindows:
+  - name: nightly
+    schedule: "0 2 * * *"
+    duration: 1h0m0s
+status:
+  observedGeneration: 1
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Valid
+    message: policy is valid
+    lastTransitionTime: "2025-12-10T09:00:00Z"
+  - type: CanRepair
+    status: "True"
+    reason: RightGiven
+    message: Kuratio may delete pods in this namespace
+    lastTransitionTime: "2025-12-10T09:00:00Z"
+  domains:
+  - name: "*"
+    mode: suggest
+    sinceTime: "2025-12-10T09:00:00Z"
+---
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: workload-pod-not-ready
+  namespace: kur8io-workloads
+  uid: chk-workload-pod-not-ready
+  generation: 1
+  creationTimestamp: "2025-12-01T09:00:00Z"
+spec:
+  domain: workloads
+  severity: warning
+  interval: 1m0s
+  for: 10m0s
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Pod
+  faultWhen: object.status.conditions.exists(c, c.type == 'Ready' && c.status == 'False')
+status:
+  observedGeneration: 1
+  lastRunTime: "2026-01-01T11:59:30Z"
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Valid
+    message: evaluated in 3 of 3 namespaces
+    lastTransitionTime: "2025-12-20T09:00:00Z"
+---
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: workload-crash-loop
+  namespace: kur8io-workloads
+  uid: chk-workload-crash-loop
+  generation: 1
+  creationTimestamp: "2025-12-01T09:00:00Z"
+spec:
+  domain: workloads
+  severity: critical
+  interval: 1m0s
+  for: 5m0s
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Pod
+  faultWhen: object.status.containerStatuses.exists(c, c.restartCount > 3)
+status:
+  observedGeneration: 1
+  lastRunTime: "2026-01-01T11:59:30Z"
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Valid
+    message: evaluated in 3 of 3 namespaces
+    lastTransitionTime: "2025-12-20T09:00:00Z"
+---
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: workload-rollout-stuck
+  namespace: kur8io-workloads
+  uid: chk-workload-rollout-stuck
+  generation: 1
+  creationTimestamp: "2025-12-01T09:00:00Z"
+spec:
+  domain: workloads
+  severity: warning
+  interval: 1m0s
+  for: 1m0s
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: apps/v1
+      kind: Deployment
+  faultWhen: object.status.conditions.exists(c, c.reason == 'ProgressDeadlineExceeded')
+status:
+  observedGeneration: 1
+  lastRunTime: "2026-01-01T11:59:30Z"
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Valid
+    message: evaluated in 3 of 3 namespaces
+    lastTransitionTime: "2025-12-20T09:00:00Z"
+---
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Runbook
+metadata:
+  name: workload-restart-not-ready-pod
+  namespace: kur8io-workloads
+  uid: rb-restart
+  generation: 1
+  creationTimestamp: "2025-12-01T09:00:00Z"
+spec:
+  domain: workloads
+  diagnosis:
+    name: one-pod-hangs
+    checks: [workload-pod-not-ready]
+  risk: low
+  steps:
+  - name: restart-pod
+    action:
+      type: RestartPod
+    timeout: 10m0s
+  verification:
+    delay: 1m0s
+    retries: 3
+  cooldown: 30m0s
+status:
+  observedGeneration: 1
+  conditions:
+  - type: Ready
+    status: "True"
+    reason: Valid
+    message: runbook is valid
+    lastTransitionTime: "2025-12-20T09:00:00Z"
+---
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Incident
+metadata:
+  name: workload-crash-loop-api-3f1
+  namespace: shop
+  uid: inc-shop-crash
+  generation: 1
+  creationTimestamp: "2026-01-01T11:20:00Z"
+spec:
+  checkRef: workload-crash-loop
+  domain: workloads
+  fingerprint: inc-shop-crash
+  target:
+    kind: Pod
+    namespace: shop
+    name: api-7c9d5-x2x4b
+status:
+  phase: Undiagnosed
+  severity: critical
+  faultPresent: true
+  firstSeenTime: "2026-01-01T11:20:00Z"
+  lastSeenTime: "2026-01-01T11:59:30Z"
+  lastCheckedTime: "2026-01-01T11:59:30Z"
+  undiagnosedReason: NoMatch
+  evidence:
+  - name: last-exit
+    value: Error, exit code 1
+---
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Incident
+metadata:
+  name: workload-pod-not-ready-web-a10
+  namespace: shop
+  uid: inc-shop-web
+  generation: 1
+  creationTimestamp: "2026-01-01T11:40:00Z"
+spec:
+  checkRef: workload-pod-not-ready
+  domain: workloads
+  fingerprint: inc-shop-web
+  target:
+    kind: Pod
+    namespace: shop
+    name: web-5f6b8-k9m2p
+status:
+  phase: Remediating
+  severity: warning
+  faultPresent: true
+  firstSeenTime: "2026-01-01T11:40:00Z"
+  lastSeenTime: "2026-01-01T11:59:30Z"
+  lastCheckedTime: "2026-01-01T11:59:30Z"
+  diagnosis:
+    name: one-pod-hangs
+    runbookRef: workload-restart-not-ready-pod
+  remediationRef: workload-pod-not-ready-web-a10-1
+  evidence:
+  - name: not-ready-containers
+    value: web
+---
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Incident
+metadata:
+  name: workload-pod-not-ready-cart-77c
+  namespace: shop
+  uid: inc-shop-cart
+  generation: 1
+  creationTimestamp: "2025-12-31T08:00:00Z"
+spec:
+  checkRef: workload-pod-not-ready
+  domain: workloads
+  fingerprint: inc-shop-cart
+  target:
+    kind: Pod
+    namespace: shop
+    name: cart-6d8f4-p1q2r
+status:
+  phase: Resolved
+  severity: warning
+  faultPresent: false
+  firstSeenTime: "2025-12-31T08:00:00Z"
+  lastSeenTime: "2026-01-01T11:59:30Z"
+  lastCheckedTime: "2026-01-01T11:59:30Z"
+  diagnosis:
+    name: one-pod-hangs
+    runbookRef: workload-restart-not-ready-pod
+  remediationRef: workload-pod-not-ready-cart-77c-1
+  evidence:
+  - name: not-ready-containers
+    value: web
+  resolvedTime: "2025-12-31T08:14:00Z"
+---
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Incident
+metadata:
+  name: workload-crash-loop-api-3f1
+  namespace: billing
+  uid: inc-billing-crash
+  generation: 1
+  creationTimestamp: "2026-01-01T11:50:00Z"
+spec:
+  checkRef: workload-crash-loop
+  domain: workloads
+  fingerprint: inc-billing-crash
+  target:
+    kind: Pod
+    namespace: billing
+    name: api-59b7c-t8v3w
+status:
+  phase: Undiagnosed
+  severity: critical
+  faultPresent: true
+  firstSeenTime: "2026-01-01T11:50:00Z"
+  lastSeenTime: "2026-01-01T11:59:30Z"
+  lastCheckedTime: "2026-01-01T11:59:30Z"
+  undiagnosedReason: NoMatch
+  evidence:
+  - name: last-exit
+    value: Error, exit code 1
+---
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Incident
+metadata:
+  name: workload-pod-not-ready-invoice-c42
+  namespace: billing
+  uid: inc-billing-invoice
+  generation: 1
+  creationTimestamp: "2026-01-01T11:30:00Z"
+spec:
+  checkRef: workload-pod-not-ready
+  domain: workloads
+  fingerprint: inc-billing-invoice
+  target:
+    kind: Pod
+    namespace: billing
+    name: invoice-84d6f-h5j7n
+status:
+  phase: Remediating
+  severity: warning
+  faultPresent: true
+  firstSeenTime: "2026-01-01T11:30:00Z"
+  lastSeenTime: "2026-01-01T11:59:30Z"
+  lastCheckedTime: "2026-01-01T11:59:30Z"
+  diagnosis:
+    name: one-pod-hangs
+    runbookRef: workload-restart-not-ready-pod
+  remediationRef: workload-pod-not-ready-invoice-c42-1
+  evidence:
+  - name: not-ready-containers
+    value: web
+---
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Incident
+metadata:
+  name: workload-rollout-stuck-indexer-e90
+  namespace: search
+  uid: inc-search-indexer
+  generation: 1
+  creationTimestamp: "2026-01-01T10:00:00Z"
+spec:
+  checkRef: workload-rollout-stuck
+  domain: workloads
+  fingerprint: inc-search-indexer
+  target:
+    kind: Deployment
+    namespace: search
+    name: indexer
+status:
+  phase: Undiagnosed
+  severity: warning
+  faultPresent: true
+  firstSeenTime: "2026-01-01T10:00:00Z"
+  lastSeenTime: "2026-01-01T11:59:30Z"
+  lastCheckedTime: "2026-01-01T11:59:30Z"
+  undiagnosedReason: NoMatch
+---
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Incident
+metadata:
+  name: workload-crash-loop-old-111
+  namespace: legacy
+  uid: inc-legacy
+  generation: 1
+  creationTimestamp: "2026-01-01T10:00:00Z"
+spec:
+  checkRef: workload-crash-loop
+  domain: workloads
+  fingerprint: inc-legacy
+  target:
+    kind: Pod
+    namespace: legacy
+    name: old-1
+status:
+  phase: Undiagnosed
+  severity: critical
+  faultPresent: true
+  firstSeenTime: "2026-01-01T10:00:00Z"
+  lastSeenTime: "2026-01-01T11:59:30Z"
+  lastCheckedTime: "2026-01-01T11:59:30Z"
+  undiagnosedReason: NoMatch
+  evidence:
+  - name: last-exit
+    value: Error, exit code 1
+---
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Incident
+metadata:
+  name: workload-crash-loop-proxy-222
+  namespace: kube-system
+  uid: inc-kube
+  generation: 1
+  creationTimestamp: "2026-01-01T10:00:00Z"
+spec:
+  checkRef: workload-crash-loop
+  domain: workloads
+  fingerprint: inc-kube
+  target:
+    kind: Pod
+    namespace: kube-system
+    name: proxy-1
+status:
+  phase: Undiagnosed
+  severity: critical
+  faultPresent: true
+  firstSeenTime: "2026-01-01T10:00:00Z"
+  lastSeenTime: "2026-01-01T11:59:30Z"
+  lastCheckedTime: "2026-01-01T11:59:30Z"
+  undiagnosedReason: NoMatch
+  evidence:
+  - name: last-exit
+    value: Error, exit code 1
+---
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Remediation
+metadata:
+  name: workload-pod-not-ready-web-a10-1
+  namespace: shop
+  uid: rem-shop-web
+  generation: 1
+  creationTimestamp: "2026-01-01T11:50:00Z"
+spec:
+  incidentRef: workload-pod-not-ready-web-a10
+  runbookRef: workload-restart-not-ready-pod
+  runbookGeneration: 1
+  risk: low
+  target:
+    kind: Pod
+    namespace: shop
+    name: web-5f6b8-k9m2p
+status:
+  phase: AwaitingApproval
+  conditions:
+  - type: Progressing
+    status: "False"
+    reason: AwaitingApproval
+    message: domain workloads is in suggest mode; set spec.approval to Approved or Rejected
+    lastTransitionTime: "2026-01-01T11:50:00Z"
+---
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Remediation
+metadata:
+  name: workload-pod-not-ready-cart-77c-1
+  namespace: shop
+  uid: rem-shop-cart
+  generation: 1
+  creationTimestamp: "2025-12-31T08:10:00Z"
+spec:
+  incidentRef: workload-pod-not-ready-cart-77c
+  runbookRef: workload-restart-not-ready-pod
+  runbookGeneration: 1
+  risk: low
+  target:
+    kind: Pod
+    namespace: shop
+    name: cart-6d8f4-p1q2r
+  approval: Approved
+status:
+  phase: Succeeded
+  startTime: "2025-12-31T08:11:00Z"
+  completionTime: "2025-12-31T08:14:00Z"
+  steps:
+  - name: restart-pod
+    phase: Succeeded
+    startTime: "2025-12-31T08:11:00Z"
+    completionTime: "2025-12-31T08:12:00Z"
+    message: deleted pod cart-6d8f4-p1q2r
+---
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Remediation
+metadata:
+  name: workload-pod-not-ready-invoice-c42-1
+  namespace: billing
+  uid: rem-billing-invoice
+  generation: 1
+  creationTimestamp: "2026-01-01T11:41:00Z"
+spec:
+  incidentRef: workload-pod-not-ready-invoice-c42
+  runbookRef: workload-restart-not-ready-pod
+  runbookGeneration: 1
+  risk: low
+  target:
+    kind: Pod
+    namespace: billing
+    name: invoice-84d6f-h5j7n
+  approval: Approved
+status:
+  phase: AwaitingApproval
+  conditions:
+  - type: Progressing
+    status: "False"
+    reason: NoRightToRepair
+    message: Kuratio has no right to repair in namespace billing
+    lastTransitionTime: "2026-01-01T11:42:00Z"
+---
+apiVersion: v1
+kind: Event
+metadata:
+  name: ev-0
+  namespace: shop
+involvedObject:
+  apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+  kind: Incident
+  namespace: shop
+  name: workload-crash-loop-api-3f1
+  uid: inc-shop-crash
+type: Warning
+reason: IncidentUndiagnosed
+message: container api in pod api-7c9d5-x2x4b keeps crashing
+reportingComponent: kur8io-workloads
+lastTimestamp: "2026-01-01T11:55:00Z"
+count: 1
+---
+apiVersion: v1
+kind: Event
+metadata:
+  name: ev-1
+  namespace: billing
+involvedObject:
+  apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+  kind: Incident
+  namespace: billing
+  name: workload-crash-loop-api-3f1
+  uid: inc-billing-crash
+type: Warning
+reason: IncidentUndiagnosed
+message: container api in pod api-59b7c-t8v3w keeps crashing
+reportingComponent: kur8io-workloads
+lastTimestamp: "2026-01-01T11:55:00Z"
+count: 1

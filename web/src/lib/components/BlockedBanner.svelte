@@ -15,6 +15,6 @@
 		{#if row.progressing?.message}
 			<span class="mono">{row.progressing.reason}</span>: {row.progressing.message}.
 		{/if}
-		<a class="link" href={href('remediations', row.name)}>See the remediation</a>
+		<a class="link" href={href('remediations', row.name, row.namespace)}>See the remediation</a>
 	</p>
 {/if}

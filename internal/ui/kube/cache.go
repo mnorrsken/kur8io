@@ -22,6 +22,7 @@ import (
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/clientcmd"
 
+	workloadsv1alpha1 "github.com/mnorrsken/kur8io/api/workloads/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/ui/edit"
 	"github.com/mnorrsken/kur8io/internal/ui/model"
 )
@@ -31,6 +32,9 @@ const (
 	Group   = "kur8io.nlforge.se"
 	Version = "v1alpha1"
 )
+
+// WorkloadsGroup is the API group of Kuratio Workloads, of the same version.
+var WorkloadsGroup = workloadsv1alpha1.GroupVersion.Group
 
 // RestConfig returns the in-cluster config, or the kubeconfig at path (or
 // the default loading rules when path is empty) outside a cluster.
@@ -56,6 +60,12 @@ type Cache struct {
 	dyn      dynamic.Interface
 	core     kubernetes.Interface
 	onChange func()
+	group    string
+	// resources to watch.
+	resources []string
+	// rules is the only namespace to read Checks and Runbooks from; empty for
+	// all.
+	rules string
 
 	mu        sync.RWMutex
 	informers map[string]cache.SharedIndexInformer
@@ -73,7 +83,19 @@ func New(cfg *rest.Config, onChange func()) (*Cache, error) {
 	if err != nil {
 		return nil, fmt.Errorf("creating clientset: %w", err)
 	}
-	return &Cache{dyn: dyn, core: core, onChange: onChange, informers: map[string]cache.SharedIndexInformer{}}, nil
+	return &Cache{dyn: dyn, core: core, onChange: onChange, group: Group, resources: model.Resources,
+		informers: map[string]cache.SharedIndexInformer{}}, nil
+}
+
+// NewWorkloads creates a cache for Kuratio Workloads: its objects in all
+// namespaces, but Checks and Runbooks only in its own.
+func NewWorkloads(cfg *rest.Config, own string, onChange func()) (*Cache, error) {
+	c, err := New(cfg, onChange)
+	if err != nil {
+		return nil, err
+	}
+	c.group, c.resources, c.rules = WorkloadsGroup, model.WorkloadResources, own
+	return c, nil
 }
 
 // Start discovers Kuratio's resources, starts their informers and waits for
@@ -104,12 +126,12 @@ func (c *Cache) Start(ctx context.Context) error {
 }
 
 func (c *Cache) discover(ctx context.Context) error {
-	list, err := c.core.Discovery().ServerResourcesForGroupVersion(Group + "/" + Version)
+	list, err := c.core.Discovery().ServerResourcesForGroupVersion(c.group + "/" + Version)
 	if err != nil {
-		return fmt.Errorf("discovering %s/%s: %w", Group, Version, err)
+		return fmt.Errorf("discovering %s/%s: %w", c.group, Version, err)
 	}
 	for _, r := range list.APIResources {
-		if !slices.Contains(model.Resources, r.Name) {
+		if !slices.Contains(c.resources, r.Name) {
 			continue
 		}
 		c.mu.RLock()
@@ -118,8 +140,12 @@ func (c *Cache) discover(ctx context.Context) error {
 		if ok {
 			continue
 		}
-		gvr := schema.GroupVersionResource{Group: Group, Version: Version, Resource: r.Name}
-		inf := dynamicinformer.NewFilteredDynamicInformer(c.dyn, gvr, metav1.NamespaceAll, 30*time.Minute,
+		gvr := schema.GroupVersionResource{Group: c.group, Version: Version, Resource: r.Name}
+		namespace := metav1.NamespaceAll
+		if r.Name == model.Checks || r.Name == model.Runbooks {
+			namespace = c.rules
+		}
+		inf := dynamicinformer.NewFilteredDynamicInformer(c.dyn, gvr, namespace, 30*time.Minute,
 			cache.Indexers{}, nil).Informer()
 		if err := inf.SetTransform(trim); err != nil {
 			return fmt.Errorf("setting transform: %w", err)
@@ -150,7 +176,7 @@ func (c *Cache) rediscover(ctx context.Context) {
 			c.mu.RLock()
 			n := len(c.informers)
 			c.mu.RUnlock()
-			if n == len(model.Resources) {
+			if n == len(c.resources) {
 				return
 			}
 			if err := c.discover(ctx); err != nil {
@@ -222,7 +248,11 @@ func (c *Cache) Installed() bool {
 
 // Events lists the Events about the object with this UID, newest first.
 func (c *Cache) Events(ctx context.Context, uid string) ([]model.Event, error) {
-	list, err := c.core.CoreV1().Events(metav1.NamespaceAll).List(ctx, metav1.ListOptions{
+	return listEvents(ctx, c.core, metav1.NamespaceAll, uid)
+}
+
+func listEvents(ctx context.Context, core kubernetes.Interface, namespace, uid string) ([]model.Event, error) {
+	list, err := core.CoreV1().Events(namespace).List(ctx, metav1.ListOptions{
 		FieldSelector: fields.OneTermEqualSelector("involvedObject.uid", uid).String(),
 	})
 	if err != nil {

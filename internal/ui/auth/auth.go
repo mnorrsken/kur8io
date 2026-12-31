@@ -1,5 +1,5 @@
-// Package auth adds optional OpenID Connect login in front of the UI and
-// API. Sessions are stateless signed cookies, so the app stays a single
+// Package auth adds optional login with OpenID Connect, or with OpenShift's own
+// OAuth server, in front of the UI and API. Sessions are stateless signed cookies, so the app stays a single
 // replica without storage.
 package auth
 
@@ -40,15 +40,29 @@ type Config struct {
 	// KeepToken keeps the user's ID token, encrypted in cookies, so that the
 	// API can act as the user in Kubernetes.
 	KeepToken bool
+	// TokenForAll is for Kuratio Workloads, where the API needs the user's token
+	// for every request: it is sent to all of the API, the session ends with it,
+	// and a login that cannot keep it fails. It implies KeepToken.
+	TokenForAll bool
 }
 
 // Auth is the login handler and middleware.
 type Auth struct {
-	cfg      Config
-	oauth    oauth2.Config
-	verifier *oidc.IDTokenVerifier
-	key      []byte
-	secure   bool
+	cfg   Config
+	oauth oauth2.Config
+	// identify says who signed in, from the provider's answer.
+	identify func(ctx context.Context, tok *oauth2.Token, f flow) (identity, error)
+	// http is the client for the provider; nil is the default one.
+	http   *http.Client
+	key    []byte
+	secure bool
+}
+
+// identity is a user who signed in, with the token that Kubernetes knows them by.
+type identity struct {
+	User
+	token  string
+	expiry time.Time
 }
 
 // User is what the session cookie stores.
@@ -83,6 +97,23 @@ func New(ctx context.Context, cfg Config) (*Auth, error) {
 	if cfg.GroupsClaim == "" {
 		cfg.GroupsClaim = "groups"
 	}
+	a, err := newAuth(cfg)
+	if err != nil {
+		return nil, err
+	}
+	a.oauth = oauth2.Config{
+		ClientID:     cfg.ClientID,
+		ClientSecret: cfg.ClientSecret,
+		Endpoint:     provider.Endpoint(),
+		RedirectURL:  cfg.RedirectURL,
+		Scopes:       cfg.Scopes,
+	}
+	a.identify = a.fromIDToken(provider.Verifier(&oidc.Config{ClientID: cfg.ClientID}))
+	return a, nil
+}
+
+// newAuth sets up what does not depend on the provider.
+func newAuth(cfg Config) (*Auth, error) {
 	if cfg.SessionTTL == 0 {
 		cfg.SessionTTL = 12 * time.Hour
 	}
@@ -94,23 +125,41 @@ func New(ctx context.Context, cfg Config) (*Auth, error) {
 	} else if len(key) < 32 {
 		return nil, errors.New("session key must be at least 32 bytes")
 	}
+	cfg.KeepToken = cfg.KeepToken || cfg.TokenForAll
 	u, err := url.Parse(cfg.RedirectURL)
 	if err != nil {
 		return nil, fmt.Errorf("parsing redirect URL: %w", err)
 	}
-	return &Auth{
-		cfg: cfg,
-		oauth: oauth2.Config{
-			ClientID:     cfg.ClientID,
-			ClientSecret: cfg.ClientSecret,
-			Endpoint:     provider.Endpoint(),
-			RedirectURL:  cfg.RedirectURL,
-			Scopes:       cfg.Scopes,
-		},
-		verifier: provider.Verifier(&oidc.Config{ClientID: cfg.ClientID}),
-		key:      key,
-		secure:   u.Scheme == "https",
-	}, nil
+	return &Auth{cfg: cfg, key: key, secure: u.Scheme == "https"}, nil
+}
+
+// fromIDToken identifies the user by the ID token of an OIDC provider.
+func (a *Auth) fromIDToken(verifier *oidc.IDTokenVerifier) func(context.Context, *oauth2.Token, flow) (identity, error) {
+	return func(ctx context.Context, tok *oauth2.Token, f flow) (identity, error) {
+		raw, ok := tok.Extra("id_token").(string)
+		if !ok {
+			return identity{}, errors.New("provider returned no id_token")
+		}
+		idt, err := verifier.Verify(ctx, raw)
+		if err != nil || idt.Nonce != f.Nonce {
+			slog.Warn("oidc token verification failed", "err", err)
+			return identity{}, errors.New("login failed")
+		}
+		var claims map[string]any
+		if err := idt.Claims(&claims); err != nil {
+			return identity{}, errors.New("reading claims failed")
+		}
+		u := User{
+			Subject: idt.Subject,
+			Email:   str(claims["email"]),
+			Name:    str(claims["name"]),
+			Groups:  strs(claims[a.cfg.GroupsClaim]),
+		}
+		if u.Name == "" {
+			u.Name = str(claims["preferred_username"])
+		}
+		return identity{User: u, token: raw, expiry: idt.Expiry}, nil
+	}
 }
 
 // Register adds /auth/login, /auth/callback, /auth/logout and /auth/me.
@@ -218,38 +267,23 @@ func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 		fail("login state mismatch", http.StatusBadRequest)
 		return
 	}
-	tok, err := a.oauth.Exchange(r.Context(), q.Get("code"), oauth2.VerifierOption(f.Verifier))
+	ctx := r.Context()
+	if a.http != nil {
+		ctx = context.WithValue(ctx, oauth2.HTTPClient, a.http)
+	}
+	tok, err := a.oauth.Exchange(ctx, q.Get("code"), oauth2.VerifierOption(f.Verifier))
 	if err != nil {
-		slog.Warn("oidc code exchange failed", "err", err)
+		slog.Warn("code exchange failed", "err", err)
 		fail("login failed", http.StatusUnauthorized)
 		return
 	}
-	raw, ok := tok.Extra("id_token").(string)
-	if !ok {
-		fail("provider returned no id_token", http.StatusUnauthorized)
+	id, err := a.identify(ctx, tok, f)
+	if err != nil {
+		fail(err.Error(), http.StatusUnauthorized)
 		return
 	}
-	idt, err := a.verifier.Verify(r.Context(), raw)
-	if err != nil || idt.Nonce != f.Nonce {
-		slog.Warn("oidc token verification failed", "err", err)
-		fail("login failed", http.StatusUnauthorized)
-		return
-	}
-	var claims map[string]any
-	if err := idt.Claims(&claims); err != nil {
-		fail("reading claims failed", http.StatusUnauthorized)
-		return
-	}
-	u := User{
-		Subject: idt.Subject,
-		Email:   str(claims["email"]),
-		Name:    str(claims["name"]),
-		Groups:  strs(claims[a.cfg.GroupsClaim]),
-		Expires: time.Now().Add(a.cfg.SessionTTL).Unix(),
-	}
-	if u.Name == "" {
-		u.Name = str(claims["preferred_username"])
-	}
+	u := id.User
+	u.Expires = time.Now().Add(a.cfg.SessionTTL).Unix()
 	if !a.allowed(u) {
 		slog.Info("login denied", "sub", u.Subject, "email", u.Email)
 		fail("you are not allowed to use this app", http.StatusForbidden)
@@ -263,14 +297,31 @@ func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 	// Groups were only needed for the check; long group lists would not
 	// fit in a cookie.
 	u.Groups = nil
-	a.setCookie(w, sessionCookie, u, a.cfg.SessionTTL)
-	if a.cfg.KeepToken {
-		// Without it the user can still read.
-		if err := a.setToken(w, u.Subject, raw, idt.Expiry); err != nil {
-			slog.Warn("cannot keep the login for changes", "err", err)
-		}
+	if err := a.signIn(w, u, id.token, id.expiry); err != nil {
+		fail(err.Error(), http.StatusUnauthorized)
+		return
 	}
 	http.Redirect(w, r, f.Redirect, http.StatusFound)
+}
+
+// signIn writes the cookies of a login. expiry is when the token ends.
+func (a *Auth) signIn(w http.ResponseWriter, u User, token string, expiry time.Time) error {
+	ttl := a.cfg.SessionTTL
+	if a.cfg.TokenForAll {
+		ttl = min(ttl, time.Until(expiry))
+		u.Expires = time.Now().Add(ttl).Unix()
+	}
+	if a.cfg.KeepToken {
+		if err := a.setToken(w, u.Subject, token, expiry); err != nil {
+			slog.Warn("cannot keep the login for changes", "err", err)
+			if a.cfg.TokenForAll {
+				return errors.New("login failed: the login does not fit in cookies")
+			}
+			// Without it the user can still read.
+		}
+	}
+	a.setCookie(w, sessionCookie, u, ttl)
+	return nil
 }
 
 func (a *Auth) allowed(u User) bool {

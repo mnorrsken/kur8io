@@ -99,6 +99,8 @@ export function nextHelp(next?: string): { short: string; text: string; tone: To
 			return { short: 'skipped', text: 'Kuratio creates a remediation and skips it', tone: 'warn' };
 		case 'Approval':
 			return { short: 'waits for approval', text: 'Kuratio creates a remediation that waits for a human', tone: 'high' };
+		case 'Varies':
+			return { short: 'not the same everywhere', text: 'It depends on the namespace', tone: 'none' };
 		case 'Run':
 			return { short: 'runs on its own', text: 'Kuratio runs it without waiting for a human', tone: 'info' };
 	}

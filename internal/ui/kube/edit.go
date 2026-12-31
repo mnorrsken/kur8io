@@ -16,7 +16,7 @@ import (
 	"github.com/mnorrsken/kur8io/internal/ui/edit"
 )
 
-func (a *AsUser) resource(token, resource string) (dynamic.ResourceInterface, error) {
+func (a *AsUser) resource(token, resource, namespace string) (dynamic.ResourceInterface, error) {
 	cfg, err := a.as(token)
 	if err != nil {
 		return nil, err
@@ -25,12 +25,12 @@ func (a *AsUser) resource(token, resource string) (dynamic.ResourceInterface, er
 	if err != nil {
 		return nil, fmt.Errorf("creating dynamic client: %w", err)
 	}
-	return dyn.Resource(schema.GroupVersionResource{Group: Group, Version: Version, Resource: resource}), nil
+	return dyn.Resource(schema.GroupVersionResource{Group: a.group, Version: Version, Resource: resource}).Namespace(namespace), nil
 }
 
 // Get reads an object from the API server, with everything the cache drops.
 func (a *AsUser) Get(ctx context.Context, token, resource, name string) (map[string]any, error) {
-	c, err := a.resource(token, resource)
+	c, err := a.resource(token, resource, "")
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +51,7 @@ func (a *AsUser) Update(ctx context.Context, token, resource string, o map[strin
 		// Without them the API server would overwrite whatever is there.
 		return nil, errors.New("the object has no resourceVersion or uid")
 	}
-	c, err := a.resource(token, resource)
+	c, err := a.resource(token, resource, "")
 	if err != nil {
 		return nil, err
 	}

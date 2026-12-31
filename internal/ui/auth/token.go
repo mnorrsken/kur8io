@@ -15,7 +15,8 @@ import (
 	"time"
 )
 
-// TokenPath starts every path that acts as the user.
+// TokenPath starts every path that acts as the user. In Kuratio Workloads all of
+// the API does.
 const TokenPath = "/api/v1/me/"
 
 // The user's ID token is a login to the Kubernetes API, so it is kept apart
@@ -75,8 +76,12 @@ func (a *Auth) setToken(w http.ResponseWriter, subject, token string, expires ti
 }
 
 func (a *Auth) tokenCookie(i int, value string, maxAge int) *http.Cookie {
+	path := TokenPath
+	if a.cfg.TokenForAll {
+		path = "/api/"
+	}
 	return &http.Cookie{
-		Name: tokenCookie + strconv.Itoa(i), Value: value, Path: TokenPath, MaxAge: maxAge,
+		Name: tokenCookie + strconv.Itoa(i), Value: value, Path: path, MaxAge: maxAge,
 		HttpOnly: true, Secure: a.secure, SameSite: http.SameSiteStrictMode,
 	}
 }

@@ -18,6 +18,7 @@ package workloads
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -78,6 +79,50 @@ func TestControllerRights(t *testing.T) {
 	for _, u := range chart(t) {
 		if name, _, _ := unstructured.NestedString(u.Object, "roleRef", "name"); name == own+"-repair" {
 			t.Errorf("%s %s gives the right to repair", u.GetKind(), u.GetName())
+		}
+	}
+}
+
+// The UI has every team's objects, so it may only read them, and nothing else.
+// Without a login it would show them to everybody.
+func TestUIRights(t *testing.T) {
+	r := roles(t, "--set", "ui.enabled=true,ui.host=ui.example.com")
+	for role, want := range map[string][]string{
+		"ClusterRole/-ui": {"incidents", "remediations", "policies"},
+		"Role/-ui":        {"checks", "runbooks"},
+	} {
+		if got := r[role]; len(got) != 1 || !slices.Equal(got[0].APIGroups, []string{group}) || !slices.Equal(got[0].Resources, want) ||
+			!slices.Equal(got[0].Verbs, []string{"get", "list", "watch"}) {
+			t.Errorf("%s = %+v", role, got)
+		}
+	}
+	client := false
+	for _, u := range chart(t, "--set", "ui.enabled=true,ui.host=ui.example.com") {
+		switch u.GetKind() {
+		case "OAuthClient":
+			uris, _, _ := unstructured.NestedStringSlice(u.Object, "redirectURIs")
+			client = slices.Equal(uris, []string{"https://ui.example.com/auth/callback"}) && u.Object["secret"] != ""
+		case "Deployment":
+			pod, _, _ := unstructured.NestedMap(u.Object, "spec", "template", "spec", "securityContext")
+			if _, fixed := pod["runAsUser"]; fixed {
+				t.Errorf("%s has a fixed user ID, which OpenShift refuses", u.GetName())
+			}
+		}
+	}
+	if !client {
+		t.Error("no OAuthClient for exactly this host")
+	}
+}
+
+func TestUINeedsALogin(t *testing.T) {
+	helm, err := exec.LookPath("helm")
+	if err != nil {
+		t.Skip("helm is not installed")
+	}
+	for _, set := range []string{"ui.auth.openshift.enabled=false", "ui.auth.oidc.enabled=true", "ui.host="} {
+		if out, err := exec.Command(helm, "template", own, "../../charts/kur8io-workloads", "--set", "ui.enabled=true,ui.host=ui.example.com",
+			"--set", set).CombinedOutput(); err == nil {
+			t.Errorf("%s: rendered\n%s", set, out)
 		}
 	}
 }

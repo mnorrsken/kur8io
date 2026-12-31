@@ -5,6 +5,7 @@
 	import { api } from '#lib/api.ts';
 	import { app } from '#lib/app.svelte.ts';
 	import { live } from '#lib/live.svelte.ts';
+	import { namespaceQuery, pagePath } from '#lib/namespace.ts';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
@@ -12,30 +13,36 @@
 	let theme = $state<'auto' | 'light' | 'dark'>('auto');
 	let user = $state<{ name?: string; email?: string } | null>(null);
 
-	const nav = [
-		{ href: '/', label: 'Overview', exact: true },
-		{ href: '/incidents', label: 'Incidents' },
+	// Kuratio Workloads has no nodes, groups or plugins, and a Policy per
+	// namespace. The namespace filter stays on between its pages.
+	const all = [
+		{ href: '/', label: 'Overview', exact: true, workloads: true },
+		{ href: '/incidents', label: 'Incidents', workloads: true },
 		{ href: '/groups', label: 'Incident groups' },
-		{ href: '/remediations', label: 'Remediations' },
+		{ href: '/remediations', label: 'Remediations', workloads: true },
 		{ href: '/nodes', label: 'Nodes' }
 	];
-	const ruleNav = [
-		{ href: '/checks', label: 'Checks' },
-		{ href: '/runbooks', label: 'Runbooks' },
+	const allRules = [
+		{ href: '/checks', label: 'Checks', workloads: true },
+		{ href: '/runbooks', label: 'Runbooks', workloads: true },
 		{ href: '/policy', label: 'Policy' },
 		{ href: '/catalog', label: 'Catalog' }
 	];
+	const nav = $derived(all.filter((n) => n.workloads || !app.workloads));
+	const ruleNav = $derived(allRules.filter((n) => n.workloads || !app.workloads));
+	const query = $derived(app.workloads ? namespaceQuery(page.url.searchParams) : '');
 
 	function isActive(href: string, exact = false) {
-		const p = page.url.pathname;
+		const p = pagePath(page.url.pathname);
 		return exact ? p === href : p === href || p.startsWith(href + '/');
 	}
 
 	onMount(() => {
 		live.start();
-		api<{ version: string; fixture: boolean; editing: boolean }>('version')
+		api<{ version: string; fixture: boolean; editing: boolean; workloads: boolean }>('version')
 			.then((v) => Object.assign(app, v))
-			.catch(() => {});
+			.catch(() => {})
+			.finally(() => (app.ready = true));
 		// Only answers when OIDC login is enabled.
 		fetch('/auth/me')
 			.then((r) => (r.ok ? r.json() : null))
@@ -79,16 +86,16 @@
 	<nav class:open={menu}>
 		<a href="/" class="brand desktop">
 			<img src="/favicon.svg" alt="" width="22" height="22" />
-			Kuratio
+			Kuratio{#if app.workloads}{' '}Workloads{/if}
 		</a>
 		<ul>
-			{#each nav as n (n.href)}
-				<li><a href={n.href} class:active={isActive(n.href, n.exact)}>{n.label}</a></li>
+			{#each app.ready ? nav : [] as n (n.href)}
+				<li><a href={n.href + query} class:active={isActive(n.href, n.exact)}>{n.label}</a></li>
 			{/each}
 		</ul>
 		<div class="navhead">Rules</div>
 		<ul>
-			{#each ruleNav as n (n.href)}
+			{#each app.ready ? ruleNav : [] as n (n.href)}
 				<li><a href={n.href} class:active={isActive(n.href)}>{n.label}</a></li>
 			{/each}
 		</ul>
@@ -112,7 +119,7 @@
 		{#if app.fixture}
 			<p class="banner info fixture">Fixture mode: this is a made-up cluster, not a real one.</p>
 		{/if}
-		{@render children()}
+		{#if app.ready}{@render children()}{/if}
 	</main>
 </div>
 

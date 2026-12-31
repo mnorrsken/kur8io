@@ -60,11 +60,14 @@ type Event struct {
 
 // Index builds snapshots and keeps the latest until the source changes.
 type Index struct {
-	src   Source
-	gen   atomic.Uint64
-	mu    sync.Mutex
-	built uint64
-	snap  *Snapshot
+	src Source
+	// own is Kuratio Workloads' own namespace; empty for the cluster version.
+	own     string
+	gen     atomic.Uint64
+	mu      sync.Mutex
+	built   uint64
+	snap    *Snapshot
+	tenants *Tenants
 }
 
 // NewIndex returns an index over src.
@@ -80,16 +83,27 @@ func (i *Index) Invalidate() { i.gen.Add(1) }
 // Generation grows with every change.
 func (i *Index) Generation() uint64 { return i.gen.Load() }
 
-// Snapshot returns a snapshot of the current objects.
+// Snapshot returns a snapshot of the current objects. Of Kuratio Workloads it
+// has only the shared rules: see Tenants.
 func (i *Index) Snapshot() *Snapshot {
-	g := i.gen.Load()
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	if i.snap == nil || i.built != g {
-		i.snap = Build(i.src)
-		i.built = g
-	}
+	i.build()
 	return i.snap
+}
+
+func (i *Index) build() {
+	g := i.gen.Load()
+	if i.snap != nil && i.built == g {
+		return
+	}
+	if i.own == "" {
+		i.snap = Build(i.src)
+	} else {
+		i.tenants = BuildTenants(i.src, i.own)
+		i.snap = i.tenants.Rules
+	}
+	i.built = g
 }
 
 // Object is one API object, raw and typed.
@@ -100,6 +114,9 @@ type Object[T any] struct {
 
 // Snapshot holds every object at one point in time, by name.
 type Snapshot struct {
+	// Namespace of a team in Kuratio Workloads; empty for the cluster version.
+	Namespace string
+
 	Checks       map[string]*Object[kv1.Check]
 	Runbooks     map[string]*Object[kv1.Runbook]
 	Incidents    map[string]*Object[kv1.Incident]
@@ -109,18 +126,15 @@ type Snapshot struct {
 	// Reports of the node agents, by node.
 	Reports map[string]*Object[kv1.NodeCheckReport]
 
-	now func() time.Time
+	// policy is the one that counts in a team's namespace.
+	policy *Object[kv1.Policy]
+	now    func() time.Time
 }
 
 // Build reads every object from src.
 func Build(src Source) *Snapshot {
-	now := time.Now
-	// The clock of a made-up cluster can stand still.
-	if c, ok := src.(interface{ Now() time.Time }); ok {
-		now = c.Now
-	}
 	return &Snapshot{
-		now:          now,
+		now:          clock(src),
 		Checks:       load[kv1.Check](src, Checks),
 		Runbooks:     load[kv1.Runbook](src, Runbooks),
 		Incidents:    load[kv1.Incident](src, Incidents),
@@ -129,6 +143,14 @@ func Build(src Source) *Snapshot {
 		Groups:       load[kv1.IncidentGroup](src, Groups),
 		Reports:      load[kv1.NodeCheckReport](src, Reports),
 	}
+}
+
+// clock is that of src: a made-up cluster's can stand still.
+func clock(src Source) func() time.Time {
+	if c, ok := src.(interface{ Now() time.Time }); ok {
+		return c.Now
+	}
+	return time.Now
 }
 
 func load[T any](src Source, resource string) map[string]*Object[T] {
@@ -148,8 +170,13 @@ func load[T any](src Source, resource string) map[string]*Object[T] {
 	return out
 }
 
-// Policy returns the Policy Kuratio reads, or nil.
+// Policy returns the Policy Kuratio reads, or nil. For a team's namespace it is
+// the team's object, with what counts together with the platform's as its typed
+// copy.
 func (s *Snapshot) Policy() *Object[kv1.Policy] {
+	if s.policy != nil {
+		return s.policy
+	}
 	if p, ok := s.Policies[PolicyName]; ok {
 		return p
 	}

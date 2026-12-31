@@ -52,7 +52,7 @@ func (s *Server) editState(r *http.Request, resource, name string) (UserState, s
 	if s.editor == nil {
 		return UserState{State: "off"}, ""
 	}
-	return s.userState(r, s.editor, "update", resource, name)
+	return s.userState(r, s.editor, model.Ask{Verb: "update", Resource: resource, Name: name})
 }
 
 func readOnly(m *model.ManagedBy) string {

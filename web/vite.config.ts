@@ -19,7 +19,8 @@ export default defineConfig({
 	],
 	server: {
 		proxy: {
-			'/api': process.env.KUR8IO_UI_API ?? 'http://127.0.0.1:8080'
+			'/api': process.env.KUR8IO_UI_API ?? 'http://127.0.0.1:8080',
+			'/auth': process.env.KUR8IO_UI_API ?? 'http://127.0.0.1:8080'
 		}
 	},
 	test: {

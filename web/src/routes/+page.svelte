@@ -4,22 +4,31 @@
 	import IncidentTable from '#lib/components/IncidentTable.svelte';
 	import Loading from '#lib/components/Loading.svelte';
 	import Maintenance from '#lib/components/Maintenance.svelte';
+	import MultiSelect from '#lib/components/MultiSelect.svelte';
+	import NamespaceTable from '#lib/components/NamespaceTable.svelte';
 	import Mode from '#lib/components/Mode.svelte';
 	import RemediationTable from '#lib/components/RemediationTable.svelte';
 	import RunbookTable from '#lib/components/RunbookTable.svelte';
 	import Section from '#lib/components/Section.svelte';
+	import { page } from '$app/state';
 	import { api } from '#lib/api.ts';
+	import { app } from '#lib/app.svelte.ts';
 	import { Fetcher } from '#lib/fetcher.svelte.ts';
 	import { qs } from '#lib/format.ts';
 	import { live } from '#lib/live.svelte.ts';
+	import { namespaceQuery } from '#lib/namespace.ts';
 	import { nodeAgentOff } from '#lib/status.ts';
 	import type { Overview } from '#lib/types.ts';
 
 	const f = new Fetcher<Overview>();
+	const query = $derived(app.workloads ? namespaceQuery(page.url.searchParams) : '');
 	$effect(() => {
 		live.cluster;
-		f.run(() => api<Overview>('overview'), 'overview');
+		const path = 'overview' + query;
+		f.run(() => api<Overview>(path), path);
 	});
+	/** A list with this filter, and with the namespace filter that is on. */
+	const list = (path: string, params: Record<string, string>) => path + (query ? query + '&' + qs(params).slice(1) : qs(params));
 	const o = $derived(f.data);
 	const undiagnosed = $derived(o?.openByPhase['Undiagnosed'] ?? 0);
 	const problems = $derived((o?.checksFailing.length ?? 0) + (o?.runbooksFailing.length ?? 0));
@@ -28,7 +37,11 @@
 <svelte:head><title>Overview · Kuratio</title></svelte:head>
 
 <h1 class="page-title">Overview</h1>
-<p class="prose-sm intro">What needs a human now, and how far Kuratio may act in each domain.</p>
+{#if app.workloads}
+	<p class="prose-sm intro">What needs a human now, in all namespaces that you may see.</p>
+{:else}
+	<p class="prose-sm intro">What needs a human now, and how far Kuratio may act in each domain.</p>
+{/if}
 
 <Loading {f}>
 	{#if o}
@@ -37,12 +50,12 @@
 		{:else if !o.installed}
 			<p class="banner warn">
 				Kuratio is not installed in this cluster, or this UI may not read its resources (API group
-				<span class="mono">kur8io.nlforge.se</span>). The UI checks again every minute.
+				<span class="mono">{app.workloads ? 'workloads.' : ''}kur8io.nlforge.se</span>). The UI checks again every minute.
 			</p>
 		{/if}
 		{#if o.paused}
 			<p class="banner warn">The Policy is paused: Kuratio runs no action anywhere.</p>
-		{:else if o.installed && !o.policy}
+		{:else if o.installed && !o.policy && !app.workloads}
 			<p class="banner warn">
 				No Policy named <span class="mono">cluster</span>: every domain observes and nothing is changed.
 			</p>
@@ -52,18 +65,25 @@
 			<p class="banner info">Kuratio says: {nodeAgentOff(o.policy)}.</p>
 		{/if}
 
+		{#if (o.allNamespaces?.length ?? 0) > 1}
+			<div class="filter">
+				<MultiSelect key="namespace" label="Namespaces" values={(o.allNamespaces ?? []).map((value) => ({ value }))} />
+				{#if query}<a class="link" href="/">Clear</a>{/if}
+			</div>
+		{/if}
+
 		<div class="tiles">
-			<a class="card tile" class:alert={o.counts.critical} href="/incidents{qs({ state: 'open' })}">
+			<a class="card tile" class:alert={o.counts.critical} href={list('/incidents', { state: 'open' })}>
 				<span class="muted">Open incidents</span>
 				<strong class="num">{o.counts.open}</strong>
 				<span class="muted small">of {o.counts.incidents}{o.counts.critical ? `, ${o.counts.critical} critical` : ''}</span>
 			</a>
-			<a class="card tile" class:alert={o.awaitingApproval.length} href="/remediations{qs({ phase: 'AwaitingApproval' })}">
+			<a class="card tile" class:alert={o.awaitingApproval.length} href={list('/remediations', { phase: 'AwaitingApproval' })}>
 				<span class="muted">Waiting for approval</span>
 				<strong class="num">{o.awaitingApproval.length}</strong>
 				<span class="muted small">remediations</span>
 			</a>
-			<a class="card tile" class:alert={undiagnosed} href="/incidents{qs({ phase: 'Undiagnosed' })}">
+			<a class="card tile" class:alert={undiagnosed} href={list('/incidents', { phase: 'Undiagnosed' })}>
 				<span class="muted">Undiagnosed</span>
 				<strong class="num">{undiagnosed}</strong>
 				<span class="muted small">need a human</span>
@@ -95,6 +115,11 @@
 			</Section>
 		{/if}
 
+		{#if app.workloads}
+		<Section title="Namespaces" count={o.namespaces?.length ?? 0} flush>
+			<NamespaceTable rows={o.namespaces ?? []} />
+		</Section>
+		{:else}
 		<div class="grid2">
 			<Section title="Domains" count={o.domains.length} flush>
 				{#if o.domains.length}
@@ -127,6 +152,7 @@
 				{#if o.policy}<Maintenance policy={o.policy} />{:else}<p class="muted prose-sm">No Policy.</p>{/if}
 			</Section>
 		</div>
+		{/if}
 
 		<div id="rules">
 			{#if o.checksFailing.length}
@@ -150,6 +176,13 @@
 <style>
 	.intro {
 		margin: 4px 0 16px;
+	}
+	.filter {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		margin-bottom: 14px;
+		font-size: 13px;
 	}
 	.tiles {
 		display: grid;

@@ -37,7 +37,10 @@ func ptime(t *metav1.Time) *time.Time {
 
 // IncidentRow is one incident in a list.
 type IncidentRow struct {
-	Name   string     `json:"name"`
+	Name string `json:"name"`
+	// Namespace of the incident in Kuratio Workloads.
+	Namespace string `json:"namespace,omitempty"`
+
 	Domain string     `json:"domain"`
 	Check  string     `json:"check"`
 	Target kv1.Target `json:"target"`
@@ -63,7 +66,7 @@ type IncidentRow struct {
 func (s *Snapshot) IncidentRow(o *Object[kv1.Incident]) IncidentRow {
 	inc := &o.Typed
 	r := IncidentRow{
-		Name: inc.Name, Domain: string(inc.Spec.Domain), Check: inc.Spec.CheckRef, Target: inc.Spec.Target,
+		Name: inc.Name, Namespace: s.Namespace, Domain: string(inc.Spec.Domain), Check: inc.Spec.CheckRef, Target: inc.Spec.Target,
 		Node: inc.Spec.NodeName, Phase: string(inc.Status.Phase), Severity: string(inc.Status.Severity), UndiagnosedReason: string(inc.Status.UndiagnosedReason),
 		FaultPresent: inc.Status.FaultPresent, Remediation: inc.Status.RemediationRef, ReopenCount: inc.Status.ReopenCount,
 		Created: inc.CreationTimestamp.Time, FirstSeen: ptime(inc.Status.FirstSeenTime),
@@ -81,7 +84,8 @@ func (s *Snapshot) IncidentRow(o *Object[kv1.Incident]) IncidentRow {
 
 // CompareUrgent sorts open incidents: the most severe first, then the newest.
 func CompareUrgent(a, b IncidentRow) int {
-	return cmp.Or(severityRank(a.Severity)-severityRank(b.Severity), b.Created.Compare(a.Created), cmp.Compare(a.Name, b.Name))
+	return cmp.Or(severityRank(a.Severity)-severityRank(b.Severity), b.Created.Compare(a.Created), cmp.Compare(a.Name, b.Name),
+		cmp.Compare(a.Namespace, b.Namespace))
 }
 
 func severityRank(s string) int {
@@ -97,6 +101,8 @@ func severityRank(s string) int {
 // RemediationRow is one remediation in a list.
 type RemediationRow struct {
 	Name string `json:"name"`
+	// Namespace of the remediation in Kuratio Workloads.
+	Namespace string `json:"namespace,omitempty"`
 	// Incident is the one it was made for; Joined are the others that wait
 	// for the same repair.
 	Incident    string     `json:"incident"`
@@ -124,7 +130,7 @@ type RemediationRow struct {
 func (s *Snapshot) RemediationRow(o *Object[kv1.Remediation]) RemediationRow {
 	rem := &o.Typed
 	r := RemediationRow{
-		Name: rem.Name, Incident: rem.Spec.IncidentRef, Joined: joined(rem), Runbook: rem.Spec.RunbookRef, Risk: string(rem.Spec.Risk),
+		Name: rem.Name, Namespace: s.Namespace, Incident: rem.Spec.IncidentRef, Joined: joined(rem), Runbook: rem.Spec.RunbookRef, Risk: string(rem.Spec.Risk),
 		Target: rem.Spec.Target, Node: rem.Spec.NodeName, DryRun: rem.Spec.DryRun, Approval: string(rem.Spec.Approval),
 		Phase: string(rem.Status.Phase), Steps: len(rem.Status.Steps), Progressing: cond(rem.Status.Conditions, kv1.ConditionProgressing),
 		Created: rem.CreationTimestamp.Time, Started: ptime(rem.Status.StartTime), Completed: ptime(rem.Status.CompletionTime),
@@ -144,6 +150,23 @@ func (s *Snapshot) RemediationRow(o *Object[kv1.Remediation]) RemediationRow {
 	return r
 }
 
+// CompareNewest sorts remediations: the newest first.
+func CompareNewest(a, b RemediationRow) int {
+	return cmp.Or(b.Created.Compare(a.Created), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Namespace, b.Namespace))
+}
+
+// compareFinished sorts remediations: the one that ended last first.
+func compareFinished(a, b RemediationRow) int {
+	ta, tb := a.Created, b.Created
+	if a.Completed != nil {
+		ta = *a.Completed
+	}
+	if b.Completed != nil {
+		tb = *b.Completed
+	}
+	return cmp.Or(tb.Compare(ta), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Namespace, b.Namespace))
+}
+
 // CheckRow is one check in a list.
 type CheckRow struct {
 	Name          string     `json:"name"`
@@ -161,6 +184,11 @@ type CheckRow struct {
 	Mode          string     `json:"mode"`
 	// Nodes sums up a check that the node agents run.
 	Nodes *NodeSummary `json:"nodes,omitempty"`
+}
+
+// failing reports whether the check gives no answer, or cannot run.
+func (r CheckRow) failing() bool {
+	return r.LastResult == string(kv1.CheckError) || (r.Ready != nil && r.Ready.Status == "False")
 }
 
 func dur(d metav1.Duration) string {
@@ -237,6 +265,11 @@ type RunbookRow struct {
 	// RunsOn is who runs the steps: controller, agent or both.
 	RunsOn []string `json:"runsOn"`
 	Next   Next     `json:"next"`
+}
+
+// failing reports whether the runbook cannot run, or not for some target.
+func (r RunbookRow) failing() bool {
+	return r.OpenBreakers > 0 || (r.Ready != nil && r.Ready.Status == "False")
 }
 
 // RunbookRow builds the row of a runbook.

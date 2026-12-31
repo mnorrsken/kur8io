@@ -26,8 +26,9 @@ type Backend interface {
 	Synced() bool
 	Installed() bool
 	Events(ctx context.Context, uid string) ([]model.Event, error)
-	// ApprovedBy says who set a remediation's approval; nil when unknown.
-	ApprovedBy(ctx context.Context, name string) (*model.ApprovedBy, error)
+	// ApprovedBy says who set a remediation's approval; nil when unknown. The
+	// namespace is empty in the cluster version.
+	ApprovedBy(ctx context.Context, namespace, name string) (*model.ApprovedBy, error)
 	// Schema returns the OpenAPI schema of a resource's spec.
 	Schema(ctx context.Context, resource string) (json.RawMessage, error)
 }
@@ -43,6 +44,8 @@ type Server struct {
 	token    func(*http.Request) (string, error)
 	approver Approver
 	editor   Editor
+	// tenants is set for Kuratio Workloads: what each user may see.
+	tenants *tenants
 }
 
 // New returns an API server. fixture says the data is made up, so the UI
@@ -51,7 +54,7 @@ func New(idx *model.Index, backend Backend, hub *Hub, fixture bool) *Server {
 	return &Server{idx: idx, backend: backend, hub: hub, fixture: fixture}
 }
 
-// Register adds the API routes to mux.
+// Register adds the API routes to mux. Call it after EnableTenants.
 func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	mux.HandleFunc("GET /readyz", s.readyz)
@@ -59,17 +62,29 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/stream", s.hub.ServeHTTP)
 	mux.HandleFunc("GET /api/v1/overview", s.overview)
 	mux.HandleFunc("GET /api/v1/incidents", s.incidents)
-	mux.HandleFunc("GET /api/v1/incidents/{name}", s.incident)
-	mux.HandleFunc("GET /api/v1/groups", s.groups)
-	mux.HandleFunc("GET /api/v1/groups/{name}", s.group)
 	mux.HandleFunc("GET /api/v1/remediations", s.remediations)
-	mux.HandleFunc("GET /api/v1/remediations/{name}", s.remediation)
-	mux.HandleFunc("GET /api/v1/nodes", s.nodes)
-	mux.HandleFunc("GET /api/v1/nodes/{name}", s.node)
 	mux.HandleFunc("GET /api/v1/checks", s.checks)
 	mux.HandleFunc("GET /api/v1/checks/{name}", s.check)
 	mux.HandleFunc("GET /api/v1/runbooks", s.runbooks)
 	mux.HandleFunc("GET /api/v1/runbooks/{name}", s.runbook)
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
+		writeError(w, http.StatusNotFound, "not found")
+	})
+	if s.tenants != nil {
+		const object = "/api/v1/ns/{namespace}/"
+		mux.HandleFunc("GET "+object+"incidents/{name}", s.incident)
+		mux.HandleFunc("GET "+object+"remediations/{name}", s.remediation)
+		mux.HandleFunc("GET "+object+"policies/{name}", s.policy)
+		mux.HandleFunc("GET "+auth.TokenPath+"ns/{namespace}/remediations/{name}/approval", s.approval)
+		mux.HandleFunc("POST "+auth.TokenPath+"ns/{namespace}/remediations/{name}/approval", s.approve)
+		return
+	}
+	mux.HandleFunc("GET /api/v1/incidents/{name}", s.incident)
+	mux.HandleFunc("GET /api/v1/groups", s.groups)
+	mux.HandleFunc("GET /api/v1/groups/{name}", s.group)
+	mux.HandleFunc("GET /api/v1/remediations/{name}", s.remediation)
+	mux.HandleFunc("GET /api/v1/nodes", s.nodes)
+	mux.HandleFunc("GET /api/v1/nodes/{name}", s.node)
 	mux.HandleFunc("GET /api/v1/policies/{name}", s.policy)
 	mux.HandleFunc("GET /api/v1/catalog", s.catalog)
 	mux.HandleFunc("GET /api/v1/schemas/{resource}", s.schema)
@@ -79,9 +94,6 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+auth.TokenPath+"remediations/{name}/approval", s.approve)
 	mux.HandleFunc("GET "+auth.TokenPath+"edit/{resource}/{name}", s.editable)
 	mux.HandleFunc("POST "+auth.TokenPath+"edit/{resource}/{name}", s.edit)
-	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
-		writeError(w, http.StatusNotFound, "not found")
-	})
 }
 
 func (s *Server) readyz(w http.ResponseWriter, _ *http.Request) {
@@ -93,20 +105,53 @@ func (s *Server) readyz(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) version(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, map[string]any{"version": version.Version, "commit": version.Commit, "fixture": s.fixture, "editing": s.editor != nil})
+	writeJSON(w, map[string]any{"version": version.Version, "commit": version.Commit, "fixture": s.fixture, "editing": s.editor != nil, "workloads": s.tenants != nil})
 }
 
-func (s *Server) overview(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, struct {
+func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
+	out := struct {
 		*model.Overview
 		Synced    bool `json:"synced"`
 		Installed bool `json:"installed"`
-	}{s.idx.Snapshot().Overview(), s.backend.Synced(), s.backend.Installed()})
+		// AllNamespaces are those the user may see, in Kuratio Workloads: what a
+		// filter can choose from.
+		AllNamespaces []string `json:"allNamespaces,omitempty"`
+	}{Synced: s.backend.Synced(), Installed: s.backend.Installed()}
+	if s.tenants == nil {
+		out.Overview = s.idx.Snapshot().Overview()
+	} else {
+		all, ok := s.visible(w, r)
+		if !ok {
+			return
+		}
+		for _, t := range all {
+			out.AllNamespaces = append(out.AllNamespaces, t.Namespace)
+		}
+		out.Overview = model.JoinOverviews(s.idx.Snapshot(), chosen(all, r))
+	}
+	writeJSON(w, out)
 }
 
-func (s *Server) incidents(w http.ResponseWriter, _ *http.Request) {
-	snap := s.idx.Snapshot()
-	writeJSON(w, model.Rows(snap.Incidents, snap.IncidentRow, func(a, b model.IncidentRow) int {
+// rows are those of one kind in every snapshot, sorted.
+func rows[T, R any](snaps []*model.Snapshot, objects func(*model.Snapshot) map[string]*model.Object[T],
+	row func(*model.Snapshot, *model.Object[T]) R, compare func(a, b R) int) []R {
+	out := []R{}
+	for _, snap := range snaps {
+		for _, o := range objects(snap) {
+			out = append(out, row(snap, o))
+		}
+	}
+	slices.SortFunc(out, compare)
+	return out
+}
+
+func (s *Server) incidents(w http.ResponseWriter, r *http.Request) {
+	snaps, ok := s.snapshots(w, r)
+	if !ok {
+		return
+	}
+	objects := func(s *model.Snapshot) map[string]*model.Object[kv1.Incident] { return s.Incidents }
+	writeJSON(w, rows(snaps, objects, (*model.Snapshot).IncidentRow, func(a, b model.IncidentRow) int {
 		// Open first, the most severe on top; the resolved ones newest first.
 		ao, bo := a.Phase != string(kv1.IncidentResolved), b.Phase != string(kv1.IncidentResolved)
 		if ao != bo {
@@ -118,7 +163,7 @@ func (s *Server) incidents(w http.ResponseWriter, _ *http.Request) {
 		if ao {
 			return model.CompareUrgent(a, b)
 		}
-		return cmp.Or(b.Created.Compare(a.Created), cmp.Compare(a.Name, b.Name))
+		return cmp.Or(b.Created.Compare(a.Created), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Namespace, b.Namespace))
 	}))
 }
 
@@ -134,7 +179,7 @@ func (s *Server) group(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "group not found")
 		return
 	}
-	d := s.detail(r, o.Raw, string(o.Typed.UID), "")
+	d := s.detail(r, snap, o.Raw, string(o.Typed.UID), "")
 	row := snap.GroupRow(o)
 	d.Group, d.Members = &row, snap.GroupMembers(&o.Typed)
 	writeJSON(w, d)
@@ -153,7 +198,7 @@ func (s *Server) node(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no report of this node")
 		return
 	}
-	d := s.detail(r, o.Raw, string(o.Typed.UID), "")
+	d := s.detail(r, snap, o.Raw, string(o.Typed.UID), "")
 	row := snap.NodeRow(o)
 	d.Node, d.Results, d.Maintenance = &row, snap.NodeResults(name, ""), snap.Maintenance(name)
 	for _, inc := range snap.IncidentsWhere(func(i *kv1.Incident) bool { return i.Spec.NodeName == name && model.Open(i) }) {
@@ -162,23 +207,41 @@ func (s *Server) node(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, d)
 }
 
-func (s *Server) remediations(w http.ResponseWriter, _ *http.Request) {
-	snap := s.idx.Snapshot()
-	writeJSON(w, model.Rows(snap.Remediations, snap.RemediationRow, func(a, b model.RemediationRow) int {
-		return cmp.Or(b.Created.Compare(a.Created), cmp.Compare(a.Name, b.Name))
-	}))
+func (s *Server) remediations(w http.ResponseWriter, r *http.Request) {
+	snaps, ok := s.snapshots(w, r)
+	if !ok {
+		return
+	}
+	objects := func(s *model.Snapshot) map[string]*model.Object[kv1.Remediation] { return s.Remediations }
+	writeJSON(w, rows(snaps, objects, (*model.Snapshot).RemediationRow, model.CompareNewest))
 }
 
-func (s *Server) checks(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) checks(w http.ResponseWriter, r *http.Request) {
 	snap := s.idx.Snapshot()
-	writeJSON(w, model.Rows(snap.Checks, snap.CheckRow, func(a, b model.CheckRow) int {
+	row := snap.CheckRow
+	if s.tenants != nil {
+		teams, ok := s.snapshots(w, r)
+		if !ok {
+			return
+		}
+		row = func(o *model.Object[kv1.Check]) model.CheckRow { return model.JoinCheck(snap, teams, o) }
+	}
+	writeJSON(w, model.Rows(snap.Checks, row, func(a, b model.CheckRow) int {
 		return cmp.Or(cmp.Compare(a.Domain, b.Domain), cmp.Compare(a.Name, b.Name))
 	}))
 }
 
-func (s *Server) runbooks(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) runbooks(w http.ResponseWriter, r *http.Request) {
 	snap := s.idx.Snapshot()
-	writeJSON(w, model.Rows(snap.Runbooks, snap.RunbookRow, func(a, b model.RunbookRow) int {
+	row := snap.RunbookRow
+	if s.tenants != nil {
+		teams, ok := s.snapshots(w, r)
+		if !ok {
+			return
+		}
+		row = func(o *model.Object[kv1.Runbook]) model.RunbookRow { return model.JoinRunbook(snap, teams, o) }
+	}
+	writeJSON(w, model.Rows(snap.Runbooks, row, func(a, b model.RunbookRow) int {
 		return cmp.Or(cmp.Compare(a.Domain, b.Domain), cmp.Compare(a.Name, b.Name))
 	}))
 }
@@ -214,20 +277,26 @@ type Detail struct {
 	// all nodes.
 	Node    *model.NodeRow     `json:"node,omitempty"`
 	Results []model.NodeResult `json:"results,omitempty"`
+
+	// Namespaces says what a shared rule does in each namespace that the user
+	// may see, in Kuratio Workloads. Domains are the modes in force in the
+	// namespace of a Policy.
+	Namespaces []model.RuleInNamespace `json:"namespaces,omitempty"`
+	Domains    []model.DomainRow       `json:"domains,omitempty"`
 }
 
-func (s *Server) detail(r *http.Request, raw map[string]any, uid, domain string) Detail {
-	d := Detail{Object: raw, Events: []model.Event{}, Paused: s.idx.Snapshot().Paused()}
+func (s *Server) detail(r *http.Request, snap *model.Snapshot, raw map[string]any, uid, domain string) Detail {
+	d := Detail{Object: raw, Events: []model.Event{}, Paused: snap.Paused()}
 	if text, err := edit.YAML(raw); err == nil {
 		d.YAML = text
 	}
 	if domain != "" {
-		d.Mode, d.ModeSource = s.idx.Snapshot().Mode(domain)
+		d.Mode, d.ModeSource = snap.Mode(domain)
 	}
 	if uid != "" {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		ev, err := s.backend.Events(ctx, uid)
+		ev, err := s.events(ctx, r, snap, uid)
 		if err != nil {
 			slog.Debug("listing events", "uid", uid, "err", err)
 			d.EventsError = err.Error()
@@ -239,14 +308,17 @@ func (s *Server) detail(r *http.Request, raw map[string]any, uid, domain string)
 }
 
 func (s *Server) incident(w http.ResponseWriter, r *http.Request) {
-	snap := s.idx.Snapshot()
+	snap, ok := s.snapshot(w, r)
+	if !ok {
+		return
+	}
 	o, ok := snap.Incidents[r.PathValue("name")]
 	if !ok {
 		writeError(w, http.StatusNotFound, "incident not found")
 		return
 	}
 	inc := &o.Typed
-	d := s.detail(r, o.Raw, string(inc.UID), string(inc.Spec.Domain))
+	d := s.detail(r, snap, o.Raw, string(inc.UID), string(inc.Spec.Domain))
 	d.Maintenance = snap.Maintenance(inc.Spec.NodeName)
 	d.Group = snap.GroupOf(o)
 	if c, ok := snap.Checks[inc.Spec.CheckRef]; ok {
@@ -271,7 +343,10 @@ func (s *Server) incident(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) remediation(w http.ResponseWriter, r *http.Request) {
-	snap := s.idx.Snapshot()
+	snap, ok := s.snapshot(w, r)
+	if !ok {
+		return
+	}
 	o, ok := snap.Remediations[r.PathValue("name")]
 	if !ok {
 		writeError(w, http.StatusNotFound, "remediation not found")
@@ -287,7 +362,7 @@ func (s *Server) remediation(w http.ResponseWriter, r *http.Request) {
 	case hasIncident:
 		domain = string(inc.Typed.Spec.Domain)
 	}
-	out := RemediationDetail{Detail: s.detail(r, o.Raw, string(rem.UID), domain), Blocked: snap.RemediationRow(o).Blocked}
+	out := RemediationDetail{Detail: s.detail(r, snap, o.Raw, string(rem.UID), domain), Blocked: snap.RemediationRow(o).Blocked}
 	if hasRunbook {
 		row := snap.RunbookRow(rb)
 		out.Runbook = &row
@@ -307,7 +382,7 @@ func (s *Server) remediation(w http.ResponseWriter, r *http.Request) {
 	if rem.Spec.Approval != "" {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		by, err := s.backend.ApprovedBy(ctx, rem.Name)
+		by, err := s.backend.ApprovedBy(ctx, rem.Namespace, rem.Name)
 		if err != nil {
 			slog.Debug("reading who approved", "remediation", rem.Name, "err", err)
 		}
@@ -338,8 +413,12 @@ func (s *Server) check(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "check not found")
 		return
 	}
+	if s.tenants != nil {
+		s.sharedCheck(w, r, snap, o)
+		return
+	}
 	c := &o.Typed
-	d := s.detail(r, o.Raw, string(c.UID), string(c.Spec.Domain))
+	d := s.detail(r, snap, o.Raw, string(c.UID), string(c.Spec.Domain))
 	row := snap.CheckRow(o)
 	d.Check, d.Results = &row, snap.NodeResults("", c.Name)
 	for _, rb := range snap.RunbooksFor(c.Name) {
@@ -358,8 +437,12 @@ func (s *Server) runbook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "runbook not found")
 		return
 	}
+	if s.tenants != nil {
+		s.sharedRunbook(w, r, snap, o)
+		return
+	}
 	rb := &o.Typed
-	d := s.detail(r, o.Raw, string(rb.UID), string(rb.Spec.Domain))
+	d := s.detail(r, snap, o.Raw, string(rb.UID), string(rb.Spec.Domain))
 	row := snap.RunbookRow(o)
 	d.Runbook = &row
 	for _, name := range rb.Spec.Diagnosis.Checks {
@@ -377,24 +460,25 @@ func (s *Server) runbook(w http.ResponseWriter, r *http.Request) {
 			d.Remediations = append(d.Remediations, snap.RemediationRow(rem))
 		}
 	}
-	sortNewest(d.Remediations)
+	slices.SortFunc(d.Remediations, model.CompareNewest)
 	writeJSON(w, d)
 }
 
-func sortNewest(rows []model.RemediationRow) {
-	slices.SortFunc(rows, func(a, b model.RemediationRow) int {
-		return cmp.Or(b.Created.Compare(a.Created), cmp.Compare(a.Name, b.Name))
-	})
-}
-
 func (s *Server) policy(w http.ResponseWriter, r *http.Request) {
-	snap := s.idx.Snapshot()
+	snap, ok := s.snapshot(w, r)
+	if !ok {
+		return
+	}
 	o, ok := snap.Policies[r.PathValue("name")]
 	if !ok {
 		writeError(w, http.StatusNotFound, "policy not found")
 		return
 	}
-	writeJSON(w, s.detail(r, o.Raw, string(o.Typed.UID), ""))
+	d := s.detail(r, snap, o.Raw, string(o.Typed.UID), "")
+	if s.tenants != nil {
+		d.Domains = snap.DomainModes()
+	}
+	writeJSON(w, d)
 }
 
 func (s *Server) catalog(w http.ResponseWriter, _ *http.Request) {
@@ -410,7 +494,11 @@ func writeJSON(w http.ResponseWriter, v any) {
 }
 
 func writeError(w http.ResponseWriter, code int, msg string) {
+	writeStatus(w, code, map[string]any{"error": msg})
+}
+
+func writeStatus(w http.ResponseWriter, code int, body map[string]any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	_ = json.NewEncoder(w).Encode(body)
 }

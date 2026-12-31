@@ -1,7 +1,9 @@
 <script lang="ts">
 	import Pill from './Pill.svelte';
 	import Time from './Time.svelte';
+	import { app } from '../app.svelte';
 	import { href, targetText } from '../format';
+	import { rowKey } from '../namespace';
 	import { finished, tone } from '../status';
 	import type { IncidentRow } from '../types';
 
@@ -13,28 +15,29 @@
 		<table class="table">
 			<thead>
 				<tr>
-					<th>Incident</th><th>Severity</th><th>Phase</th><th class="col-lg">Fault</th><th class="col-md">Domain</th><th>Target</th><th class="col-lg">Node</th><th class="col-md">Runbook</th><th
+					<th>Incident</th>{#if app.workloads}<th>Namespace</th>{/if}<th>Severity</th><th>Phase</th><th class="col-lg">Fault</th>{#if !app.workloads}<th class="col-md">Domain</th>{/if}<th>Target</th>{#if !app.workloads}<th class="col-lg">Node</th>{/if}<th class="col-md">Runbook</th><th
 						>Remediation</th
 					><th>First seen</th>
 				</tr>
 			</thead>
 			<tbody>
-				{#each rows as r (r.name)}
+				{#each rows as r (rowKey(r))}
 					<tr class={{ done: finished(r.phase) }}>
-						<td><a class="link mono" href={href('incidents', r.name)}>{r.name}</a></td>
+						<td><a class="link mono" href={href('incidents', r.name, r.namespace)}>{r.name}</a></td>
+						{#if app.workloads}<td class="mono">{r.namespace}</td>{/if}
 						<td>{#if r.severity}<Pill tone={tone('severity', r.severity)} text={r.severity} />{/if}</td>
 						<td>
 							<Pill tone={tone('incident', r.phase)} text={r.phase || 'New'} />
 							{#if r.undiagnosedReason}<span class="muted"> {r.undiagnosedReason}</span>{/if}
 						</td>
 						<td class="col-lg">{r.faultPresent ? 'present' : 'gone'}</td>
-						<td class="col-md">{r.domain}</td>
+						{#if !app.workloads}<td class="col-md">{r.domain}</td>{/if}
 						<td class="target">{targetText(r.target)}</td>
-						<td class="mono col-lg">{r.node ?? ''}</td>
+						{#if !app.workloads}<td class="mono col-lg">{r.node ?? ''}</td>{/if}
 						<td class="col-md">{#if r.runbook}<a class="link mono" href={href('runbooks', r.runbook)}>{r.runbook}</a>{/if}</td>
 						<td>
 							{#if r.remediation}
-								<a class="link" href={href('remediations', r.remediation)}>
+								<a class="link" href={href('remediations', r.remediation, r.namespace)}>
 									<Pill tone={tone('remediation', r.remediationPhase)} text={r.remediationPhase || 'open'} />
 								</a>
 							{/if}

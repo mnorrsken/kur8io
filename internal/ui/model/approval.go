@@ -2,6 +2,13 @@ package model
 
 import "time"
 
+// Ask is something a user wants to do to an object.
+type Ask struct {
+	Verb, Resource string
+	// Namespace is empty for the cluster version's objects.
+	Namespace, Name string
+}
+
 // Access is what the API server says about a user and one object.
 type Access struct {
 	// User is the name Kubernetes knows them by.
@@ -11,7 +18,9 @@ type Access struct {
 
 // Decision is a human's answer to one remediation.
 type Decision struct {
-	Name string
+	// Namespace is empty for the cluster version's objects.
+	Namespace string
+	Name      string
 	// UID of the remediation the human saw.
 	UID string
 	// Approval is Approved or Rejected.
