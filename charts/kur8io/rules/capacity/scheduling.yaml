@@ -162,7 +162,8 @@ spec:
       expression: >-
         has(object.spec.selector) && has(object.spec.selector.matchLabels) ? object.spec.selector.matchLabels : {}
     # The budgets that select all the pods of this one. Of two that overlap
-    # the narrower one is reported, or the last by name.
+    # the narrower one is reported, or the last by name. When a pod
+    # changes, Kubernetes updates only one of them: the other can say 0 pods.
     - name: overlaps
       expression: >-
         has(object.spec.selector) && !has(object.spec.selector.matchExpressions) ?
@@ -173,7 +174,8 @@ spec:
         (size(labels) < size(variables.labels) || o.metadata.name < object.metadata.name))) : []
   faultWhen: >-
     size(variables.syncFailed) > 0 ||
-    (has(object.status.expectedPods) && object.status.expectedPods > 0 && size(variables.overlaps) > 0)
+    (size(variables.overlaps) > 0 && (variables.overlaps + [object]).exists(b,
+    has(b.status) && has(b.status.expectedPods) && b.status.expectedPods > 0))
   evidence:
     - name: cannot-count
       expression: variables.syncFailed.map(c, c.message).join('')

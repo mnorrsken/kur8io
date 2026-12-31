@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- **`capacity-pdb-broken` missed some budgets that cover the same pods** — when a pod changes, Kubernetes updates the numbers of only one of them. When the other one still said 0 pods, the check could stay silent. It now looks at the numbers of all of them.
+
 ## [0.23.0] - 2026-12-31
 
 > **[Apply the CRDs](README.md#upgrade) before the upgrade**: a `Check` and a `Runbook` have the new field `spec.description`. With the old CRDs, Helm 4 stops with `field not declared in schema`. Helm 3 goes on, but the rules then have no description, also after a later upgrade. If that happened: apply the CRDs, go back with `helm rollback`, and upgrade again.

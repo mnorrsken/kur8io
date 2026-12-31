@@ -61,7 +61,8 @@ go, whatever its numbers say:
   `maxUnavailable` or a percentage on pods whose owner has no scale, such as a DaemonSet.
   Use `minAvailable` with a number, or delete the budget: a drain leaves DaemonSets alone.
 - Another budget covers the same pods, for example one from a chart and one of your own.
-  The API server then refuses every eviction. Keep one.
+  The API server then refuses every eviction. Keep one. When a pod changes,
+  Kubernetes updates the numbers of only one of them, so the other can say 0 pods.
 
 Two budgets are compared by their `matchLabels` only. While a node is cordoned,
 [`node-drain-blocked`](../node/README.md#cordoned-nodes) finds every pod that cannot go,

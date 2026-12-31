@@ -114,6 +114,7 @@ var _ = Describe("The rules for drains, volumes and stored objects", func() {
 			"all wants 2 healthy, has 2"),
 	)
 
+	uncounted := strings.Replace(budget("web", selWeb, 0, 0, 0), `"expectedPods":2`, `"expectedPods":0`, 1)
 	DescribeTable("see budgets that cannot work",
 		func(b string, others []string, want string) {
 			got := see("capacity-pdb-broken", engine.KindCheckKubernetes, object(b,
@@ -131,6 +132,8 @@ var _ = Describe("The rules for drains, volumes and stored objects", func() {
 		Entry("the narrower one", budget("a", `{"selector":{"matchLabels":`+web+`}}`, 1, 2, 1), []string{budget("web", selWeb, 1, 2, 1)}, "web"),
 		Entry("not the wider one", budget("web", selWeb, 1, 2, 1), []string{budget("a", `{"selector":{"matchLabels":`+web+`}}`, 1, 2, 1)}, ""),
 		Entry("other pods", budget("web", selWeb, 1, 2, 1), []string{budget("a", `{"selector":{"matchLabels":{"app":"db"}}}`, 1, 2, 1)}, ""),
+		Entry("the same selector: Kubernetes counted for the other one only", uncounted, []string{budget("a", selWeb, 1, 2, 1)}, "a"),
+		Entry("the same selector: no pods at all", uncounted, []string{strings.Replace(uncounted, `"web"`, `"a"`, 2)}, ""),
 		Entry("expressions are not compared", budget("web", selWeb, 1, 2, 1), []string{budget("a", selFront, 1, 2, 1)}, ""),
 		Entry("the API server cannot count the pods", `{"metadata":{"name":"b","namespace":"shop","uid":"b"},"spec":`+selFront+`,"status":{`+
 			`"disruptionsAllowed":0,"expectedPods":0,"conditions":[{"type":"DisruptionAllowed","status":"False","reason":"SyncFailed",`+
