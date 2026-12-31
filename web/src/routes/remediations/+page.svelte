@@ -4,6 +4,7 @@
 	import Loading from '#lib/components/Loading.svelte';
 	import RemediationTable from '#lib/components/RemediationTable.svelte';
 	import { api } from '#lib/api.ts';
+	import { app } from '#lib/app.svelte.ts';
 	import { Fetcher } from '#lib/fetcher.svelte.ts';
 	import { applyFilters, type Facet } from '#lib/filter.ts';
 	import { targetText } from '#lib/format.ts';
@@ -16,10 +17,11 @@
 		f.run(() => api<RemediationRow[]>('remediations'), 'remediations');
 	});
 	const facets: Facet<RemediationRow>[] = [
+		...(app.workloads ? [{ key: 'namespace', label: 'Namespace', get: (r: RemediationRow) => r.namespace, multi: true }] : []),
 		{ key: 'phase', label: 'Phase', get: (r) => r.phase },
 		{ key: 'risk', label: 'Risk', get: (r) => r.risk },
 		{ key: 'domain', label: 'Domain', get: (r) => r.domain },
-		{ key: 'node', label: 'Node', get: (r) => r.node }
+		...(app.workloads ? [] : [{ key: 'node', label: 'Node', get: (r: RemediationRow) => r.node }])
 	];
 	const rows = $derived(
 		applyFilters(f.data ?? [], page.url.searchParams, facets, (r) => [

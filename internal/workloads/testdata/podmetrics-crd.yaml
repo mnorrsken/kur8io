@@ -1,0 +1,20 @@
+# PodMetrics of the metrics API, as much of it as the tests need. A real
+# cluster has it from metrics-server, as an aggregated API.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: pods.metrics.k8s.io
+  annotations:
+    api-approved.kubernetes.io: "unapproved, only for tests"
+spec:
+  group: metrics.k8s.io
+  names: {kind: PodMetrics, listKind: PodMetricsList, plural: pods, singular: podmetrics}
+  scope: Namespaced
+  versions:
+    - name: v1beta1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          x-kubernetes-preserve-unknown-fields: true

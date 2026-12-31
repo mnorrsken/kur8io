@@ -1,0 +1,169 @@
+{{- $full := include "kur8io-workloads.fullname" . }}
+{{- $labels := include "kur8io-workloads.labels" (list . "controller") }}
+{{- $group := "workloads.kur8io.nlforge.se" }}
+{{- range $r := .Values.extraReadRules }}
+{{- range $r.resources }}
+{{- if has (. | splitList "/" | first) (list "secrets" "*") }}
+{{- fail "extraReadRules: Kuratio must not read Secrets" }}
+{{- end }}
+{{- end }}
+{{- end }}
+# What the controller may in all namespaces: read what the checks look at, and
+# write its own objects. No Secrets, no ConfigMaps, and no repair: a team gives
+# that right in its namespace, with a RoleBinding to {{ $full }}-repair.
+# internal/workloads/chart_test.go checks this list.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: [{{ $group }}]
+    resources: [policies]
+    verbs: [get, list, watch]
+  - apiGroups: [{{ $group }}]
+    resources: [incidents, remediations]
+    verbs: [get, list, watch, create, delete]
+  - apiGroups: [{{ $group }}]
+    resources: [policies/status, incidents/status, remediations/status]
+    verbs: [get, update, patch]
+  # A Remediation belongs to its Incident.
+  - apiGroups: [{{ $group }}]
+    resources: [incidents/finalizers]
+    verbs: [update]
+  - apiGroups: [events.k8s.io]
+    resources: [events]
+    verbs: [create, patch]
+  - apiGroups: [""]
+    resources: [namespaces, pods, events, services, persistentvolumeclaims, resourcequotas, limitranges]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets, statefulsets, daemonsets]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, list, watch]
+  # What the pods use. The metrics API has no watch.
+  - apiGroups: [metrics.k8s.io]
+    resources: [pods]
+    verbs: [get, list]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, list, watch]
+  - apiGroups: [route.openshift.io]
+    resources: [routes]
+    verbs: [get, list, watch]
+  {{- range .Values.extraReadRules }}
+  - apiGroups: {{ toJson .apiGroups }}
+    resources: {{ toJson .resources }}
+    verbs: [get, list, watch]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $full }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kur8io-workloads.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# Its own namespace: the shared rules, the leader election, and the Secret that
+# the platform's Policy names for notices.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: [{{ $group }}]
+    resources: [checks, runbooks]
+    verbs: [get, list, watch]
+  - apiGroups: [{{ $group }}]
+    resources: [checks/status, runbooks/status]
+    verbs: [get, update, patch]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, list, watch, create, update, patch]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $full }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kur8io-workloads.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- if .Values.metrics.enabled }}
+---
+# The metrics endpoint checks each scraper's token with a TokenReview and its
+# right to GET /metrics with a SubjectAccessReview.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $full }}-metrics-auth
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: [authentication.k8s.io]
+    resources: [tokenreviews]
+    verbs: [create]
+  - apiGroups: [authorization.k8s.io]
+    resources: [subjectaccessreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $full }}-metrics-auth
+  labels:
+    {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $full }}-metrics-auth
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kur8io-workloads.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# Bind a scraper's service account to this role to let it read /metrics.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $full }}-metrics-reader
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  - nonResourceURLs: ["/metrics"]
+    verbs: [get]
+{{- end }}

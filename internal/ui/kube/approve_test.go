@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	authorizationv1 "k8s.io/api/authorization/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/rest"
 
@@ -62,7 +63,7 @@ func TestApproveActsAsTheUser(t *testing.T) {
 	a := NewAsUser(&rest.Config{Host: srv.URL, BearerToken: "own-token", BearerTokenFile: "/nope", Username: "own", Password: "own",
 		ContentType: "application/json"})
 	ctx := context.Background()
-	acc, err := a.Access(ctx, "user-token", "patch", model.Remediations, "rem-1")
+	acc, err := a.Access(ctx, "user-token", model.Ask{Verb: "patch", Resource: model.Remediations, Name: "rem-1"})
 	if err != nil || acc != (model.Access{User: "jane", Allowed: true}) {
 		t.Errorf("Access = %+v, %v", acc, err)
 	}
@@ -86,7 +87,7 @@ func TestApproveActsAsTheUser(t *testing.T) {
 	if err := a.Approve(ctx, "", d); err == nil || patch != "" {
 		t.Errorf("no token: err %v, patch %q", err, patch)
 	}
-	if _, err := a.Access(ctx, "", "patch", model.Remediations, "rem-1"); err == nil {
+	if _, err := a.Access(ctx, "", model.Ask{Verb: "patch", Resource: model.Remediations, Name: "rem-1"}); err == nil {
 		t.Error("no token: Access gave no error")
 	}
 }
@@ -123,5 +124,66 @@ func TestApprovalSetBy(t *testing.T) {
 	}
 	if by := ApprovalSetBy(map[string]any{}); by != nil {
 		t.Errorf("no metadata: %+v", by)
+	}
+}
+
+// TestWorkloads checks what Kuratio Workloads asks the API server: always as the
+// user, and always about the namespace.
+func TestWorkloads(t *testing.T) {
+	var asked []string
+	var patched string
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /apis/authorization.k8s.io/v1/selfsubjectaccessreviews", func(w http.ResponseWriter, r *http.Request) {
+		var in authorizationv1.SelfSubjectAccessReview
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		a := in.Spec.ResourceAttributes
+		asked = append(asked, a.Verb+" "+a.Group+"/"+a.Resource+" in "+a.Namespace)
+		w.Header().Set("Content-Type", "application/json")
+		in.Kind, in.APIVersion = "SelfSubjectAccessReview", "authorization.k8s.io/v1"
+		in.Status.Allowed = a.Namespace == "shop" || a.Namespace == "half" && a.Resource == "incidents"
+		_ = json.NewEncoder(w).Encode(in)
+	})
+	mux.HandleFunc("PATCH /apis/"+WorkloadsGroup+"/v1alpha1/namespaces/shop/remediations/rem-1", func(w http.ResponseWriter, r *http.Request) {
+		patched = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"kind":"Remediation","apiVersion":"`+WorkloadsGroup+`/v1alpha1","metadata":{"name":"rem-1"}}`)
+	})
+	mux.HandleFunc("GET /api/v1/namespaces/shop/events", func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("fieldSelector"); got != "involvedObject.uid=u-1" {
+			t.Errorf("events with %q", got)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"kind":"EventList","apiVersion":"v1","items":[{"reason":"X"}]}`)
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer user-token" {
+			t.Errorf("%s %s: Authorization %q", r.Method, r.URL.Path, got)
+		}
+		mux.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	a := NewAsUserOfWorkloads(&rest.Config{Host: srv.URL, BearerToken: "own-token", ContentType: "application/json"})
+	ctx := context.Background()
+
+	for ns, want := range map[string]struct {
+		may bool
+		// The rights to all three kinds are asked, until one is missing.
+		questions int
+	}{"shop": {true, 3}, "half": {false, 2}, "other": {false, 1}, "": {false, 1}} {
+		asked = nil
+		if may, err := a.MayRead(ctx, "user-token", ns); err != nil || may != want.may || len(asked) != want.questions ||
+			asked[0] != "list "+WorkloadsGroup+"/incidents in "+ns {
+			t.Errorf("MayRead(%q) = %v, %v after %q", ns, may, err, asked)
+		}
+	}
+	d := model.Decision{Namespace: "shop", Name: "rem-1", UID: "u-1", Approval: "Approved", User: "anna"}
+	if err := a.Approve(ctx, "user-token", d); err != nil || patched == "" {
+		t.Errorf("Approve: %v, patched %q", err, patched)
+	}
+	if ev, err := a.EventsAs(ctx, "user-token", "shop", "u-1"); err != nil || len(ev) != 1 {
+		t.Errorf("EventsAs = %v, %v", ev, err)
+	}
+	if _, err := a.MayRead(ctx, "", "shop"); err == nil {
+		t.Error("no token: MayRead gave no error")
 	}
 }

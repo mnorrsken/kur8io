@@ -88,6 +88,11 @@ const (
 	ReasonManagedElsewhere Reason = "ManagedElsewhere"
 	ReasonBlastRadius      Reason = "BlastRadius"
 	ReasonQuorum           Reason = "QuorumAtRisk"
+	// The next ones are only for Kuratio Workloads.
+	ReasonOtherNamespace Reason = "OtherNamespace"
+	ReasonNoRight        Reason = "NoRightToRepair"
+	ReasonNamespaceBusy  Reason = "NamespaceBusy"
+	ReasonPlatformLimit  Reason = "PlatformRateLimit"
 )
 
 // Finding is one rule that stopped a remediation.
@@ -145,11 +150,28 @@ type History struct {
 	// ConsecutiveFailures counts failed remediations in a row on this target,
 	// any runbook.
 	ConsecutiveFailures int32
-	// LastFailure is when the last of those failed.
+	// RunbookFailures counts failed remediations in a row on this target by
+	// this runbook. Only for Kuratio Workloads: see Tenant.
+	RunbookFailures int32
+	// LastFailure is when the last of those in ConsecutiveFailures failed.
 	LastFailure time.Time
 	// ActiveNodes are the nodes with a remediation running right now, this
 	// one excluded.
 	ActiveNodes []string
+}
+
+// Tenant is what the gate must know in Kuratio Workloads.
+type Tenant struct {
+	// Namespace of the remediation, the only one it may act in.
+	Namespace string
+	// CanRepair says that a RoleBinding there gives Kuratio the right to.
+	CanRepair bool
+	// Active is another remediation that runs in the namespace now, if any.
+	Active string
+	// PlatformStarts are the start times of the remediations of all namespaces
+	// within the last hour, and PlatformLimit how many there may be.
+	PlatformStarts []time.Time
+	PlatformLimit  int
 }
 
 // Input is everything the gate needs. The caller reads it from the API.
@@ -174,6 +196,10 @@ type Input struct {
 
 	Steps   []StepTarget
 	History History
+
+	// Tenant is set in Kuratio Workloads, where the remediation belongs to a
+	// team's namespace. nil in Kuratio for the cluster.
+	Tenant *Tenant
 
 	// NoAgent is set when Kuratio runs without the node agent: nobody can run
 	// a node-side step, and nobody checks the etcd members.
@@ -208,6 +234,7 @@ var rules = []func(Input) []Finding{
 	checkOwnership,
 	checkBlastRadius,
 	checkEtcdUnknown,
+	checkTenant,
 }
 
 func combine(fs []Finding) Verdict {
@@ -262,7 +289,11 @@ func paused(meta metav1.ObjectMeta) bool {
 func checkPause(in Input) []Finding {
 	var fs []Finding
 	if in.Policy != nil && (in.Policy.Spec.Paused || paused(in.Policy.ObjectMeta)) {
-		fs = append(fs, wait(ReasonPaused, time.Time{}, "the cluster is paused")...)
+		what := "the cluster is"
+		if in.Tenant != nil {
+			what = "repairs are"
+		}
+		fs = append(fs, wait(ReasonPaused, time.Time{}, "%s paused", what)...)
 	}
 	if in.Node != nil && paused(in.Node.ObjectMeta) {
 		fs = append(fs, wait(ReasonPaused, time.Time{}, "node %s is paused", in.Node.Name)...)
@@ -426,20 +457,64 @@ func checkRateLimit(in Input) []Finding {
 	if in.Policy != nil && in.Policy.Spec.RateLimits.MaxActionsPerHour > 0 {
 		limit = int(in.Policy.Spec.RateLimits.MaxActionsPerHour)
 	}
-	hourAgo := in.Now.Add(-time.Hour)
+	n, retry := overLimit(in.History.StartsLastHour, limit, in.Now)
+	if n == 0 {
+		return nil
+	}
+	return wait(ReasonRateLimit, retry, "%d remediations started in the last hour; the limit is %d", n, limit)
+}
+
+// overLimit returns how many of the starts are in the last hour if that is
+// the limit or more, and when there is room again. Else it returns 0.
+func overLimit(starts []time.Time, limit int, now time.Time) (int, time.Time) {
+	hourAgo := now.Add(-time.Hour)
 	var recent []time.Time
-	for _, t := range in.History.StartsLastHour {
+	for _, t := range starts {
 		if t.After(hourAgo) {
 			recent = append(recent, t)
 		}
 	}
 	if len(recent) < limit {
-		return nil
+		return 0, time.Time{}
 	}
 	// The limit frees up when enough of the oldest starts leave the hour.
 	slices.SortFunc(recent, func(a, b time.Time) int { return a.Compare(b) })
-	retry := recent[len(recent)-limit].Add(time.Hour)
-	return wait(ReasonRateLimit, retry, "%d remediations started in the last hour; the limit is %d", len(recent), limit)
+	return len(recent), recent[len(recent)-limit].Add(time.Hour)
+}
+
+// checkTenant holds the rules of Kuratio Workloads: a remediation stays in its
+// own namespace and needs a right that the team gave, one runs at a time in a
+// namespace, and all namespaces together have a limit too. When something that
+// all teams use breaks, such as DNS, every team's pods look sick at once.
+func checkTenant(in Input) []Finding {
+	t := in.Tenant
+	if t == nil {
+		return nil
+	}
+	var fs []Finding
+	if t.Namespace == "" || in.Target.Namespace != t.Namespace {
+		fs = append(fs, refuse(ReasonOtherNamespace, "the target is not in the remediation's own namespace")...)
+	}
+	for _, s := range in.Steps {
+		// The other actions name their own objects, or act on nodes.
+		if s.Action != kur8iov1alpha1.ActionRestartPod {
+			fs = append(fs, refuse(ReasonOtherNamespace, "%s is not an action for workloads", s.Action)...)
+		}
+	}
+	if !t.CanRepair {
+		fs = append(fs, wait(ReasonNoRight, time.Time{},
+			"Kuratio has no right to repair in namespace %s: a RoleBinding is missing", t.Namespace)...)
+	}
+	if t.Active != "" {
+		fs = append(fs, wait(ReasonNamespaceBusy, time.Time{},
+			"remediation %s is still running in this namespace; one at a time", t.Active)...)
+	}
+	// The message has no count: it would tell a team about the others.
+	if n, retry := overLimit(t.PlatformStarts, t.PlatformLimit, in.Now); n > 0 {
+		fs = append(fs, wait(ReasonPlatformLimit, retry,
+			"the platform's limit of remediations per hour, for all namespaces together, is reached")...)
+	}
+	return fs
 }
 
 // changesDesiredState reports whether an action writes to an object's spec.

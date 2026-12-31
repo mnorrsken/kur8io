@@ -44,6 +44,10 @@ Supported distributions: **kubeadm** and **k3s**. CNIs with their own rules:
 **Flannel**, **Cilium** and **OVN-Kubernetes** as OKD runs it (the domains `cni` and
 `networking` only: the others do [not support OKD](docs/cni/ovn-kubernetes.md) yet).
 
+For the teams' own applications there is a program of its own, with a chart of its own:
+[Kuratio Workloads](docs/workloads.md). Its objects are in the teams' namespaces, and Kubernetes
+RBAC decides who sees and repairs what.
+
 ## How it works
 
 ```mermaid

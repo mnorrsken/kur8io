@@ -24,4 +24,8 @@ describe('filters', () => {
 		expect(applyFilters(rows, p, facets, (r) => [r.name]).map((r) => r.name)).toEqual(['c-kubelet']);
 		expect(applyFilters(rows, new URLSearchParams(), facets, (r) => [r.name])).toHaveLength(3);
 	});
+	it('takes several values of one facet', () => {
+		const p = new URLSearchParams('domain=etcd&domain=node&phase=Diagnosed');
+		expect(applyFilters(rows, p, facets, (r) => [r.name]).map((r) => r.name)).toEqual(['b-etcd', 'c-kubelet']);
+	});
 });

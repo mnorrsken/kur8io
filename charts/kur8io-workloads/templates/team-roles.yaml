@@ -1,0 +1,93 @@
+{{- /*
+What people may. The labels add these rights to the roles view, edit and admin
+that Kubernetes and OpenShift have, so whoever has one of them in a namespace
+needs nothing more.
+*/}}
+{{- $full := include "kur8io-workloads.fullname" . }}
+{{- $labels := include "kur8io-workloads.labels" (list . "controller") }}
+{{- $group := "workloads.kur8io.nlforge.se" }}
+# See the incidents and repairs.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $full }}-view
+  labels:
+    {{- $labels | nindent 4 }}
+    rbac.authorization.k8s.io/aggregate-to-view: "true"
+    rbac.authorization.k8s.io/aggregate-to-edit: "true"
+    rbac.authorization.k8s.io/aggregate-to-admin: "true"
+    rbac.authorization.k8s.io/aggregate-to-cluster-reader: "true"
+rules:
+  - apiGroups: [{{ $group }}]
+    resources: [checks, runbooks, incidents, remediations, policies]
+    verbs: [get, list, watch]
+---
+# Approve or reject a repair. Whoever has edit may delete the pods anyway.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $full }}-edit
+  labels:
+    {{- $labels | nindent 4 }}
+    rbac.authorization.k8s.io/aggregate-to-edit: "true"
+    rbac.authorization.k8s.io/aggregate-to-admin: "true"
+rules:
+  - apiGroups: [{{ $group }}]
+    resources: [remediations]
+    verbs: [patch, update]
+---
+# Turn Kuratio on or off in the namespace, and say what it may do there.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $full }}-admin
+  labels:
+    {{- $labels | nindent 4 }}
+    rbac.authorization.k8s.io/aggregate-to-admin: "true"
+rules:
+  - apiGroups: [{{ $group }}]
+    resources: [policies]
+    verbs: [create, update, patch, delete]
+  - apiGroups: [{{ $group }}]
+    resources: [remediations]
+    verbs: [delete]
+---
+# What the controller needs to repair. A team binds it in its own namespace to
+# the ServiceAccount {{ include "kur8io-workloads.serviceAccountName" . }}; nothing here binds it.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $full }}-repair
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [delete]
+---
+# The shared rules, for everybody who is signed in. They name no team.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $full }}-rules
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: [{{ $group }}]
+    resources: [checks, runbooks]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $full }}-rules
+  labels:
+    {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $full }}-rules
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: system:authenticated

@@ -85,6 +85,7 @@ type IncidentReconciler struct {
 	// NoAgent is set when Kuratio runs without the node agent. An incident
 	// whose runbook needs it is then left to a human.
 	NoAgent bool
+	Tenancy Tenancy
 }
 
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=incidents,verbs=get;list;watch;create;delete
@@ -136,9 +137,13 @@ func (r *IncidentReconciler) expire(ctx context.Context, inc *kur8iov1alpha1.Inc
 		!inc.DeletionTimestamp.IsZero() {
 		return ctrl.Result{}, nil
 	}
-	keep, err := incidentRetention(ctx, r.Client)
-	if err != nil || keep <= 0 {
+	policy, err := r.Tenancy.policy(ctx, r.Client, inc.Namespace)
+	if err != nil {
 		return ctrl.Result{}, err
+	}
+	keep := incidentRetention(policy)
+	if keep <= 0 {
+		return ctrl.Result{}, nil
 	}
 	since := lastChange(st)
 	if t := st.LastSeenTime; t != nil && t.After(since) {
@@ -162,15 +167,11 @@ func (r *IncidentReconciler) expire(ctx context.Context, inc *kur8iov1alpha1.Inc
 
 // incidentRetention is how long resolved incidents, and groups of them, are
 // kept; 0 keeps all.
-func incidentRetention(ctx context.Context, c client.Reader) (time.Duration, error) {
-	policy, err := getPolicy(ctx, c)
-	if err != nil {
-		return 0, err
-	}
+func incidentRetention(policy *kur8iov1alpha1.Policy) time.Duration {
 	if policy != nil && policy.Spec.IncidentRetention != nil {
-		return policy.Spec.IncidentRetention.Duration, nil
+		return policy.Spec.IncidentRetention.Duration
 	}
-	return DefaultIncidentRetention, nil
+	return DefaultIncidentRetention
 }
 
 // step computes the next status. It may create a Remediation. It returns when
@@ -228,7 +229,7 @@ func (r *IncidentReconciler) pending(ctx context.Context, inc *kur8iov1alpha1.In
 		return false, nil
 	}
 	var chk kur8iov1alpha1.Check
-	if err := r.Get(ctx, client.ObjectKey{Name: inc.Spec.CheckRef}, &chk); err != nil {
+	if err := r.Get(ctx, r.Tenancy.rule(inc.Spec.CheckRef), &chk); err != nil {
 		if apierrors.IsNotFound(err) {
 			return false, nil
 		}
@@ -269,7 +270,7 @@ func (r *IncidentReconciler) reopen(inc *kur8iov1alpha1.Incident, now time.Time)
 // diagnose matches the incident against the Ready runbooks for its check.
 func (r *IncidentReconciler) diagnose(ctx context.Context, inc *kur8iov1alpha1.Incident, now time.Time) error {
 	var list kur8iov1alpha1.RunbookList
-	if err := r.List(ctx, &list); err != nil {
+	if err := r.List(ctx, &list, r.Tenancy.rules()); err != nil {
 		return fmt.Errorf("listing runbooks: %w", err)
 	}
 	matches, evalErrs, err := r.match(ctx, inc, list.Items, false)
@@ -358,7 +359,7 @@ func (r *IncidentReconciler) escalate(ctx context.Context, inc *kur8iov1alpha1.I
 		name = st.Diagnosis.RunbookRef
 	}
 	var failedRb kur8iov1alpha1.Runbook
-	if err := r.Get(ctx, client.ObjectKey{Name: name}, &failedRb); err != nil {
+	if err := r.Get(ctx, r.Tenancy.rule(name), &failedRb); err != nil {
 		if apierrors.IsNotFound(err) {
 			return false, nil
 		}
@@ -368,7 +369,7 @@ func (r *IncidentReconciler) escalate(ctx context.Context, inc *kur8iov1alpha1.I
 		return false, nil
 	}
 	var list kur8iov1alpha1.RunbookList
-	if err := r.List(ctx, &list); err != nil {
+	if err := r.List(ctx, &list, r.Tenancy.rules()); err != nil {
 		return false, fmt.Errorf("listing runbooks: %w", err)
 	}
 	matches, _, err := r.match(ctx, inc, list.Items, true)
@@ -393,7 +394,7 @@ func (r *IncidentReconciler) escalate(ctx context.Context, inc *kur8iov1alpha1.I
 // for other targets.
 func (r *IncidentReconciler) diagnosisVars(ctx context.Context, inc *kur8iov1alpha1.Incident) (map[string]any, error) {
 	expansion := map[string]any{}
-	if t := inc.Spec.Target; t.Kind == actions.KindPVC {
+	if t := inc.Spec.Target; t.Kind == actions.KindPVC && !r.Tenancy.on() {
 		reader := r.APIReader
 		if reader == nil {
 			reader = r.Client
@@ -406,7 +407,7 @@ func (r *IncidentReconciler) diagnosisVars(ctx context.Context, inc *kur8iov1alp
 		case err != nil:
 			return nil, fmt.Errorf("reading claim %s/%s: %w", t.Namespace, t.Name, err)
 		default:
-			pol, err := getPolicy(ctx, r.Client)
+			pol, err := r.Tenancy.policy(ctx, r.Client, inc.Namespace)
 			if err != nil {
 				return nil, err
 			}
@@ -438,13 +439,13 @@ func (r *IncidentReconciler) remediate(ctx context.Context, inc *kur8iov1alpha1.
 		return nil
 	}
 	var rb kur8iov1alpha1.Runbook
-	if err := r.Get(ctx, client.ObjectKey{Name: st.Diagnosis.RunbookRef}, &rb); err != nil {
+	if err := r.Get(ctx, r.Tenancy.rule(st.Diagnosis.RunbookRef), &rb); err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil
 		}
 		return fmt.Errorf("reading runbook %s: %w", st.Diagnosis.RunbookRef, err)
 	}
-	policy, err := getPolicy(ctx, r.Client)
+	policy, err := r.Tenancy.policy(ctx, r.Client, inc.Namespace)
 	if err != nil {
 		return err
 	}
@@ -470,8 +471,9 @@ func (r *IncidentReconciler) remediate(ctx context.Context, inc *kur8iov1alpha1.
 		return nil
 	}
 	rem := &kur8iov1alpha1.Remediation{
-		Name:   name,
-		Labels: map[string]string{LabelIncident: inc.Name},
+		Namespace: inc.Namespace,
+		Name:      name,
+		Labels:    map[string]string{LabelIncident: inc.Name},
 		Spec: kur8iov1alpha1.RemediationSpec{
 			IncidentRef:       inc.Name,
 			RunbookRef:        rb.Name,
@@ -511,7 +513,7 @@ func remediationName(inc *kur8iov1alpha1.Incident, now time.Time) string {
 func (r *IncidentReconciler) follow(ctx context.Context, inc *kur8iov1alpha1.Incident, now time.Time) (time.Duration, error) {
 	st := &inc.Status
 	var rem kur8iov1alpha1.Remediation
-	if err := r.Get(ctx, client.ObjectKey{Name: st.RemediationRef}, &rem); err != nil {
+	if err := r.Get(ctx, client.ObjectKey{Namespace: inc.Namespace, Name: st.RemediationRef}, &rem); err != nil {
 		if !apierrors.IsNotFound(err) {
 			return 0, fmt.Errorf("reading remediation %s: %w", st.RemediationRef, err)
 		}
@@ -598,14 +600,7 @@ func (r *IncidentReconciler) recordPhase(before, after *kur8iov1alpha1.Incident)
 
 // getPolicy returns the cluster Policy, or nil if there is none.
 func getPolicy(ctx context.Context, c client.Reader) (*kur8iov1alpha1.Policy, error) {
-	var p kur8iov1alpha1.Policy
-	if err := c.Get(ctx, client.ObjectKey{Name: kur8iov1alpha1.PolicyName}, &p); err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("reading policy: %w", err)
-	}
-	return &p, nil
+	return readPolicy(ctx, c, client.ObjectKey{Name: kur8iov1alpha1.PolicyName})
 }
 
 // SetupWithManager sets up the controller with the Manager. Incidents are
@@ -623,9 +618,9 @@ func (r *IncidentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Complete(r)
 }
 
-func (r *IncidentReconciler) policyIncidents(ctx context.Context, _ client.Object) []reconcile.Request {
+func (r *IncidentReconciler) policyIncidents(ctx context.Context, o client.Object) []reconcile.Request {
 	var list kur8iov1alpha1.IncidentList
-	if err := r.List(ctx, &list); err != nil {
+	if err := r.List(ctx, &list, r.Tenancy.policyScope(o)); err != nil {
 		return nil
 	}
 	reqs := make([]reconcile.Request, 0, len(list.Items))

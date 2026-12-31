@@ -1,0 +1,30 @@
+{{- $full := include "kur8io-workloads.fullname" . -}}
+Kuratio Workloads {{ .Chart.AppVersion }} is installed in namespace {{ .Release.Namespace }}. This is a
+pre-alpha build.
+
+It looks at no namespace yet. A namespace joins with a Policy, and lets Kuratio
+repair with a RoleBinding. The platform allows at most: {{ .Values.platform.mode }}.
+
+  oc apply -n <namespace> -f - <<EOF
+  apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+  kind: Policy
+  metadata:
+    name: default
+  spec:
+    defaultMode: suggest
+  EOF
+  oc create rolebinding kur8io-repair -n <namespace> \
+    --clusterrole={{ $full }}-repair \
+    --serviceaccount={{ .Release.Namespace }}:{{ include "kur8io-workloads.serviceAccountName" . }}
+
+See what it found:
+
+  oc get wlincident,wlremediation -n <namespace>
+{{- if .Values.ui.enabled }}
+
+The web UI: https://{{ .Values.ui.host }}
+{{- end }}
+
+CRDs are installed from the chart's crds/ folder on first install only. Helm
+does not upgrade or delete them; apply them by hand after an upgrade that
+changes them.

@@ -14,7 +14,9 @@
 	import Time from '#lib/components/Time.svelte';
 	import Value from '#lib/components/Value.svelte';
 	import Yaml from '#lib/components/Yaml.svelte';
+	import RuleNamespaces from '#lib/components/RuleNamespaces.svelte';
 	import { api } from '#lib/api.ts';
+	import { app } from '#lib/app.svelte.ts';
 	import { Fetcher } from '#lib/fetcher.svelte.ts';
 	import { duration } from '#lib/format.ts';
 	import { live } from '#lib/live.svelte.ts';
@@ -126,6 +128,7 @@
 				<NodeResultTable rows={d.results ?? []} by="node" empty="" />
 			</Section>
 		{/if}
+		{#if app.workloads}<RuleNamespaces rows={d.namespaces ?? []} />{/if}
 		<Section title="Runbooks that name this check" count={d.runbooks?.length ?? 0} flush>
 			<RunbookTable
 				rows={d.runbooks ?? []}
@@ -136,7 +139,9 @@
 			<IncidentTable rows={open} empty="No open incidents from this check." />
 		</Section>
 		<Section title="Conditions"><Conditions conditions={st.conditions} /></Section>
-		<Section title="Events" count={d.events.length}><Events events={d.events} error={d.eventsError} /></Section>
+		{#if !app.workloads}
+			<Section title="Events" count={d.events.length}><Events events={d.events} error={d.eventsError} /></Section>
+		{/if}
 		<Yaml yaml={d.yaml} />
 	{/if}
 </Loading>

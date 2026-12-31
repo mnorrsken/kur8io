@@ -87,10 +87,11 @@ func (r *IncidentGroupReconciler) Reconcile(ctx context.Context, _ ctrl.Request)
 	for i := range list.Items {
 		checks[list.Items[i].Name] = &list.Items[i]
 	}
-	keep, err := incidentRetention(ctx, r.Client)
+	policy, err := getPolicy(ctx, r.Client)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	keep := incidentRetention(policy)
 	now := r.Clock.Now()
 
 	var errs []error

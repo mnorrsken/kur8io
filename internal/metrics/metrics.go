@@ -25,6 +25,7 @@ limitations under the License.
 package metrics
 
 import (
+	"cmp"
 	"context"
 	"strconv"
 	"time"
@@ -178,6 +179,9 @@ type State struct {
 	Reader client.Reader
 	// Leader reports whether this replica leads. nil means always.
 	Leader func() bool
+	// PolicyName is the Policy whose pause counts for all. Empty means the
+	// cluster Policy.
+	PolicyName string
 }
 
 // Describe implements prometheus.Collector.
@@ -263,12 +267,13 @@ func (s *State) Collect(ch chan<- prometheus.Metric) {
 	}
 	var policies kur8iov1alpha1.PolicyList
 	paused := 0.0
+	name := cmp.Or(s.PolicyName, kur8iov1alpha1.PolicyName)
 	if err := s.Reader.List(ctx, &policies); err == nil {
 		for _, p := range policies.Items {
 			if notReady(p.Status.Conditions) {
 				invalid["Policy"]++
 			}
-			if p.Name == kur8iov1alpha1.PolicyName &&
+			if p.Name == name &&
 				(p.Spec.Paused || p.Annotations[kur8iov1alpha1.PauseAnnotation] == "true") {
 				paused = 1
 			}

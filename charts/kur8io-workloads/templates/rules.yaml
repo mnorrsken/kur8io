@@ -1,0 +1,10 @@
+{{- /*
+Built-in rules: every file under rules/. They are in Kuratio's own namespace
+and count for every namespace that joined.
+*/ -}}
+{{- if .Values.rules.enabled }}
+{{- range $path, $_ := .Files.Glob "rules/*.yaml" }}
+---
+{{ $.Files.Get $path | trim }}
+{{- end }}
+{{- end }}

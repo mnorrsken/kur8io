@@ -8,6 +8,7 @@ import {
 	nodesText,
 	nodeState,
 	pluginActionAllowed,
+	repairState,
 	undiagnosedText
 } from './status';
 import type { PolicyObject } from './types';
@@ -33,6 +34,15 @@ describe('nodeAgentOff', () => {
 		expect(nodeAgentOff(policy({}))).toBe('');
 		expect(nodeAgentOff(null)).toBe('');
 	});
+});
+
+describe('repairState', () => {
+	it.each([
+		[{ paused: true, canRepair: { status: 'True' } }, 'paused'],
+		[{ canRepair: { status: 'False' } }, 'no right to repair'],
+		[{ canRepair: { status: 'True' } }, 'possible'],
+		[{}, undefined]
+	])('%o is %s', (r, text) => expect(repairState(r)?.text).toBe(text));
 });
 
 describe('nodeState', () => {

@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -32,6 +33,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
+	workloadsv1alpha1 "github.com/mnorrsken/kur8io/api/workloads/v1alpha1"
 	"github.com/mnorrsken/kur8io/internal/plugins/ceph"
 	"github.com/mnorrsken/kur8io/internal/plugins/cilium"
 	"github.com/mnorrsken/kur8io/internal/plugins/cnpg"
@@ -49,7 +51,12 @@ type schema = apiextensionsv1.JSONSchemaProps
 // specSchema is the schema of a kind's spec, from the generated CRD.
 func specSchema(t *testing.T, plural string) schema {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "..", "config", "crd", "bases", "kur8io.nlforge.se_"+plural+".yaml"))
+	return crdSpec(t, "bases", "kur8io.nlforge.se_"+plural+".yaml")
+}
+
+func crdSpec(t *testing.T, dir, file string) schema {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "config", "crd", dir, file))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,6 +143,56 @@ func TestSourcesMatchTheCRD(t *testing.T) {
 			}
 		}
 		checkParams(t, string(s.Type), ps, src.Properties[s.Field], conditional...)
+	}
+}
+
+// Kuratio Workloads has less than Kuratio for the cluster, and its catalog must
+// not promise more.
+func TestWorkloadsMatchesItsCRDs(t *testing.T) {
+	c := Workloads()
+	check := crdSpec(t, "workloads", "workloads.kur8io.nlforge.se_checks.yaml")
+	src := check.Properties["source"]
+	sameSet(t, "sources", names(c.Sources, func(s Source) string { return string(s.Type) }), enum(t, src.Properties["type"]))
+	fields := append(make([]string, 0, 1+len(c.Sources)), "type")
+	for _, s := range c.Sources {
+		checkParams(t, string(s.Type), s.Params, src.Properties[s.Field])
+		fields = append(fields, s.Field)
+		var ex workloadsv1alpha1.CheckSpec
+		if err := yaml.UnmarshalStrict([]byte(s.Example), &ex); err != nil {
+			t.Errorf("example of %s: %v", s.Type, err)
+		}
+	}
+	sameSet(t, "fields of source", fields, slices.Collect(maps.Keys(src.Properties)))
+
+	runbook := crdSpec(t, "workloads", "workloads.kur8io.nlforge.se_runbooks.yaml")
+	step := runbook.Properties["steps"].Items.Schema
+	act := step.Properties["action"]
+	sameSet(t, "actions", actionNames(c.Actions), enum(t, act.Properties["type"]))
+	sameSet(t, "fields of action", []string{"type"}, slices.Collect(maps.Keys(act.Properties)))
+	for _, a := range c.Actions {
+		if len(a.Params) > 0 {
+			t.Errorf("%s has parameters", a.Name)
+		}
+	}
+	if len(c.Probes)+len(c.Plugins) > 0 {
+		t.Error("there are no probes and no plugins")
+	}
+
+	// The CRDs name what an expression sees in backquotes.
+	sees := func(s schema) []string {
+		found := regexp.MustCompile("`([a-zA-Z]+)`").FindAllStringSubmatch(s.Description, -1)
+		return names(found, func(m []string) string { return m[1] })
+	}
+	want := map[string][]string{
+		"Check faultWhen and evidence": append(sees(check.Properties["faultWhen"]), "variables"),
+		"Runbook diagnosis.when":       sees(runbook.Properties["diagnosis"].Properties["when"]),
+		"Runbook step preconditions":   sees(step.Properties["preconditions"]),
+	}
+	if len(c.Expressions) != len(want) {
+		t.Errorf("%d expressions, want %d", len(c.Expressions), len(want))
+	}
+	for _, e := range c.Expressions {
+		sameSet(t, "variables of "+e.Where, fieldNames(e.Variables), want[e.Where])
 	}
 }
 
@@ -394,7 +451,12 @@ func TestBuiltInRulesUseKnownResults(t *testing.T) {
 }
 
 func TestEntriesAreComplete(t *testing.T) {
-	c := All()
+	entriesAreComplete(t, All())
+	entriesAreComplete(t, Workloads())
+}
+
+func entriesAreComplete(t *testing.T, c Catalog) {
+	t.Helper()
 	filled := func(what string, texts ...string) {
 		t.Helper()
 		if slices.Contains(texts, "") {

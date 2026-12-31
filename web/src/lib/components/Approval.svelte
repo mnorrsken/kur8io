@@ -2,8 +2,10 @@
 	// Approve or reject a remediation that waits for a human, as the signed-in
 	// user. What it will do is shown next to the button that says yes.
 	import { api, post } from '../api';
+	import { app } from '../app.svelte';
 	import { href, targetText } from '../format';
 	import { loginHref, renewLogin } from '../login';
+	import { objectPath } from '../namespace';
 	import { tone } from '../status';
 	import type { RemediationDetail, UserState } from '../types';
 	import Pill from './Pill.svelte';
@@ -12,8 +14,9 @@
 
 	const o = $derived(d.object);
 	const name = $derived(o.metadata.name);
-	const page = $derived('/remediations/' + encodeURIComponent(name));
-	const path = $derived('me/remediations/' + encodeURIComponent(name) + '/approval');
+	const namespace = $derived(o.metadata.namespace);
+	const page = $derived(href('remediations', name, namespace));
+	const path = $derived('me/' + objectPath('remediations', name, namespace) + '/approval');
 	const joined = $derived(d.incidents ?? []);
 	const steps = $derived(d.runbookObject?.spec?.steps ?? []);
 
@@ -28,7 +31,8 @@
 	// often renew it without asking, and then the page just loads again.
 	async function loadAccess() {
 		const s = await api<UserState>(path);
-		renewing = renewLogin(s.state, page);
+		// In Kuratio Workloads there is one login, for reading too.
+		renewing = !app.workloads && renewLogin(s.state, page);
 		access = s;
 	}
 
@@ -86,7 +90,7 @@
 		{#if joined.length}<dt>For incidents</dt>
 			<dd>
 				{#each [o.spec?.incidentRef ?? '', ...joined.map((i) => i.name)] as n (n)}
-					<div><a class="link mono" href={href('incidents', n)}>{n}</a></div>
+					<div><a class="link mono" href={href('incidents', n, namespace)}>{n}</a></div>
 				{/each}
 			</dd>{/if}
 		<dt>Steps</dt>

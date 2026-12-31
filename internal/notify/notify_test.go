@@ -160,6 +160,23 @@ func TestAlert(t *testing.T) {
 	if _, ok := a.Labels["target_namespace"]; ok {
 		t.Fatal("cluster-scoped target got a namespace label")
 	}
+	if _, ok := a.Labels["namespace"]; ok || !strings.Contains(a.Annotations["command"], "incident.kur8io.nlforge.se "+inc.Name+" -o") {
+		t.Fatalf("alert = %+v", a)
+	}
+
+	// Kuratio Workloads: the namespace routes the alert to the team.
+	inc.Namespace = "shop"
+	if err := s.Alert(context.Background(), srv.URL, Notice{Status: StatusUndiagnosed, Incident: inc, Since: since}, ends); err != nil {
+		t.Fatal(err)
+	}
+	alerts = nil
+	if err := json.Unmarshal(rec.bodies[1], &alerts); err != nil {
+		t.Fatal(err)
+	}
+	if a := alerts[0]; a.Labels["namespace"] != "shop" ||
+		!strings.Contains(a.Annotations["command"], "incident.workloads.kur8io.nlforge.se "+inc.Name+" -n shop") {
+		t.Fatalf("alert = %+v", a)
+	}
 }
 
 // One name for all severities would let the usual inhibition rules of

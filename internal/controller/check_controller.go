@@ -236,7 +236,11 @@ func notServed(err error) bool { return meta.IsNoMatchError(err) || apierrors.Is
 // validateCheck returns what is wrong with a check that the CRD schema cannot
 // check: CEL expressions that do not compile for the check's source.
 func validateCheck(e *engine.Engine, spec *kur8iov1alpha1.CheckSpec) []string {
-	kind := exprKind(&spec.Source)
+	return validateCheckAs(e, exprKind(&spec.Source), spec)
+}
+
+// validateCheckAs is validateCheck for expressions of a kind.
+func validateCheckAs(e *engine.Engine, kind engine.Kind, spec *kur8iov1alpha1.CheckSpec) []string {
 	var problems []string
 	if k := spec.Source.Kubernetes; k != nil && k.FieldSelector != "" {
 		if _, err := fields.ParseSelector(k.FieldSelector); err != nil {
@@ -356,10 +360,21 @@ func (r *CheckReconciler) clusterVars(ctx context.Context, src *kur8iov1alpha1.K
 		}
 	}
 	related := map[string]any{}
-	for i := range src.Related {
-		if !compare {
-			break
+	if compare {
+		var err error
+		if related, err = r.related(ctx, src, infra); err != nil {
+			return nil, err
 		}
+	}
+	return map[string]any{"nodeNames": nodeNames, "cordonedNodes": cordoned, "infraNamespaces": infra,
+		"related": related}, nil
+}
+
+// related reads the objects of other kinds that src compares its own with.
+func (r *CheckReconciler) related(ctx context.Context, src *kur8iov1alpha1.KubernetesSource,
+	infra []string) (map[string]any, error) {
+	related := map[string]any{}
+	for i := range src.Related {
 		rel := &src.Related[i]
 		sel := &kur8iov1alpha1.KubernetesSource{APIVersion: rel.APIVersion, Kind: rel.Kind, Namespace: rel.Namespace,
 			InfraNamespaces: rel.InfraNamespaces, LabelSelector: rel.LabelSelector}
@@ -383,8 +398,7 @@ func (r *CheckReconciler) clusterVars(ctx context.Context, src *kur8iov1alpha1.K
 		}
 		related[rel.Name] = objects
 	}
-	return map[string]any{"nodeNames": nodeNames, "cordonedNodes": cordoned, "infraNamespaces": infra,
-		"related": related}, nil
+	return related, nil
 }
 
 // run evaluates a Kubernetes-source check on every matching object and
@@ -414,7 +428,7 @@ func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gv
 			"check", chk.Name, "cap", r.maxObjects())
 	}
 
-	obs := make([]incident.Observation, 0, len(list.Items))
+	var obs []incident.Observation
 	if src.Aggregate != nil {
 		cluster, err := r.clusterVars(ctx, src, infra, false)
 		if err != nil {
@@ -431,37 +445,9 @@ func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gv
 		if err != nil {
 			return outcome{}, err
 		}
-		var live map[string]involvedObject
-		if src.GetInvolvedObject {
-			var all bool
-			live, all = r.involvedObjects(ctx, list.Items)
-			if !all {
-				complete = false
-				log.Info("Check's Events are about more objects than it reads in one run; the others wait",
-					"check", chk.Name, "cap", kur8iov1alpha1.MaxInvolvedObjects)
-			}
-		}
-		for i := range list.Items {
-			involved := map[string]any{}
-			if src.GetInvolvedObject {
-				inv, read := live[involvedKey(&list.Items[i])]
-				if !read {
-					continue
-				}
-				if inv.err != nil {
-					obs = append(obs, incident.Observation{Target: involvedTarget(&list.Items[i]), Err: inv.err})
-					continue
-				}
-				if uid, _, _ := unstructured.NestedString(list.Items[i].Object, "involvedObject", "uid"); uid == "" ||
-					uid == string(inv.obj.GetUID()) {
-					involved = inv.obj.Object
-				}
-			}
-			obs = append(obs, evaluate(ctx, r.Engine, chk, &list.Items[i], now, cluster, involved))
-		}
-		if src.InvolvedObject {
-			obs = mergeByTarget(obs)
-		}
+		var all bool
+		obs, all = r.evaluateAll(ctx, chk, engine.KindCheckKubernetes, list.Items, now, cluster)
+		complete = complete && all
 	}
 	var firstErr error
 	errCount := 0
@@ -484,6 +470,45 @@ func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gv
 			"faultWhen failed on %d of %d objects, first: %s", errCount, len(list.Items), cut(firstErr.Error(), 512))
 	}
 	return summarize(obs), nil
+}
+
+// evaluateAll evaluates a check that does not aggregate on each object. vars
+// are the variables that are the same for all of them. all is false when the
+// objects are Events about more objects than one run reads.
+func (r *CheckReconciler) evaluateAll(ctx context.Context, chk *kur8iov1alpha1.Check, kind engine.Kind,
+	items []unstructured.Unstructured, now time.Time, vars map[string]any) (obs []incident.Observation, all bool) {
+	src := chk.Spec.Source.Kubernetes
+	obs, all = make([]incident.Observation, 0, len(items)), true
+	var live map[string]involvedObject
+	if src.GetInvolvedObject {
+		live, all = r.involvedObjects(ctx, items)
+		if !all {
+			logf.FromContext(ctx).Info("Check's Events are about more objects than it reads in one run; the others wait",
+				"check", chk.Name, "cap", kur8iov1alpha1.MaxInvolvedObjects)
+		}
+	}
+	for i := range items {
+		involved := map[string]any{}
+		if src.GetInvolvedObject {
+			inv, read := live[involvedKey(&items[i])]
+			if !read {
+				continue
+			}
+			if inv.err != nil {
+				obs = append(obs, incident.Observation{Target: involvedTarget(&items[i]), Err: inv.err})
+				continue
+			}
+			if uid, _, _ := unstructured.NestedString(items[i].Object, "involvedObject", "uid"); uid == "" ||
+				uid == string(inv.obj.GetUID()) {
+				involved = inv.obj.Object
+			}
+		}
+		obs = append(obs, evaluate(ctx, r.Engine, chk, kind, &items[i], now, vars, involved))
+	}
+	if src.InvolvedObject {
+		obs = mergeByTarget(obs)
+	}
+	return obs, all
 }
 
 // where returns the objects that agg.Where keeps, all of them without one.
@@ -578,7 +603,7 @@ func (r *CheckReconciler) involvedObjects(ctx context.Context,
 // evaluate runs faultWhen, and the evidence rules if there is a fault, on one
 // object. cluster holds the variables about the cluster; involved is the live object an
 // Event is about, for getInvolvedObject.
-func evaluate(ctx context.Context, e *engine.Engine, chk *kur8iov1alpha1.Check,
+func evaluate(ctx context.Context, e *engine.Engine, chk *kur8iov1alpha1.Check, kind engine.Kind,
 	obj *unstructured.Unstructured, now time.Time, cluster, involved map[string]any) incident.Observation {
 	o := incident.Observation{
 		Target: kur8iov1alpha1.Target{Kind: obj.GetKind(), Namespace: obj.GetNamespace(), Name: obj.GetName()},
@@ -602,7 +627,7 @@ func evaluate(ctx context.Context, e *engine.Engine, chk *kur8iov1alpha1.Check,
 	}
 	vars := maps.Clone(cluster)
 	vars["object"], vars["now"], vars["involved"] = obj.Object, now, involved
-	judge(ctx, e, chk, engine.KindCheckKubernetes, vars, &o)
+	judge(ctx, e, chk, kind, vars, &o)
 	return o
 }
 

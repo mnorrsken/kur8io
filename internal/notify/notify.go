@@ -132,7 +132,7 @@ func NewPayload(n Notice) Payload {
 		Since:       n.Since.UTC(),
 		Evidence:    st.Evidence,
 		Remediation: st.RemediationRef,
-		Command:     "kubectl get incident.kur8io.nlforge.se " + inc.Name + " -o yaml",
+		Command:     command("incident", inc.Name, inc.Namespace),
 
 		CheckDescription: n.CheckDescription, RunbookDescription: n.RunbookDescription,
 	}
@@ -145,7 +145,7 @@ func NewPayload(n Notice) Payload {
 	}
 	if n.Remediation != "" {
 		p.Remediation, p.Reason, p.Message, p.Incidents = n.Remediation, n.Reason, n.Message, n.Incidents
-		p.Command = "kubectl get remediation.kur8io.nlforge.se " + n.Remediation + " -o yaml"
+		p.Command = command("remediation", n.Remediation, inc.Namespace)
 	}
 	return p
 }
@@ -165,6 +165,14 @@ type alert struct {
 	Annotations map[string]string `json:"annotations"`
 	StartsAt    time.Time         `json:"startsAt"`
 	EndsAt      time.Time         `json:"endsAt"`
+}
+
+// command shows the object. Only Kuratio Workloads has objects in a namespace.
+func command(kind, name, namespace string) string {
+	if namespace == "" {
+		return "kubectl get " + kind + ".kur8io.nlforge.se " + name + " -o yaml"
+	}
+	return "kubectl get " + kind + ".workloads.kur8io.nlforge.se " + name + " -n " + namespace + " -o yaml"
 }
 
 // alertName is base with the severity, unless that is warning. The usual
@@ -198,6 +206,10 @@ func (s *Sender) Alert(ctx context.Context, baseURL string, n Notice, endsAt tim
 	if inc.Spec.Target.Namespace != "" {
 		labels["target_namespace"] = inc.Spec.Target.Namespace
 	}
+	if inc.Namespace != "" {
+		// Kuratio Workloads. Alertmanager's routes per team use this label.
+		labels["namespace"] = inc.Namespace
+	}
 	if inc.Spec.NodeName != "" {
 		labels["node"] = inc.Spec.NodeName
 	}
@@ -211,7 +223,7 @@ func (s *Sender) Alert(ctx context.Context, baseURL string, n Notice, endsAt tim
 		"summary": fmt.Sprintf("Kuratio cannot handle %s %s (check %s)",
 			strings.ToLower(inc.Spec.Target.Kind), inc.Spec.Target.Name, inc.Spec.CheckRef),
 		"description": lastMessage(inc),
-		"command":     "kubectl get incident.kur8io.nlforge.se " + inc.Name + " -o yaml",
+		"command":     command("incident", inc.Name, inc.Namespace),
 	}
 	if n.Remediation != "" {
 		// No reason label: the resolved notice must carry the same labels.
@@ -222,7 +234,7 @@ func (s *Sender) Alert(ctx context.Context, baseURL string, n Notice, endsAt tim
 		if len(n.Incidents) > 1 {
 			annotations["description"] += "; it is for incidents " + strings.Join(n.Incidents, ", ")
 		}
-		annotations["command"] = "kubectl get remediation.kur8io.nlforge.se " + n.Remediation + " -o yaml"
+		annotations["command"] = command("remediation", n.Remediation, inc.Namespace)
 	}
 	if n.CheckDescription != "" {
 		annotations["check_description"] = n.CheckDescription

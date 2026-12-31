@@ -93,6 +93,7 @@ type NotificationReconciler struct {
 	Namespace string
 	Sender    *notify.Sender
 	Collector *bundle.Collector
+	Tenancy   Tenancy
 
 	mu sync.Mutex
 	// alerted is when each incident's alert was last posted. It is kept in
@@ -127,7 +128,7 @@ func (r *NotificationReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if st.Phase != kur8iov1alpha1.IncidentUndiagnosed && st.Notification == nil && held == nil {
 		return ctrl.Result{RequeueAfter: wait}, nil
 	}
-	pol, err := getPolicy(ctx, r.Client)
+	pol, err := r.Tenancy.policy(ctx, r.Client, inc.Namespace)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -190,7 +191,7 @@ func (r *NotificationReconciler) held(ctx context.Context, inc *kur8iov1alpha1.I
 		return nil, 0, nil
 	}
 	var rem kur8iov1alpha1.Remediation
-	if err := r.Get(ctx, client.ObjectKey{Name: name}, &rem); err != nil {
+	if err := r.Get(ctx, client.ObjectKey{Namespace: inc.Namespace, Name: name}, &rem); err != nil {
 		return nil, 0, client.IgnoreNotFound(err)
 	}
 	if rem.Spec.IncidentRef != inc.Name {
@@ -215,7 +216,7 @@ func (r *NotificationReconciler) heldSeverity(ctx context.Context, rem *kur8iov1
 	var out kur8iov1alpha1.Severity
 	for _, name := range append([]string{rem.Spec.IncidentRef}, rem.Status.Incidents...) {
 		var inc kur8iov1alpha1.Incident
-		if err := r.Get(ctx, client.ObjectKey{Name: name}, &inc); err != nil {
+		if err := r.Get(ctx, client.ObjectKey{Namespace: rem.Namespace, Name: name}, &inc); err != nil {
 			if apierrors.IsNotFound(err) {
 				continue
 			}
@@ -241,7 +242,7 @@ func heldNotice(inc *kur8iov1alpha1.Incident, rem *kur8iov1alpha1.Remediation) n
 // without it when the check cannot be read, such as one that was deleted.
 func (r *NotificationReconciler) checkDescription(ctx context.Context, name string) string {
 	var c kur8iov1alpha1.Check
-	if err := r.Get(ctx, client.ObjectKey{Name: name}, &c); err != nil {
+	if err := r.Get(ctx, r.Tenancy.rule(name), &c); err != nil {
 		return ""
 	}
 	return c.Spec.Description
@@ -250,7 +251,7 @@ func (r *NotificationReconciler) checkDescription(ctx context.Context, name stri
 // runbookDescription is the same for what a runbook does.
 func (r *NotificationReconciler) runbookDescription(ctx context.Context, name string) string {
 	var rb kur8iov1alpha1.Runbook
-	if err := r.Get(ctx, client.ObjectKey{Name: name}, &rb); err != nil {
+	if err := r.Get(ctx, r.Tenancy.rule(name), &rb); err != nil {
 		return ""
 	}
 	return rb.Spec.Description
@@ -466,9 +467,9 @@ func (r *NotificationReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Complete(r)
 }
 
-func (r *NotificationReconciler) notifiable(ctx context.Context, _ client.Object) []reconcile.Request {
+func (r *NotificationReconciler) notifiable(ctx context.Context, o client.Object) []reconcile.Request {
 	var list kur8iov1alpha1.IncidentList
-	if err := r.List(ctx, &list); err != nil {
+	if err := r.List(ctx, &list, r.Tenancy.policyScope(o)); err != nil {
 		return nil
 	}
 	var reqs []reconcile.Request

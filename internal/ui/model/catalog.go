@@ -75,8 +75,12 @@ type entryKey struct{ kind, from, name string }
 
 // Catalog lists Kuratio's catalog, plus whatever else the cluster's rules
 // and plugins have.
-func (s *Snapshot) Catalog() Catalog {
-	all := catalog.All()
+func (s *Snapshot) Catalog() Catalog { return s.catalogOf(catalog.All()) }
+
+// WorkloadsCatalog is Catalog for the shared rules of Kuratio Workloads.
+func (s *Snapshot) WorkloadsCatalog() Catalog { return s.catalogOf(catalog.Workloads()) }
+
+func (s *Snapshot) catalogOf(all catalog.Catalog) Catalog {
 	b := &catalogBuilder{at: map[entryKey]int{}}
 	for _, x := range all.Sources {
 		b.add(CatalogEntry{Kind: KindSource, From: FromCore, Name: string(x.Type), Description: x.Description, Known: true,

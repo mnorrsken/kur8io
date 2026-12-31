@@ -1,0 +1,177 @@
+# Built-in rules: containers that start again and again, and why.
+#
+# workload-probe-restarts: the kubelet killed a container at least twice
+# because its liveness or startup probe failed, the last time in the last 30
+# minutes. The kubelet's Event proves it; the pod only shows an exit code.
+# Mostly a slow start: a Java program on a full node gets little CPU, needs
+# longer than the probe allows, is killed and has to begin again. The evidence
+# compares how long it ran with how long the probe waits. One kill is not
+# reported: the next start may work.
+#
+# workload-restarts-often: a container that runs for 5 minutes or more and
+# then ends, again and again. Kubernetes shows no CrashLoopBackOff for one
+# that ran 10 minutes, so nobody sees it. Often is one of these, for an hour:
+#
+# - It ended less than an hour ago. When that holds for an hour, it ended at
+#   least twice in two hours.
+# - It ended in the last 8 hours, and since the pod started at least once in 8
+#   hours on average.
+#
+# Containers that end sooner are for workload-crash-loop. A pod can have an
+# incident of two of these checks: one says what happens, the other why.
+#
+# All of them are only reported: a new pod has the same probe and the same
+# limits.
+#
+# Fault tests: test/fault/workloads_test.go (kind, make test-fault-workloads).
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: workload-probe-restarts
+spec:
+  description: >-
+    Kubernetes keeps killing a container of this pod because its liveness or startup probe fails.
+    Often the application only starts slowly, for example Java on a full node, and never gets the
+    time to finish. The evidence says how long it had and what to change.
+  domain: workloads
+  severity: warning
+  interval: 1m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Event
+      fieldSelector: reason=Killing
+      involvedObject: true
+      related:
+        - {name: pods, apiVersion: v1, kind: Pod}
+  # Lists with one entry, or with none when it is not known.
+  variables:
+    - name: pod
+      expression: >-
+        related.pods.filter(p, has(object.involvedObject.uid) && p.metadata.uid == object.involvedObject.uid &&
+        !has(p.metadata.deletionTimestamp))
+    - name: which
+      expression: "object.message.contains('failed startup probe') ? 'startup' : 'liveness'"
+    - name: container
+      expression: >-
+        size(variables.pod) == 0 ? [] : ((has(variables.pod[0].spec.initContainers) ? variables.pod[0].spec.initContainers : []) +
+        variables.pod[0].spec.containers).filter(c, object.message.startsWith('Container ' + c.name + ' failed '))
+    - name: probe
+      expression: >-
+        variables.container.filter(c, variables.which == 'startup' ? has(c.startupProbe) : has(c.livenessProbe))
+        .map(c, variables.which == 'startup' ? c.startupProbe : c.livenessProbe)
+    # For how many seconds the probe may fail from the start.
+    - name: allowed
+      expression: >-
+        variables.probe.map(p, (has(p.initialDelaySeconds) ? p.initialDelaySeconds : 0) + p.failureThreshold * p.periodSeconds)
+    # How many seconds the container ran the last time.
+    - name: ran
+      expression: >-
+        size(variables.container) == 0 ? [] :
+        ((has(variables.pod[0].status.initContainerStatuses) ? variables.pod[0].status.initContainerStatuses : []) +
+        (has(variables.pod[0].status.containerStatuses) ? variables.pod[0].status.containerStatuses : []))
+        .filter(s, s.name == variables.container[0].name && has(s.lastState) && has(s.lastState.terminated) &&
+        has(s.lastState.terminated.startedAt) && s.lastState.terminated.startedAt != null &&
+        has(s.lastState.terminated.finishedAt) && s.lastState.terminated.finishedAt != null)
+        .map(s, (timestamp(s.lastState.terminated.finishedAt) - timestamp(s.lastState.terminated.startedAt)).getSeconds())
+    # Killed at the first chance, so the probe never worked. After the kill it
+    # has its grace period to end; one period more, since a kubelet can be late.
+    - name: starting
+      expression: >-
+        variables.which == 'startup' || (size(variables.ran) > 0 && size(variables.allowed) > 0 &&
+        !has(variables.container[0].startupProbe) && variables.ran[0] <= variables.allowed[0] +
+        variables.probe[0].periodSeconds + variables.probe[0].timeoutSeconds + (has(variables.probe[0].terminationGracePeriodSeconds) ?
+        variables.probe[0].terminationGracePeriodSeconds : variables.pod[0].spec.terminationGracePeriodSeconds))
+  faultWhen: >-
+    has(object.message) && object.message.matches('^Container .* failed (liveness|startup) probe') &&
+    has(object.count) && object.count >= 2 &&
+    now - (has(object.lastTimestamp) && object.lastTimestamp != null ?
+    timestamp(object.lastTimestamp) : timestamp(object.eventTime)) < duration('30m') &&
+    size(variables.pod) > 0
+  evidence:
+    - name: message
+      expression: "object.message + ' (' + string(object.count) + ' times)'"
+    - name: when
+      expression: >-
+        (variables.starting ? 'probably while it was still starting' : 'after it had started, or not known') +
+        (size(variables.ran) > 0 ? ': it ran for ' + string(variables.ran[0]) + ' s' : '') +
+        (size(variables.allowed) > 0 ? ', the ' + variables.which + ' probe allows ' + string(variables.allowed[0]) + ' s of failures from the start' : '')
+    - name: proposed
+      expression: >-
+        size(variables.allowed) == 0 ? '' : (!variables.starting ?
+        'find out why it stops answering (too little CPU, long garbage collection, a lock), or raise timeoutSeconds and failureThreshold of the liveness probe' :
+        (variables.which == 'startup' ? 'startupProbe: ' : 'add a startupProbe with the same request as the livenessProbe: ') +
+        'periodSeconds: 10, failureThreshold: ' + string(variables.allowed[0] < 150 ? 30 : variables.allowed[0] / 5) +
+        ' (' + string(variables.allowed[0] < 150 ? 300 : variables.allowed[0] / 5 * 10) + ' s). Does it still not start? Then look at its log')
+    - name: cpu
+      expression: >-
+        variables.container.map(c, 'asks for ' +
+        (has(c.resources) && has(c.resources.requests) && has(c.resources.requests.cpu) ? c.resources.requests.cpu :
+        'none, so it gets almost nothing on a full node') + ', limit ' +
+        (has(c.resources) && has(c.resources.limits) && has(c.resources.limits.cpu) ? c.resources.limits.cpu : 'none')).join('')
+    - name: owner
+      expression: >-
+        has(variables.pod[0].metadata.ownerReferences) ?
+        variables.pod[0].metadata.ownerReferences.map(o, o.kind + '/' + o.name).join(', ') : 'none'
+    - name: node
+      expression: "has(variables.pod[0].spec.nodeName) ? variables.pod[0].spec.nodeName : ''"
+---
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: workload-restarts-often
+spec:
+  description: >-
+    A container of this pod works for a while, ends and is started again, many times. Kubernetes
+    shows no crash loop, since it runs long enough in between. The evidence shows the last exit and
+    what it usually means.
+  domain: workloads
+  severity: warning
+  interval: 5m
+  for: 1h
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Pod
+  variables:
+    # With the last two ends of each: right after an end, it is in state.
+    - name: containers
+      expression: >-
+        ((has(object.status.initContainerStatuses) ? object.status.initContainerStatuses : []) +
+        (has(object.status.containerStatuses) ? object.status.containerStatuses : [])).filter(c, c.restartCount >= 3)
+        .map(c, {'name': c.name, 'restarts': c.restartCount, 'ends':
+        dyn(((has(c.state) && has(c.state.terminated) ? [c.state.terminated] : []) +
+        (has(c.lastState) && has(c.lastState.terminated) ? [c.lastState.terminated] : []))
+        .filter(e, has(e.startedAt) && e.startedAt != null && has(e.finishedAt) && e.finishedAt != null))})
+    - name: often
+      expression: >-
+        variables.containers.filter(c, c.ends.exists(e,
+        timestamp(e.finishedAt) - timestamp(e.startedAt) >= duration('5m') &&
+        (now - timestamp(e.finishedAt) < duration('1h') || (now - timestamp(e.finishedAt) < duration('8h') &&
+        has(object.status.startTime) && (now - timestamp(object.status.startTime)).getHours() < c.restarts * 8))))
+  faultWhen: "!has(object.metadata.deletionTimestamp) && size(variables.often) > 0"
+  evidence:
+    - name: restarts
+      expression: >-
+        variables.often.map(c, c.name + '=' + string(c.restarts)).join(', ') +
+        (has(object.status.startTime) ? ' since ' + string(object.status.startTime) : '')
+    - name: last-exit
+      expression: >-
+        variables.often.map(c, c.name + ': ' + (has(c.ends[0].reason) ? c.ends[0].reason : '') +
+        ' exit ' + string(c.ends[0].exitCode) + ' after ' +
+        string((timestamp(c.ends[0].finishedAt) - timestamp(c.ends[0].startedAt)).getMinutes()) + ' min' +
+        (has(c.ends[0].message) ? ' ' + c.ends[0].message : '')).join('; ')
+    - name: hint
+      expression: >-
+        variables.often.map(c, c.name + ': ' +
+        (has(c.ends[0].reason) && c.ends[0].reason == 'OOMKilled' ? 'used more memory than its limit' :
+        (c.ends[0].exitCode == 143 ? 'was told to stop, mostly because its liveness or startup probe failed' :
+        (c.ends[0].exitCode == 137 ? 'was killed, mostly because a probe failed and it did not stop in time' :
+        (c.ends[0].exitCode == 0 ? 'ended by itself without an error' : 'ended by itself with an error, see its log'))))).join('; ')
+    - name: owner
+      expression: >-
+        has(object.metadata.ownerReferences) ? object.metadata.ownerReferences.map(o, o.kind + '/' + o.name).join(', ') : 'none'
+    - name: node
+      expression: "has(object.spec.nodeName) ? object.spec.nodeName : ''"

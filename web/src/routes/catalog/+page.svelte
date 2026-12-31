@@ -4,6 +4,7 @@
 	import Loading from '#lib/components/Loading.svelte';
 	import Pill from '#lib/components/Pill.svelte';
 	import { api } from '#lib/api.ts';
+	import { app } from '#lib/app.svelte.ts';
 	import { availableHelp, catalogHref } from '#lib/catalog.ts';
 	import { Fetcher } from '#lib/fetcher.svelte.ts';
 	import { applyFilters, type Facet } from '#lib/filter.ts';
@@ -38,8 +39,14 @@
 
 <h1 class="page-title">Catalog</h1>
 <p class="prose-sm intro">
-	What checks and runbooks can be built from: where a check can look (sources and probes), and what a runbook can do
-	(actions). Search also looks at the names of parameters and results.
+	{#if app.workloads}
+		What the shared checks and runbooks can be built from: where a check can look (sources), and what a runbook can do
+		(actions). It is less than in Kuratio for the cluster. Teams cannot write their own yet.
+	{:else}
+		What checks and runbooks can be built from: where a check can look (sources and probes), and what a runbook can do
+		(actions).
+	{/if}
+	Search also looks at the names of parameters and results.
 	{#if f.data?.version}The texts are those of Kuratio {f.data.version}; the cluster may run another version.{/if}
 </p>
 <Loading {f}>

@@ -32,53 +32,55 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-// Every built-in rule says in plain words what is wrong, or what it does. The
-// CRDs allow 500 characters.
+// Every built-in rule of both charts says in plain words what is wrong, or what
+// it does. The CRDs allow 500 characters.
 func TestRuleDescriptions(t *testing.T) {
-	texts := map[string]string{}
-	err := filepath.WalkDir(filepath.Join("..", "..", "charts", "kur8io", "rules"), func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || filepath.Ext(path) != ".yaml" {
-			return err
-		}
-		data, err := os.ReadFile(path)
+	for _, chart := range []string{"kur8io", "kur8io-workloads"} {
+		texts := map[string]string{}
+		err := filepath.WalkDir(filepath.Join("..", "..", "charts", chart, "rules"), func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || filepath.Ext(path) != ".yaml" {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			rd := utilyaml.NewYAMLReader(bufio.NewReader(bytes.NewReader(data)))
+			for {
+				b, err := rd.Read()
+				if errors.Is(err, io.EOF) {
+					return nil
+				} else if err != nil {
+					return err
+				}
+				var o struct {
+					Kind     string            `json:"kind"`
+					Metadata metav1.ObjectMeta `json:"metadata"`
+					Spec     struct {
+						Description string `json:"description"`
+					} `json:"spec"`
+				}
+				if err := yaml.Unmarshal(b, &o); err != nil {
+					return err
+				}
+				if o.Kind == "" {
+					continue
+				}
+				name, text := o.Kind+" "+o.Metadata.Name, o.Spec.Description
+				if len(text) > 500 || !strings.HasSuffix(text, ".") || strings.Contains(text, "\n") {
+					t.Errorf("%s: want a spec.description of whole sentences, at most 500 characters: %q", name, text)
+				}
+				if other := texts[text]; other != "" && text != "" {
+					t.Errorf("%s has the same description as %s", name, other)
+				}
+				texts[text] = name
+			}
+		})
 		if err != nil {
-			return err
+			t.Fatal(err)
 		}
-		rd := utilyaml.NewYAMLReader(bufio.NewReader(bytes.NewReader(data)))
-		for {
-			b, err := rd.Read()
-			if errors.Is(err, io.EOF) {
-				return nil
-			} else if err != nil {
-				return err
-			}
-			var o struct {
-				Kind     string            `json:"kind"`
-				Metadata metav1.ObjectMeta `json:"metadata"`
-				Spec     struct {
-					Description string `json:"description"`
-				} `json:"spec"`
-			}
-			if err := yaml.Unmarshal(b, &o); err != nil {
-				return err
-			}
-			if o.Kind == "" {
-				continue
-			}
-			name, text := o.Kind+" "+o.Metadata.Name, o.Spec.Description
-			if len(text) > 500 || !strings.HasSuffix(text, ".") || strings.Contains(text, "\n") {
-				t.Errorf("%s: want a spec.description of whole sentences, at most 500 characters: %q", name, text)
-			}
-			if other := texts[text]; other != "" && text != "" {
-				t.Errorf("%s has the same description as %s", name, other)
-			}
-			texts[text] = name
+		if len(texts) < 10 {
+			t.Errorf("chart %s: only %d rules found", chart, len(texts))
 		}
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(texts) < 10 {
-		t.Errorf("only %d rules found", len(texts))
 	}
 }

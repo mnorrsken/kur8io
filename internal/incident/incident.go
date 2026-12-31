@@ -31,6 +31,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 )
@@ -123,7 +124,16 @@ const startSlack = 10 * time.Second
 // with a resolved incident costs no API call.
 func Apply(ctx context.Context, c client.Client, now time.Time, check *kur8iov1alpha1.Check,
 	obs []Observation, complete bool) error {
-	return apply(ctx, c, now, check, obs, client.MatchingLabels{LabelCheck: check.Name},
+	return apply(ctx, c, now, check, nil, obs, client.MatchingLabels{LabelCheck: check.Name},
+		func(t kur8iov1alpha1.Target) string { return Fingerprint(check.Name, t) }, complete)
+}
+
+// ApplyInNamespace is Apply for Kuratio Workloads: obs are about the
+// namespace of a team's Policy, and so are the incidents. They belong to the
+// Policy, so they go when it is deleted.
+func ApplyInNamespace(ctx context.Context, c client.Client, now time.Time, check *kur8iov1alpha1.Check,
+	policy *kur8iov1alpha1.Policy, obs []Observation, complete bool) error {
+	return apply(ctx, c, now, check, policy, obs, client.MatchingLabels{LabelCheck: check.Name},
 		func(t kur8iov1alpha1.Target) string { return Fingerprint(check.Name, t) }, complete)
 }
 
@@ -137,7 +147,7 @@ func Apply(ctx context.Context, c client.Client, now time.Time, check *kur8iov1a
 // marked not present; other nodes' are left alone.
 func ApplyOnNode(ctx context.Context, c client.Client, now time.Time, check *kur8iov1alpha1.Check,
 	obs []Observation, node string, complete bool) error {
-	return apply(ctx, c, now, check, obs, client.MatchingLabels{LabelCheck: check.Name, LabelNode: node},
+	return apply(ctx, c, now, check, nil, obs, client.MatchingLabels{LabelCheck: check.Name, LabelNode: node},
 		func(t kur8iov1alpha1.Target) string {
 			if t.Kind == "Node" && t.Name == node {
 				return Fingerprint(check.Name, t)
@@ -146,11 +156,16 @@ func ApplyOnNode(ctx context.Context, c client.Client, now time.Time, check *kur
 		}, complete)
 }
 
+// apply writes the incidents, in the namespace of owner if there is one.
 func apply(ctx context.Context, c client.Client, now time.Time, check *kur8iov1alpha1.Check,
-	obs []Observation, sel client.MatchingLabels, fingerprint func(kur8iov1alpha1.Target) string,
+	owner *kur8iov1alpha1.Policy, obs []Observation, sel client.MatchingLabels, fingerprint func(kur8iov1alpha1.Target) string,
 	complete bool) error {
+	namespace := ""
+	if owner != nil {
+		namespace = owner.Namespace
+	}
 	var list kur8iov1alpha1.IncidentList
-	if err := c.List(ctx, &list, sel); err != nil {
+	if err := c.List(ctx, &list, client.InNamespace(namespace), sel); err != nil {
 		return fmt.Errorf("listing incidents of check %s: %w", check.Name, err)
 	}
 	byFP := make(map[string]*kur8iov1alpha1.Incident, len(list.Items))
@@ -183,7 +198,7 @@ func apply(ctx context.Context, c client.Client, now time.Time, check *kur8iov1a
 		}
 		if o.Fault && inc == nil {
 			var err error
-			if inc, err = create(ctx, c, check, o, fp); err != nil {
+			if inc, err = create(ctx, c, check, owner, o, fp); err != nil {
 				errs = append(errs, err)
 				continue
 			}
@@ -248,8 +263,8 @@ func InfraNamespaces(p *kur8iov1alpha1.Policy, own string) []string {
 	return slices.Compact(out)
 }
 
-func create(ctx context.Context, c client.Client, check *kur8iov1alpha1.Check, o Observation,
-	fp string) (*kur8iov1alpha1.Incident, error) {
+func create(ctx context.Context, c client.Client, check *kur8iov1alpha1.Check,
+	owner *kur8iov1alpha1.Policy, o Observation, fp string) (*kur8iov1alpha1.Incident, error) {
 	inc := &kur8iov1alpha1.Incident{
 		Name:   Name(check.Name, fp),
 		Labels: map[string]string{LabelCheck: check.Name, LabelFingerprint: fp},
@@ -263,6 +278,12 @@ func create(ctx context.Context, c client.Client, check *kur8iov1alpha1.Check, o
 	}
 	if o.NodeName != "" {
 		inc.Labels[LabelNode] = o.NodeName
+	}
+	if owner != nil {
+		inc.Namespace = owner.Namespace
+		if err := controllerutil.SetOwnerReference(owner, inc, c.Scheme()); err != nil {
+			return nil, fmt.Errorf("owning incident %s: %w", inc.Name, err)
+		}
 	}
 	err := c.Create(ctx, inc)
 	if apierrors.IsAlreadyExists(err) {

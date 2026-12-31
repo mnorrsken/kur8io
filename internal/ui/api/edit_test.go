@@ -43,8 +43,8 @@ type fakeEditor struct {
 	saved     []update
 }
 
-func (f *fakeEditor) Access(_ context.Context, _, verb, resource, name string) (model.Access, error) {
-	f.asked = verb + " " + resource + "/" + name
+func (f *fakeEditor) Access(_ context.Context, _ string, ask model.Ask) (model.Access, error) {
+	f.asked = ask.Verb + " " + ask.Resource + "/" + ask.Name
 	return f.access, f.accessErr
 }
 

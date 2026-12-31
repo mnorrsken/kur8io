@@ -1,9 +1,13 @@
 // Fetcher keeps the last good result while a refetch runs (no skeleton
 // flash) and drops responses that arrive out of order.
 
+import { APIError } from './api';
+
 export class Fetcher<T> {
 	data = $state<T | null>(null);
 	error = $state<string | null>(null);
+	/** The error is one that only a new login ends. */
+	signin = $state(false);
 	loading = $state(false);
 	#seq = 0;
 	#key: string | undefined;
@@ -26,9 +30,16 @@ export class Fetcher<T> {
 			this.data = d;
 			this.#loaded = true;
 			this.error = null;
+			this.signin = false;
 		} catch (e) {
 			if (seq !== this.#seq) return;
 			this.error = e instanceof Error ? e.message : String(e);
+			this.signin = e instanceof APIError && e.signin;
+			// Do not go on showing what the user may no longer see.
+			if (this.signin) {
+				this.data = null;
+				this.#loaded = false;
+			}
 		} finally {
 			if (seq === this.#seq) this.loading = false;
 		}

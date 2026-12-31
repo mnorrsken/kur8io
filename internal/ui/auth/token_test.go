@@ -144,6 +144,43 @@ func TestLoginKeepsToken(t *testing.T) {
 	}
 }
 
+// In Kuratio Workloads every API call has the token, and the session does not
+// outlive it.
+func TestTokenForAll(t *testing.T) {
+	a := testAuth(Config{TokenForAll: true, KeepToken: true, SessionTTL: 12 * time.Hour})
+	expiry := time.Now().Add(time.Hour)
+	w := httptest.NewRecorder()
+	if err := a.signIn(w, User{Subject: "u1", Expires: time.Now().Add(12 * time.Hour).Unix()}, "tok", expiry); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("GET", "/", nil)
+	for _, c := range w.Result().Cookies() {
+		if strings.HasPrefix(c.Name, tokenCookie) && c.Path != "/api/" {
+			t.Errorf("%s has the path %s", c.Name, c.Path)
+		}
+		if c.MaxAge > 0 {
+			r.AddCookie(c)
+		}
+	}
+	if u, ok := a.session(r); !ok || u.Expires > expiry.Unix() {
+		t.Errorf("session = %+v, %v; it ends after the token", u, ok)
+	}
+	if tok, err := a.Token(r); err != nil || tok != "tok" {
+		t.Errorf("token = %q, %v", tok, err)
+	}
+
+	// A session without a token would show nothing but errors.
+	w = httptest.NewRecorder()
+	if err := a.signIn(w, User{Subject: "u1"}, strings.Repeat("x", 20000), expiry); err == nil {
+		t.Error("a token too large for cookies was accepted")
+	}
+	for _, c := range w.Result().Cookies() {
+		if c.Name == sessionCookie {
+			t.Error("signed in without a token")
+		}
+	}
+}
+
 func TestLogoutClearsToken(t *testing.T) {
 	w := httptest.NewRecorder()
 	testAuth(Config{}).logout(w, httptest.NewRequest("GET", "/auth/logout", nil))

@@ -1,0 +1,311 @@
+{{- /*
+The web UI: each user sees the namespaces that Kubernetes lets them read. The
+controller works without it, and it talks only to the API server. Its own rights
+are read-only; what a user may see is asked, and an approval is written, with the
+user's token.
+*/}}
+{{- $ui := .Values.ui }}
+{{- if $ui.enabled }}
+{{- $full := printf "%s-ui" (include "kur8io-workloads.fullname" .) }}
+{{- $labels := include "kur8io-workloads.labels" (list . "ui") }}
+{{- $sel := include "kur8io-workloads.selectorLabels" (list . "ui") }}
+{{- $group := "workloads.kur8io.nlforge.se" }}
+{{- $os := $ui.auth.openshift }}
+{{- $oidc := $ui.auth.oidc }}
+{{- if eq (ternary 1 0 $os.enabled) (ternary 1 0 $oidc.enabled) }}
+{{- fail "the UI needs one login: enable either ui.auth.openshift or ui.auth.oidc" }}
+{{- end }}
+{{- $host := required "ui.host is required: the host name that people open" $ui.host }}
+{{- $callback := printf "https://%s/auth/callback" $host }}
+{{- $login := ternary $os $oidc $os.enabled }}
+{{- $secret := $login.existingSecret | default (printf "%s-login" $full) }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+---
+# It reads every namespace, and shows a user only those that they may read.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: [{{ $group }}]
+    resources: [incidents, remediations, policies]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $full }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $full }}
+    namespace: {{ .Release.Namespace }}
+---
+# The shared rules.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: [{{ $group }}]
+    resources: [checks, runbooks]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $full }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $full }}
+    namespace: {{ .Release.Namespace }}
+{{- if not $login.existingSecret }}
+{{- /* Made once, and read back from the cluster after that. */}}
+{{- $old := (lookup "v1" "Secret" .Release.Namespace $secret).data | default dict }}
+{{- $clientSecret := "" }}
+{{- if $os.enabled }}
+{{- $clientSecret = index $old "client-secret" | default "" | b64dec | default (randAlphaNum 48) }}
+{{- else }}
+{{- $clientSecret = required "ui.auth.oidc.clientSecret or existingSecret is required" $oidc.clientSecret }}
+{{- end }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secret }}
+  labels:
+    {{- $labels | nindent 4 }}
+type: Opaque
+stringData:
+  client-secret: {{ $clientSecret | quote }}
+  session-key: {{ index $old "session-key" | default "" | b64dec | default (randAlphaNum 48) | quote }}
+{{- if $os.enabled }}
+---
+# The login with OpenShift's own OAuth server. The token may do what the user may,
+# so that the UI can approve as them: only this host gets one. A ServiceAccount as
+# a client cannot have this scope.
+apiVersion: oauth.openshift.io/v1
+kind: OAuthClient
+metadata:
+  name: {{ $os.clientID | default $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+secret: {{ $clientSecret | quote }}
+redirectURIs:
+  - {{ $callback }}
+grantMethod: auto
+scopeRestrictions:
+  - literals: ["user:full"]
+{{- end }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  replicas: {{ $ui.replicaCount }}
+  selector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+  template:
+    metadata:
+      {{- with $ui.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- $sel | nindent 8 }}
+        app.kubernetes.io/part-of: kuratio
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ $full }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: ui
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/ui"]
+          args: ["-workloads"]
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            - name: LISTEN_ADDR
+              value: ":8080"
+            - name: LOG_LEVEL
+              value: {{ $ui.logLevel | quote }}
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            {{- if $os.enabled }}
+            - name: OPENSHIFT_CLIENT_ID
+              value: {{ $os.clientID | default $full | quote }}
+            - name: OPENSHIFT_REDIRECT_URL
+              value: {{ $callback | quote }}
+            {{- if $os.caConfigMap }}
+            - name: OPENSHIFT_CA_FILE
+              value: /etc/kur8io/oauth-ca/ca-bundle.crt
+            {{- end }}
+            {{- else }}
+            - name: OIDC_ISSUER_URL
+              value: {{ required "ui.auth.oidc.issuerURL is required" $oidc.issuerURL | quote }}
+            - name: OIDC_CLIENT_ID
+              value: {{ required "ui.auth.oidc.clientID is required" $oidc.clientID | quote }}
+            - name: OIDC_REDIRECT_URL
+              value: {{ $callback | quote }}
+            - name: OIDC_SCOPES
+              value: {{ $oidc.scopes | quote }}
+            {{- end }}
+            - name: {{ ternary "OPENSHIFT_CLIENT_SECRET" "OIDC_CLIENT_SECRET" $os.enabled }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: client-secret
+            - name: SESSION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: session-key
+                  optional: true
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+          resources:
+            {{- toYaml $ui.resources | nindent 12 }}
+          {{- if and $os.enabled $os.caConfigMap }}
+          volumeMounts:
+            - name: oauth-ca
+              mountPath: /etc/kur8io/oauth-ca
+              readOnly: true
+          {{- end }}
+      {{- if and $os.enabled $os.caConfigMap }}
+      volumes:
+        - name: oauth-ca
+          configMap:
+            name: {{ $os.caConfigMap }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  selector:
+    {{- $sel | nindent 4 }}
+{{- if $ui.route.enabled }}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+  annotations:
+    # The live updates are one long answer, with a sign of life every 30 s. The
+    # router's own limit is 30 s.
+    haproxy.router.openshift.io/timeout: 5m
+    {{- with $ui.route.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  host: {{ $host }}
+  to:
+    kind: Service
+    name: {{ $full }}
+    weight: 100
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+{{- end }}
+{{- if $ui.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- $labels | nindent 4 }}
+  {{- with $ui.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $ui.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  tls:
+    - hosts: [{{ $host | quote }}]
+      {{- with $ui.ingress.tlsSecretName }}
+      secretName: {{ . }}
+      {{- end }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $full }}
+                port:
+                  name: http
+{{- end }}
+{{- end }}

@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [0.24.0-workloads.2] - 2026-12-31
+
+> A pre-release from the branch `workloads`. Only the chart `kur8io-workloads` is published. No rule, action or safety check changed.
+
+### Added
+- **The page Policies in the web UI of Kuratio Workloads** — one row for each namespace that Kuratio watches, of those that you may see: the mode in force, the mode that the team asks for, whether Kuratio can repair there, limits and windows.
+- **The page Catalog there too** — what the shared checks and runbooks can be built from. It has only what Kuratio Workloads can do, which is less than Kuratio for the cluster: `pkg/catalog` has the new function `Workloads`.
+
+### Fixed
+- **Pages of the web UI that stayed on "Loading…"** — each page kept its connection for live updates after it was left, and a browser opens only six to a host over HTTP/1.1. Now only a page that can be seen has one, so many open tabs work too. A page loads again when you come back to it, if something changed.
+
+## [0.24.0-workloads.1] - 2026-12-31
+
+> A pre-release from the branch `workloads`, to try Kuratio Workloads. Only the chart `kur8io-workloads` is published; for Kuratio in the cluster use 0.23.0. All its fault tests pass on kind. **Not tried yet** on a real OpenShift: the login, the router and the metrics API there. The API can still change, so an upgrade to a later version may need a new install.
+
+### Added
+- **Kuratio Workloads** — Kuratio for the teams' own applications, on OpenShift or any other Kubernetes: a program and a chart of its own (`kur8io-workloads`), from the same image. Its Policy, incidents and remediations are in the namespace where things happen, and the usual roles `view`, `edit` and `admin` there decide who sees, approves and sets them. A namespace joins with a Policy, and lets Kuratio restart pods with a RoleBinding. 19 checks, one repair. They say why a container restarts, such as a slow Java start that its liveness probe never lets finish, and which `startupProbe` to add. They find PodDisruptionBudgets that block a drain or cover nothing, and CPU or memory with a wrong unit, such as `1M` cpu, `1m` memory or `10` instead of `10m`; the incident says what was probably meant. See [Kuratio Workloads](docs/workloads.md). Nothing changes for Kuratio in the cluster.
+- **One list of all your incidents** — in the web UI of Kuratio Workloads every user sees all namespaces that they may read, and nothing of the others. It signs in with OpenShift's own login, or with OIDC.
+
 ## [0.23.1] - 2026-12-31
 
 > The kind and k3s lab fault-injection suites were run on v0.22.0. Every test that failed was at fault itself, not Kuratio; the repaired tests pass on v0.23.0. The test of the changed check passes on kind. The OKD suite was **not run**.

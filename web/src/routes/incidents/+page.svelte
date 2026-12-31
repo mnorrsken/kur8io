@@ -4,6 +4,7 @@
 	import IncidentTable from '#lib/components/IncidentTable.svelte';
 	import Loading from '#lib/components/Loading.svelte';
 	import { api } from '#lib/api.ts';
+	import { app } from '#lib/app.svelte.ts';
 	import { Fetcher } from '#lib/fetcher.svelte.ts';
 	import { applyFilters, type Facet } from '#lib/filter.ts';
 	import { targetText } from '#lib/format.ts';
@@ -16,11 +17,12 @@
 		f.run(() => api<IncidentRow[]>('incidents'), 'incidents');
 	});
 	const facets: Facet<IncidentRow>[] = [
+		...(app.workloads ? [{ key: 'namespace', label: 'Namespace', get: (r: IncidentRow) => r.namespace, multi: true }] : []),
 		{ key: 'state', label: 'State', get: (r) => (r.phase === 'Resolved' ? 'resolved' : 'open') },
 		{ key: 'severity', label: 'Severity', get: (r) => r.severity },
 		{ key: 'phase', label: 'Phase', get: (r) => r.phase },
 		{ key: 'domain', label: 'Domain', get: (r) => r.domain },
-		{ key: 'node', label: 'Node', get: (r) => r.node }
+		...(app.workloads ? [] : [{ key: 'node', label: 'Node', get: (r: IncidentRow) => r.node }])
 	];
 	const rows = $derived(
 		applyFilters(f.data ?? [], page.url.searchParams, facets, (r) => [

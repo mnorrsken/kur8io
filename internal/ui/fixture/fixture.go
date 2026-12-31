@@ -42,14 +42,18 @@ type Source struct {
 	mu       sync.RWMutex
 	objs     map[string][]map[string]any
 	events   map[string][]model.Event     // by involved object UID
-	approved map[string]*model.ApprovedBy // by remediation name
+	approved map[string]*model.ApprovedBy // by namespace/name of the remediation
+	// users is set in the fixture of Kuratio Workloads.
+	users map[string]rights
 }
 
 // New loads the fixture with its times moved so that Anchor becomes now.
-func New(now time.Time) (*Source, error) {
+func New(now time.Time) (*Source, error) { return load(clusterYAML, now) }
+
+func load(docs string, now time.Time) (*Source, error) {
 	s := &Source{now: now, objs: map[string][]map[string]any{}, events: map[string][]model.Event{}, approved: map[string]*model.ApprovedBy{}}
 	shift := now.Sub(Anchor)
-	for i, doc := range regexp.MustCompile(`(?m)^---\s*$`).Split(clusterYAML, -1) {
+	for i, doc := range regexp.MustCompile(`(?m)^---\s*$`).Split(docs, -1) {
 		if strings.TrimSpace(doc) == "" {
 			continue
 		}
@@ -80,7 +84,7 @@ func New(now time.Time) (*Source, error) {
 			return nil, fmt.Errorf("fixture document %d: unknown kind %q", i, kind)
 		}
 		if by := kube.ApprovalSetBy(o); by != nil {
-			s.approved[name(o)] = by
+			s.approved[key(o)] = by
 		}
 		kube.TrimObject(o)
 		s.objs[res] = append(s.objs[res], o)
@@ -128,14 +132,27 @@ func name(o map[string]any) string {
 	return n
 }
 
+// key is an object's namespace, which is empty in the cluster version, and name.
+func key(o map[string]any) string {
+	md, _ := o["metadata"].(map[string]any)
+	ns, _ := md["namespace"].(string)
+	return ns + "/" + name(o)
+}
+
 // User is who the fixture says is signed in.
 const User = "jane@example.com"
 
 // Token stands in for the login: fixture mode has none.
 func Token(*http.Request) (string, error) { return "fixture", nil }
 
-// Access lets everybody do everything in the made-up cluster.
-func (s *Source) Access(context.Context, string, string, string, string) (model.Access, error) {
+// Access lets everybody do everything in the made-up cluster. In that of Kuratio
+// Workloads it depends on the user.
+func (s *Source) Access(_ context.Context, token string, ask model.Ask) (model.Access, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.users != nil {
+		return model.Access{User: token, Allowed: s.users[token].may(ask.Verb, ask.Namespace)}, nil
+	}
 	return model.Access{User: User, Allowed: true}, nil
 }
 
@@ -143,7 +160,7 @@ func (s *Source) Access(context.Context, string, string, string, string) (model.
 func (s *Source) Approve(_ context.Context, _ string, d model.Decision) error {
 	s.mu.Lock()
 	for i, o := range s.objs[model.Remediations] {
-		if name(o) != d.Name {
+		if key(o) != d.Namespace+"/"+d.Name {
 			continue
 		}
 		// Readers hold the old maps, so change copies.
@@ -154,7 +171,7 @@ func (s *Source) Approve(_ context.Context, _ string, d model.Decision) error {
 		o["spec"] = spec
 		s.objs[model.Remediations][i] = o
 		now := time.Now()
-		s.approved[d.Name] = &model.ApprovedBy{User: d.User, Program: "kur8io-ui", Time: &now}
+		s.approved[key(o)] = &model.ApprovedBy{User: d.User, Program: "kur8io-ui", Time: &now}
 	}
 	s.mu.Unlock()
 	if s.OnChange != nil {
@@ -164,10 +181,10 @@ func (s *Source) Approve(_ context.Context, _ string, d model.Decision) error {
 }
 
 // ApprovedBy returns who set the approval of a remediation.
-func (s *Source) ApprovedBy(_ context.Context, name string) (*model.ApprovedBy, error) {
+func (s *Source) ApprovedBy(_ context.Context, namespace, name string) (*model.ApprovedBy, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.approved[name], nil
+	return s.approved[namespace+"/"+name], nil
 }
 
 // Synced is always true.

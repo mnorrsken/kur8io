@@ -1,0 +1,149 @@
+# Built-in rules: PodDisruptionBudgets of the teams that do not do what a budget
+# is for: let a node be drained, but only some pods at a time.
+#
+# workload-pdb-blocks-drain: the budget never lets a pod go, also when all pods
+# are healthy, such as maxUnavailable 0, or minAvailable 1 with one replica.
+# A drain of the pod's node waits forever, and so does an upgrade of the
+# cluster. Budgets that an operator made and owns are left out: some block a
+# drain on purpose.
+#
+# workload-pdb-broken: Kubernetes cannot count the budget's pods, or a second
+# budget covers the same ones. It then refuses every eviction.
+#
+# workload-pdb-no-pods: the budget covers nothing, mostly because of a wrong
+# label. One whose Deployment or StatefulSet is scaled to 0 is fine.
+#
+# All of them are only reported, with a proposed value (decided 2026-12-31):
+# Kuratio never changes a budget. The first two are the same as
+# capacity-pdb-blocks-drain and capacity-pdb-broken of Kuratio for the cluster.
+#
+# Fault tests: test/fault/workloads_test.go (kind, make test-fault-workloads).
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: workload-pdb-blocks-drain
+spec:
+  description: >-
+    This PodDisruptionBudget wants all of its pods running, so none may ever be moved. A drain of
+    their node waits forever, and an upgrade of the cluster with it. Allow one pod to be away, or
+    run one more.
+  domain: workloads
+  severity: warning
+  interval: 1m
+  for: 10m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: policy/v1
+      kind: PodDisruptionBudget
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && has(object.status.expectedPods) && object.status.expectedPods > 0 &&
+    object.status.disruptionsAllowed == 0 && object.status.desiredHealthy >= object.status.expectedPods &&
+    !(has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(o, has(o.controller) && o.controller))
+  evidence:
+    - name: budget
+      expression: >-
+        (has(object.spec.minAvailable) ? 'minAvailable ' + string(object.spec.minAvailable) :
+        (has(object.spec.maxUnavailable) ? 'maxUnavailable ' + string(object.spec.maxUnavailable) : 'none')) +
+        ', pods ' + string(object.status.expectedPods)
+    - name: proposed
+      expression: >-
+        object.status.expectedPods > 1 ? 'maxUnavailable: 1 (and no minAvailable)' :
+        'run 2 replicas with maxUnavailable: 1; with one replica, delete the budget: a drain then stops the pod for a moment'
+---
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: workload-pdb-broken
+spec:
+  description: >-
+    This PodDisruptionBudget cannot work. Kubernetes cannot count its pods, or another budget covers
+    the same ones, so it refuses to move any of them. A drain of their node waits forever, and an
+    upgrade of the cluster with it.
+  domain: workloads
+  severity: warning
+  interval: 1m
+  for: 10m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: policy/v1
+      kind: PodDisruptionBudget
+      related:
+        - {name: budgets, apiVersion: policy/v1, kind: PodDisruptionBudget}
+  variables:
+    - name: syncFailed
+      expression: >-
+        has(object.status.conditions) ?
+        object.status.conditions.filter(c, c.type == 'DisruptionAllowed' && c.reason == 'SyncFailed') : []
+    - name: labels
+      expression: >-
+        has(object.spec.selector) && has(object.spec.selector.matchLabels) ? object.spec.selector.matchLabels : {}
+    # The budgets that select all the pods of this one. Of two that overlap
+    # the narrower one is reported, or the last by name. Kubernetes keeps only
+    # one of them up to date: the other can say 0 pods for ever.
+    - name: overlaps
+      expression: >-
+        has(object.spec.selector) && !has(object.spec.selector.matchExpressions) ?
+        related.budgets.filter(o, o.metadata.uid != object.metadata.uid &&
+        has(o.spec.selector) && !has(o.spec.selector.matchExpressions) &&
+        [has(o.spec.selector.matchLabels) ? o.spec.selector.matchLabels : {}].exists(labels,
+        labels.all(k, k in variables.labels && variables.labels[k] == labels[k]) &&
+        (size(labels) < size(variables.labels) || o.metadata.name < object.metadata.name))) : []
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && (size(variables.syncFailed) > 0 ||
+    (size(variables.overlaps) > 0 && (variables.overlaps + [object]).exists(b,
+    has(b.status) && has(b.status.expectedPods) && b.status.expectedPods > 0)))
+  evidence:
+    - name: cannot-count
+      expression: variables.syncFailed.map(c, c.message).join('')
+    - name: same-pods-as
+      expression: variables.overlaps.map(o, o.metadata.name).join(', ')
+    - name: proposed
+      expression: >-
+        size(variables.syncFailed) > 0 ?
+        'use minAvailable with a number, or delete the budget' : 'keep one of the budgets'
+---
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: workload-pdb-no-pods
+spec:
+  description: >-
+    This PodDisruptionBudget covers no pods, so it protects nothing. Mostly a label in its selector
+    is wrong, or the application is gone and left the budget behind.
+  domain: workloads
+  severity: warning
+  interval: 1m
+  for: 10m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: policy/v1
+      kind: PodDisruptionBudget
+      related:
+        - {name: deployments, apiVersion: apps/v1, kind: Deployment}
+        - {name: statefulSets, apiVersion: apps/v1, kind: StatefulSet}
+        - {name: pods, apiVersion: v1, kind: Pod}
+  # A budget without a selector covers nothing, one with an empty selector all
+  # pods of the namespace. Kubernetes also counts 0 for pods without a
+  # controller, so the pods are looked at too.
+  variables:
+    - name: labels
+      expression: >-
+        (related.deployments + related.statefulSets).map(w, w.spec.template).filter(t, has(t.metadata) && has(t.metadata.labels))
+        .map(t, t.metadata.labels) + related.pods.filter(p, has(p.metadata.labels)).map(p, p.metadata.labels)
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && has(object.status.expectedPods) && object.status.expectedPods == 0 &&
+    !(has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(o, has(o.controller) && o.controller)) &&
+    (!has(object.spec.selector) || (has(object.spec.selector.matchLabels) && !has(object.spec.selector.matchExpressions) &&
+    !variables.labels.exists(l, object.spec.selector.matchLabels.all(k, k in l && l[k] == object.spec.selector.matchLabels[k]))))
+  evidence:
+    - name: selector
+      expression: >-
+        has(object.spec.selector) ? object.spec.selector.matchLabels.map(k, k + '=' + object.spec.selector.matchLabels[k]).join(', ') : 'none'
+    - name: labels-in-use
+      expression: >-
+        (related.deployments + related.statefulSets).map(w, w.metadata.name + ': ' +
+        (has(w.spec.template.metadata) && has(w.spec.template.metadata.labels) ?
+        w.spec.template.metadata.labels.map(k, k + '=' + w.spec.template.metadata.labels[k]).join(', ') : 'none')).join('; ')

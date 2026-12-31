@@ -86,6 +86,9 @@ var notObjects = map[string]bool{"Endpoint": true, "Webhook": true, "Plugin": tr
 // reader): Events and arbitrary target kinds are not in the cache.
 type Collector struct {
 	Reader client.Reader
+	// Rules is the namespace of the Checks and Runbooks, empty where they are
+	// cluster-scoped.
+	Rules string
 }
 
 // Collect builds the bundle for inc. It never fails: what cannot be read is
@@ -114,7 +117,7 @@ func (c *Collector) Collect(ctx context.Context, inc *kur8iov1alpha1.Incident, n
 	}
 
 	var rbs kur8iov1alpha1.RunbookList
-	if err := c.Reader.List(ctx, &rbs); err != nil {
+	if err := c.Reader.List(ctx, &rbs, client.InNamespace(c.Rules)); err != nil {
 		fail("runbooks: %v", err)
 	}
 	for _, rb := range rbs.Items {
@@ -135,7 +138,7 @@ func (c *Collector) Collect(ctx context.Context, inc *kur8iov1alpha1.Incident, n
 func (c *Collector) targetKind(ctx context.Context, inc *kur8iov1alpha1.Incident) (schema.GroupVersionKind, error) {
 	kind := inc.Spec.Target.Kind
 	var chk kur8iov1alpha1.Check
-	readErr := c.Reader.Get(ctx, client.ObjectKey{Name: inc.Spec.CheckRef}, &chk)
+	readErr := c.Reader.Get(ctx, client.ObjectKey{Namespace: c.Rules, Name: inc.Spec.CheckRef}, &chk)
 	if src := chk.Spec.Source.Kubernetes; readErr == nil && src != nil {
 		apiVersion := ""
 		switch {

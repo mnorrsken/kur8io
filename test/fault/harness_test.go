@@ -117,7 +117,7 @@ func TestMain(m *testing.M) {
 		env.Context = "default"
 	case topologyK3sHA:
 		env.Context = env.Cluster
-	case topologyOKD:
+	case topologyOKD, topologyWorkloadsOKD:
 		env.Context = "admin"
 	}
 	if err := setup(); err != nil {
@@ -142,7 +142,7 @@ func setup() error {
 			return err
 		}
 	}
-	if env.Topology == topologyOKD {
+	if env.Topology == topologyOKD || env.Topology == topologyWorkloadsOKD {
 		// The ansible workspace saves the lab's kubeconfig there.
 		home, err := os.UserHomeDir()
 		if err != nil {
@@ -157,6 +157,13 @@ func setup() error {
 	if err != nil {
 		return err
 	}
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		return err
+	}
+	if onWorkloads() {
+		return setupWorkloads(cfg, root)
+	}
 	s := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(s)
 	_ = kur8iov1alpha1.AddToScheme(s)
@@ -166,10 +173,6 @@ func setup() error {
 		return err
 	}
 
-	root, err := filepath.Abs(filepath.Join("..", ".."))
-	if err != nil {
-		return err
-	}
 	if env.CNI, err = findCNI(context.Background()); err != nil {
 		return err
 	}

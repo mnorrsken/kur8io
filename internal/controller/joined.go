@@ -58,7 +58,7 @@ func (r *IncidentReconciler) joinable(ctx context.Context, inc *kur8iov1alpha1.I
 		reader = r.Client
 	}
 	var list kur8iov1alpha1.RemediationList
-	if err := reader.List(ctx, &list); err != nil {
+	if err := reader.List(ctx, &list, client.InNamespace(inc.Namespace)); err != nil {
 		return "", fmt.Errorf("listing remediations: %w", err)
 	}
 	if slices.ContainsFunc(list.Items, func(o kur8iov1alpha1.Remediation) bool { return o.Name == own }) {
@@ -82,7 +82,7 @@ func (r *IncidentReconciler) joinable(ctx context.Context, inc *kur8iov1alpha1.I
 			continue
 		}
 		var orb kur8iov1alpha1.Runbook
-		if err := r.Get(ctx, client.ObjectKey{Name: o.Spec.RunbookRef}, &orb); err != nil {
+		if err := r.Get(ctx, r.Tenancy.rule(o.Spec.RunbookRef), &orb); err != nil {
 			if apierrors.IsNotFound(err) {
 				continue
 			}
@@ -140,7 +140,7 @@ func (r *IncidentReconciler) judgeJoined(ctx context.Context, inc *kur8iov1alpha
 	var ver kur8iov1alpha1.Verification
 	if st.Diagnosis != nil {
 		var rb kur8iov1alpha1.Runbook
-		if err := r.Get(ctx, client.ObjectKey{Name: st.Diagnosis.RunbookRef}, &rb); err == nil {
+		if err := r.Get(ctx, r.Tenancy.rule(st.Diagnosis.RunbookRef), &rb); err == nil {
 			ver = rb.Spec.Verification
 		} else if !apierrors.IsNotFound(err) {
 			return 0, fmt.Errorf("reading runbook %s: %w", st.Diagnosis.RunbookRef, err)
@@ -150,7 +150,7 @@ func (r *IncidentReconciler) judgeJoined(ctx context.Context, inc *kur8iov1alpha
 	if delay <= 0 {
 		delay = defaultVerificationDelay
 	}
-	interval, err := checkInterval(ctx, r.Client, inc.Spec.CheckRef)
+	interval, err := checkInterval(ctx, r.Client, r.Tenancy.rule(inc.Spec.CheckRef))
 	if err != nil {
 		return 0, err
 	}
@@ -202,7 +202,7 @@ func stepsSucceeded(rem *kur8iov1alpha1.Remediation) bool {
 // requeues the one it was made for.
 func (r *IncidentReconciler) joinedIncidents(ctx context.Context, o client.Object) []reconcile.Request {
 	var list kur8iov1alpha1.IncidentList
-	if err := r.List(ctx, &list); err != nil {
+	if err := r.List(ctx, &list, client.InNamespace(o.GetNamespace())); err != nil {
 		return nil
 	}
 	var reqs []reconcile.Request

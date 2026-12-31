@@ -5,7 +5,9 @@ import type { Detail, PolicyObject } from './types';
 export class APIError extends Error {
 	constructor(
 		message: string,
-		public status: number
+		public status: number,
+		/** Only a new login helps, and the user must start it. */
+		public signin = false
 	) {
 		super(message);
 	}
@@ -50,12 +52,15 @@ async function handle<T>(res: Response): Promise<T> {
 	}
 	if (!res.ok) {
 		let msg = res.statusText;
+		let signin = false;
 		try {
-			msg = (await res.json()).error ?? msg;
+			const body = await res.json();
+			msg = body.error ?? msg;
+			signin = body.signin === true;
 		} catch {
 			/* not JSON */
 		}
-		throw new APIError(msg, res.status);
+		throw new APIError(msg, res.status, signin);
 	}
 	return res.status === 204 ? (undefined as T) : res.json();
 }

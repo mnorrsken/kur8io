@@ -45,18 +45,35 @@ type Overview struct {
 	// Policy is the raw cluster Policy, or nil: its status (domains,
 	// maintenance, plugins) is shown as the controller wrote it.
 	Policy map[string]any `json:"policy"`
+	// Namespaces are those the rest is about, in Kuratio Workloads.
+	Namespaces []NamespaceRow `json:"namespaces,omitempty"`
 }
 
 // MaxRecent is how many finished remediations the overview lists.
 const MaxRecent = 10
 
-// Overview builds the overview.
-func (s *Snapshot) Overview() *Overview {
-	o := &Overview{
-		OpenByPhase: map[string]int{}, Domains: []DomainRow{}, AwaitingApproval: []RemediationRow{},
-		Held: []RemediationRow{}, Paused: s.Paused(),
+func newOverview() *Overview {
+	return &Overview{
+		OpenByPhase: map[string]int{}, Domains: []DomainRow{}, AwaitingApproval: []RemediationRow{}, Held: []RemediationRow{},
 		OpenIncidents: []IncidentRow{}, OpenGroups: []GroupRow{}, Recent: []RemediationRow{}, ChecksFailing: []CheckRow{}, RunbooksFailing: []RunbookRow{},
 	}
+}
+
+// sort puts the rows in order, and cuts the list of finished remediations.
+func (o *Overview) sort() {
+	slices.SortFunc(o.OpenIncidents, CompareUrgent)
+	slices.SortFunc(o.AwaitingApproval, CompareNewest)
+	slices.SortFunc(o.Held, CompareNewest)
+	slices.SortFunc(o.Recent, compareFinished)
+	o.Recent = o.Recent[:min(len(o.Recent), MaxRecent)]
+	slices.SortFunc(o.ChecksFailing, func(a, b CheckRow) int { return cmp.Compare(a.Name, b.Name) })
+	slices.SortFunc(o.RunbooksFailing, func(a, b RunbookRow) int { return cmp.Compare(a.Name, b.Name) })
+}
+
+// Overview builds the overview.
+func (s *Snapshot) Overview() *Overview {
+	o := newOverview()
+	o.Paused = s.Paused()
 	o.Counts.Checks, o.Counts.Runbooks = len(s.Checks), len(s.Runbooks)
 	o.Counts.Incidents, o.Counts.Remediations = len(s.Incidents), len(s.Remediations)
 
@@ -87,7 +104,7 @@ func (s *Snapshot) Overview() *Overview {
 			d.Checks++
 		}
 		row := s.CheckRow(c)
-		if row.LastResult == string(kv1.CheckError) || (row.Ready != nil && row.Ready.Status == "False") {
+		if row.failing() {
 			o.ChecksFailing = append(o.ChecksFailing, row)
 		}
 	}
@@ -96,7 +113,7 @@ func (s *Snapshot) Overview() *Overview {
 			d.Runbooks++
 		}
 		row := s.RunbookRow(rb)
-		if row.OpenBreakers > 0 || (row.Ready != nil && row.Ready.Status == "False") {
+		if row.failing() {
 			o.RunbooksFailing = append(o.RunbooksFailing, row)
 		}
 	}
@@ -114,7 +131,6 @@ func (s *Snapshot) Overview() *Overview {
 		}
 		o.OpenIncidents = append(o.OpenIncidents, s.IncidentRow(inc))
 	}
-	slices.SortFunc(o.OpenIncidents, CompareUrgent)
 	for _, g := range s.Groups {
 		if row := s.GroupRow(g); row.End == nil {
 			o.OpenGroups = append(o.OpenGroups, row)
@@ -134,26 +150,7 @@ func (s *Snapshot) Overview() *Overview {
 			o.Recent = append(o.Recent, row)
 		}
 	}
-	newest := func(a, b RemediationRow) int {
-		return cmp.Or(b.Created.Compare(a.Created), cmp.Compare(a.Name, b.Name))
-	}
-	slices.SortFunc(o.AwaitingApproval, newest)
-	slices.SortFunc(o.Held, newest)
-	slices.SortFunc(o.Recent, func(a, b RemediationRow) int {
-		ta, tb := a.Created, b.Created
-		if a.Completed != nil {
-			ta = *a.Completed
-		}
-		if b.Completed != nil {
-			tb = *b.Completed
-		}
-		return cmp.Or(tb.Compare(ta), cmp.Compare(a.Name, b.Name))
-	})
-	if len(o.Recent) > MaxRecent {
-		o.Recent = o.Recent[:MaxRecent]
-	}
-	slices.SortFunc(o.ChecksFailing, func(a, b CheckRow) int { return cmp.Compare(a.Name, b.Name) })
-	slices.SortFunc(o.RunbooksFailing, func(a, b RunbookRow) int { return cmp.Compare(a.Name, b.Name) })
+	o.sort()
 	for _, d := range domains {
 		o.Domains = append(o.Domains, *d)
 	}

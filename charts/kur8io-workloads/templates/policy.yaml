@@ -1,0 +1,25 @@
+{{- $p := .Values.platform }}
+{{- if not (has $p.mode (list "observe" "suggest" "enforce")) }}
+{{- fail (printf "platform.mode is %q; use observe, suggest or enforce" $p.mode) }}
+{{- end }}
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Policy
+metadata:
+  name: platform
+  labels:
+    {{- include "kur8io-workloads.labels" (list . "controller") | nindent 4 }}
+spec:
+  defaultMode: {{ $p.mode }}
+  {{- if $p.paused }}
+  paused: true
+  {{- end }}
+  rateLimits:
+    maxActionsPerHour: {{ $p.maxActionsPerHour }}
+  {{- with $p.maintenanceWindows }}
+  maintenanceWindows:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with $p.notification }}
+  notification:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}

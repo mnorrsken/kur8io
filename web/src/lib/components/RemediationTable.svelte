@@ -1,7 +1,9 @@
 <script lang="ts">
 	import Pill from './Pill.svelte';
 	import Time from './Time.svelte';
+	import { app } from '../app.svelte';
 	import { href, targetText } from '../format';
+	import { rowKey } from '../namespace';
 	import { finished, tone } from '../status';
 	import type { RemediationRow } from '../types';
 
@@ -13,19 +15,20 @@
 		<table class="table">
 			<thead>
 				<tr>
-					<th>Remediation</th><th>Phase</th><th>Risk</th><th>Runbook</th><th>Target</th><th>Steps</th><th>Why</th><th
+					<th>Remediation</th>{#if app.workloads}<th>Namespace</th>{/if}<th>Phase</th><th>Risk</th><th>Runbook</th><th>Target</th><th>Steps</th><th>Why</th><th
 						>Created</th
 					>
 				</tr>
 			</thead>
 			<tbody>
-				{#each rows as r (r.name)}
+				{#each rows as r (rowKey(r))}
 					<tr class={{ done: finished(r.phase) }}>
-						<td><a class="link mono" href={href('remediations', r.name)}>{r.name}</a>
+						<td><a class="link mono" href={href('remediations', r.name, r.namespace)}>{r.name}</a>
 							{#if r.joined?.length}<span class="pill" title={[r.incident, ...r.joined].join('\n')}
 									>for {r.joined.length + 1} incidents</span
 								>{/if}</td
 						>
+						{#if app.workloads}<td class="mono">{r.namespace}</td>{/if}
 						<td>
 							<Pill tone={tone('remediation', r.phase)} text={r.phase || 'New'} />
 							{#if r.dryRun}<span class="pill">dry run</span>{/if}

@@ -1,0 +1,141 @@
+# Kuratio Workloads. A namespace joins when it has a Policy named default:
+# see docs/workloads.md.
+
+# One replica works; a second one only takes over when it is gone.
+replicaCount: 1
+
+image:
+  repository: ghcr.io/mnorrsken/kur8io
+  pullPolicy: IfNotPresent
+  # Empty uses the chart's appVersion.
+  tag: ""
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  annotations: {}
+  name: ""
+
+podAnnotations: {}
+
+# No user ID: OpenShift gives each namespace its own. The image has 65532.
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: [ALL]
+
+resources:
+  requests:
+    cpu: 20m
+    memory: 64Mi
+  limits:
+    memory: 512Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+manager:
+  leaderElect: true
+  # debug, info or error.
+  logLevel: info
+  healthPort: 8081
+  # Requests per second to the API server at most. Every check reads every
+  # namespace that joined.
+  apiQPS: 50
+
+# The Policy named platform: the most that the Policies of the namespaces may.
+# The lower mode of the two counts.
+platform:
+  # observe: record incidents only. suggest: propose repairs that wait for
+  # approval. enforce: also run low-risk repairs without asking, where the
+  # team's Policy says so too.
+  mode: observe
+  # Stops the repairs in all namespaces.
+  paused: false
+  # Repairs started per hour, in all namespaces together. When something that
+  # all teams use breaks, everything looks sick at once.
+  maxActionsPerHour: 30
+  # Times without repairs, for all namespaces: {name, schedule, duration}.
+  maintenanceWindows: []
+  # Where incidents are announced: the Policy's spec.notification. Notices to
+  # Alertmanager have the label namespace, to route them to the teams.
+  notification: {}
+
+rules:
+  # The built-in checks and runbooks.
+  enabled: true
+
+# The web UI: every user sees the incidents of all namespaces that they may read,
+# in one list, and approves with their own rights. Needs a login.
+ui:
+  enabled: false
+  replicaCount: 1
+  # debug, info, warn or error
+  logLevel: info
+  # The host name that people open, such as kuratio.apps.example.com. Always
+  # with https.
+  host: ""
+  auth:
+    # Login with OpenShift's own OAuth server. The chart makes an OAuthClient,
+    # which needs cluster-admin to install.
+    openshift:
+      enabled: true
+      # Name of the OAuthClient. Empty: made from the release name.
+      clientID: ""
+      # The secret is made on the first install and read back on an upgrade. A
+      # tool that only renders the chart (Argo CD, helm template) would make a
+      # new one each time: there, make the OAuthClient and a Secret with the
+      # keys "client-secret" and "session-key" (32+ random bytes) yourself.
+      existingSecret: ""
+      # ConfigMap with the key ca-bundle.crt: more CAs to trust for the OAuth
+      # server's route. Only needed when its certificate is from a CA of your own
+      # that the cluster's pods do not know.
+      caConfigMap: ""
+    # Login with OpenID Connect, where the API server trusts the same issuer
+    # and client ID.
+    oidc:
+      enabled: false
+      issuerURL: ""
+      clientID: ""
+      scopes: "openid profile email"
+      # Secret with the keys "client-secret" and "session-key".
+      existingSecret: ""
+      # Lab use only: create the secret from this value.
+      clientSecret: ""
+  route:
+    enabled: true
+    annotations: {}
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+    tlsSecretName: ""
+  podAnnotations: {}
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+# More kinds that your own checks read, in all namespaces. Never Secrets.
+# Such as: [{apiGroups: [kafka.strimzi.io], resources: [kafkatopics]}]
+extraReadRules: []
+
+metrics:
+  enabled: false
+  port: 8443
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    labels: {}

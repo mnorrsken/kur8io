@@ -3,6 +3,8 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,6 +16,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"k8s.io/client-go/rest"
 
 	"github.com/mnorrsken/kur8io/internal/ui/api"
 	"github.com/mnorrsken/kur8io/internal/ui/auth"
@@ -55,6 +59,15 @@ func run() error {
 		"let signed-in users approve remediations with their own Kubernetes rights; the API server must trust the OIDC issuer and client ID (env OIDC_APPROVALS)")
 	editing := flag.Bool("oidc-editing", env("OIDC_EDITING", "") == "true",
 		"let signed-in users change checks, runbooks and policies with their own Kubernetes rights; needs the same as -oidc-approvals (env OIDC_EDITING)")
+	workloads := flag.Bool("workloads", env("WORKLOADS", "") == "true",
+		"show Kuratio Workloads: each user sees the namespaces that Kubernetes lets them read; needs a login (env WORKLOADS)")
+	namespace := flag.String("namespace", env("POD_NAMESPACE", ""), "with -workloads: the namespace that Kuratio Workloads runs in (env POD_NAMESPACE)")
+	var osLogin openShiftLogin
+	flag.StringVar(&osLogin.clientID, "openshift-client-id", env("OPENSHIFT_CLIENT_ID", ""),
+		"with -workloads: name of the OAuthClient; enables the login with OpenShift's own OAuth server (env OPENSHIFT_CLIENT_ID)")
+	flag.StringVar(&osLogin.redirectURL, "openshift-redirect-url", env("OPENSHIFT_REDIRECT_URL", ""), "external URL of /auth/callback (env OPENSHIFT_REDIRECT_URL)")
+	flag.StringVar(&osLogin.caFile, "openshift-ca-file", env("OPENSHIFT_CA_FILE", ""),
+		"file with more CA certificates to trust for the OAuth server (env OPENSHIFT_CA_FILE)")
 	flag.Parse()
 
 	if *showVersion {
@@ -69,60 +82,51 @@ func run() error {
 	if writes && *oidcIssuer == "" && !*useFixture {
 		return errors.New("-oidc-approvals and -oidc-editing need OIDC login")
 	}
+	if err := checkWorkloads(*workloads, *useFixture, *namespace, *oidcIssuer, osLogin.clientID, *editing); err != nil {
+		return err
+	}
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	var (
-		idx     *model.Index
-		hub     *api.Hub
-		backend api.Backend
-		start   func(context.Context) error
-		asUser  interface {
-			api.Approver
-			api.Editor
-		}
+		idx *model.Index
+		hub *api.Hub
 	)
-	if *useFixture {
-		src, err := fixture.New(time.Now())
-		if err != nil {
-			return err
-		}
-		src.OnChange = func() {
-			idx.Invalidate()
-			hub.Notify()
-		}
-		backend, asUser = src, src
-		slog.Warn("fixture mode: serving a made-up cluster")
-	} else {
-		cfg, err := kube.RestConfig(*kubeconfig)
-		if err != nil {
-			return err
-		}
-		cache, err := kube.New(cfg, func() {
-			idx.Invalidate()
-			hub.Notify()
-		})
-		if err != nil {
-			return err
-		}
-		backend, start = cache, cache.Start
-		asUser = kube.NewAsUser(cfg)
+	src, err := open(*useFixture, *workloads, *kubeconfig, *namespace, func() {
+		idx.Invalidate()
+		hub.Notify()
+	})
+	if err != nil {
+		return err
 	}
-	idx = model.NewIndex(backend)
+	backend, asUser := src.backend, src.asUser
+	idx = src.idx
 	hub = api.NewHub(idx.Generation, time.Second)
 
 	mux := http.NewServeMux()
 	srv := api.New(idx, backend, hub, *useFixture)
-	srv.Register(mux)
-	if *useFixture {
+	var handler http.Handler = mux
+	switch {
+	case *useFixture && *workloads:
+		srv.EnableTenants(fixture.UserToken, asUser, asUser)
+		src.made.RegisterLogin(mux)
+	case *useFixture:
 		srv.EnableApprovals(fixture.Token, asUser)
 		srv.EnableEditing(fixture.Token, asUser)
 	}
-	mux.Handle("/", web.Handler())
-	var handler http.Handler = mux
-	if *oidcIssuer != "" {
+	if osLogin.clientID != "" && !*useFixture {
+		a, err := osLogin.auth(ctx, src)
+		if err != nil {
+			return err
+		}
+		a.Register(mux)
+		handler = a.Middleware(mux)
+		srv.EnableTenants(a.Token, asUser, asUser)
+		slog.Info("openshift login enabled", "client", osLogin.clientID)
+	}
+	if *oidcIssuer != "" && (!*workloads || !*useFixture) {
 		// Secrets come only from the environment, never from flags (they
 		// would show in the process list).
 		a, err := auth.New(ctx, auth.Config{
@@ -136,13 +140,17 @@ func run() error {
 			AllowedEmails: splitList(*oidcEmails),
 			SessionKey:    []byte(os.Getenv("SESSION_KEY")),
 			KeepToken:     writes && !*useFixture,
+			TokenForAll:   *workloads,
 		})
 		if err != nil {
 			return err
 		}
 		a.Register(mux)
 		handler = a.Middleware(mux)
-		if *approvals && !*useFixture {
+		if *workloads {
+			srv.EnableTenants(a.Token, asUser, asUser)
+		}
+		if *approvals && !*workloads && !*useFixture {
 			srv.EnableApprovals(a.Token, asUser)
 			slog.Info("approvals enabled: users act with their own Kubernetes rights")
 		}
@@ -152,10 +160,19 @@ func run() error {
 		}
 		slog.Info("oidc login enabled", "issuer", *oidcIssuer)
 	}
+	srv.Register(mux)
+	mux.Handle("/", web.Handler())
+	slog.Info("starting Kuratio UI", "version", version.Version, "commit", version.Commit)
+	return serve(ctx, *listen, handler, src)
+}
 
+// serve answers requests until ctx ends, and starts reading the source.
+func serve(ctx context.Context, listen string, handler http.Handler, src *source) error {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
 	// Requests (SSE streams in particular) end when the process is stopping.
 	httpSrv := &http.Server{
-		Addr: *listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second,
+		Addr: listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second,
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 	errc := make(chan error, 2)
@@ -165,7 +182,7 @@ func run() error {
 			errc <- fmt.Errorf("serving %s: %w", httpSrv.Addr, err)
 		}
 	}()
-	if start != nil {
+	if start := src.start; start != nil {
 		go func() {
 			t := time.Now()
 			if err := start(ctx); err != nil {
@@ -174,11 +191,9 @@ func run() error {
 				}
 				return
 			}
-			slog.Info("caches synced", "took", time.Since(t).Round(time.Millisecond), "kuratio", backend.Installed())
+			slog.Info("caches synced", "took", time.Since(t).Round(time.Millisecond), "kuratio", src.backend.Installed())
 		}()
 	}
-	slog.Info("starting Kuratio UI", "version", version.Version, "commit", version.Commit)
-
 	select {
 	case <-ctx.Done():
 	case err := <-errc:
@@ -191,6 +206,133 @@ func run() error {
 		slog.Warn("shutting down", "err", err)
 	}
 	return nil
+}
+
+// source is where the objects come from: a cluster, or a made-up one.
+type source struct {
+	idx     *model.Index
+	backend api.Backend
+	asUser  interface {
+		api.Approver
+		api.Editor
+		api.Reader
+	}
+	// made is the made-up cluster. The rest is only for a real one.
+	made   *fixture.Source
+	start  func(context.Context) error
+	cfg    *rest.Config
+	whoAmI func(ctx context.Context, token string) (string, error)
+}
+
+// open prepares the source; start reads it. changed is called on every change.
+func open(made, workloads bool, kubeconfig, namespace string, changed func()) (*source, error) {
+	var s source
+	if made {
+		load := fixture.New
+		if workloads {
+			load, namespace = fixture.NewWorkloads, fixture.WorkloadsNamespace
+		}
+		src, err := load(time.Now())
+		if err != nil {
+			return nil, err
+		}
+		src.OnChange = changed
+		s.made, s.backend, s.asUser = src, src, src
+		slog.Warn("fixture mode: serving a made-up cluster")
+	} else {
+		cfg, err := kube.RestConfig(kubeconfig)
+		if err != nil {
+			return nil, err
+		}
+		var cache *kube.Cache
+		user := kube.NewAsUser(cfg)
+		if workloads {
+			user = kube.NewAsUserOfWorkloads(cfg)
+			cache, err = kube.NewWorkloads(cfg, namespace, changed)
+		} else {
+			cache, err = kube.New(cfg, changed)
+		}
+		if err != nil {
+			return nil, err
+		}
+		s.backend, s.start, s.asUser, s.cfg, s.whoAmI = cache, cache.Start, user, cfg, user.WhoAmI
+	}
+	s.idx = model.NewIndex(s.backend)
+	if workloads {
+		s.idx = model.NewTenantIndex(s.backend, namespace)
+	}
+	return &s, nil
+}
+
+// checkWorkloads refuses settings of Kuratio Workloads that would show a team's
+// objects to others, or do nothing.
+func checkWorkloads(on, made bool, namespace, oidcIssuer, openShiftClient string, editing bool) error {
+	switch {
+	case !on && openShiftClient != "":
+		return errors.New("-openshift-client-id needs -workloads")
+	case !on:
+		return nil
+	case editing:
+		return errors.New("-oidc-editing does not work with -workloads")
+	case made:
+		return nil
+	case namespace == "":
+		return errors.New("-workloads needs -namespace")
+	case oidcIssuer == "" && openShiftClient == "":
+		return errors.New("-workloads needs a login: -openshift-client-id or -oidc-issuer-url")
+	case oidcIssuer != "" && openShiftClient != "":
+		return errors.New("set only one login: -openshift-client-id or -oidc-issuer-url")
+	}
+	return nil
+}
+
+// openShiftLogin is the login with OpenShift's own OAuth server.
+type openShiftLogin struct {
+	clientID, redirectURL, caFile string
+}
+
+func (o openShiftLogin) auth(ctx context.Context, src *source) (*auth.Auth, error) {
+	client, err := rest.HTTPClientFor(src.cfg)
+	if err != nil {
+		return nil, fmt.Errorf("creating the api client: %w", err)
+	}
+	oauth, err := o.oauthClient(src.cfg)
+	if err != nil {
+		return nil, err
+	}
+	return auth.NewOpenShift(ctx, auth.Config{
+		ClientID: o.clientID,
+		// Secrets come only from the environment, as for OIDC.
+		ClientSecret: os.Getenv("OPENSHIFT_CLIENT_SECRET"),
+		RedirectURL:  o.redirectURL,
+		SessionKey:   []byte(os.Getenv("SESSION_KEY")),
+		TokenForAll:  true,
+	}, auth.OpenShift{APIURL: src.cfg.Host, API: client, OAuth: oauth, WhoAmI: src.whoAmI})
+}
+
+// oauthClient trusts the system's CAs, those of the API server, which on
+// OpenShift include that of the default router, and those in caFile.
+func (o openShiftLogin) oauthClient(cfg *rest.Config) (*http.Client, error) {
+	pool, err := x509.SystemCertPool()
+	if err != nil {
+		return nil, fmt.Errorf("reading the system's CAs: %w", err)
+	}
+	pool.AppendCertsFromPEM(cfg.CAData)
+	for _, file := range []string{cfg.CAFile, o.caFile} {
+		if file == "" {
+			continue
+		}
+		pem, err := os.ReadFile(file)
+		if err != nil {
+			return nil, fmt.Errorf("reading CA file: %w", err)
+		}
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("no certificate in CA file %s", file)
+		}
+	}
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	return &http.Client{Transport: t, Timeout: 30 * time.Second}, nil
 }
 
 func splitList(s string) []string {

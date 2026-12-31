@@ -80,6 +80,10 @@ const (
 	// KindCheckWebhooks is faultWhen or an evidence rule of a Check with a
 	// Webhooks source. Variables: result, one webhook Service.
 	KindCheckWebhooks
+	// KindCheckWorkload is faultWhen or an evidence rule of a Check in Kuratio
+	// Workloads. Variables: object, now, related and involved, as for
+	// KindCheckKubernetes. It says nothing about the cluster.
+	KindCheckWorkload
 )
 
 func (k Kind) String() string {
@@ -102,6 +106,8 @@ func (k Kind) String() string {
 		return "check (NetworkPolicy source)"
 	case KindCheckWebhooks:
 		return "check (Webhooks source)"
+	case KindCheckWorkload:
+		return "check (workload)"
 	}
 	return fmt.Sprintf("Kind(%d)", int(k))
 }
@@ -127,6 +133,9 @@ var kindVariables = map[Kind][]cel.EnvOption{
 	KindCheckAdmission:     {cel.Variable("result", cel.DynType)},
 	KindCheckNetworkPolicy: {cel.Variable("result", cel.DynType)},
 	KindCheckWebhooks:      {cel.Variable("result", cel.DynType)},
+	KindCheckWorkload: {cel.Variable("object", cel.DynType), cel.Variable("now", cel.TimestampType),
+		cel.Variable("related", cel.MapType(cel.StringType, cel.ListType(cel.DynType))),
+		cel.Variable("involved", cel.MapType(cel.StringType, cel.DynType))},
 }
 
 const (
@@ -340,6 +349,8 @@ func (k Kind) label() string {
 		return "check_network_policy"
 	case KindCheckWebhooks:
 		return "check_webhooks"
+	case KindCheckWorkload:
+		return "check_workload"
 	}
 	return "unknown"
 }

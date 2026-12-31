@@ -55,7 +55,8 @@ help: ## Display this help.
 
 .PHONY: manifests
 manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.
-	"$(CONTROLLER_GEN)" rbac:roleName=manager-role crd webhook paths="./api/...;./internal/controller/..." output:crd:artifacts:config=config/crd/bases
+	"$(CONTROLLER_GEN)" rbac:roleName=manager-role crd webhook paths="./api/v1alpha1/...;./internal/controller/..." output:crd:artifacts:config=config/crd/bases
+	"$(CONTROLLER_GEN)" crd paths="./api/workloads/..." output:crd:artifacts:config=config/crd/workloads
 	"$(CONTROLLER_GEN)" rbac:roleName=agent-role paths="./internal/agent/..." output:rbac:artifacts:config=config/rbac/agent
 
 .PHONY: generate
@@ -233,6 +234,15 @@ K3S_LAB_HOSTS ?= 10.14.20.20 10.14.20.21
 K3S_LAB_USER ?= ubuntu
 K3S_HA_KUBECONFIG ?= $(or $(TMPDIR),/tmp)/$(FAULT_CLUSTER)-k3s-ha.yaml
 
+.PHONY: test-fault-workloads
+test-fault-workloads: ## Run the fault tests of Kuratio Workloads on a fresh kind cluster.
+	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-workloads >/dev/null 2>&1 || true
+	$(KIND) create cluster --name $(FAULT_CLUSTER)-workloads --config test/fault/kind.yaml
+	$(if $(PREBUILT_IMG),$(CONTAINER_TOOL) tag $(PREBUILT_IMG) $(FAULT_IMG),$(CONTAINER_TOOL) build -t $(FAULT_IMG) .)
+	$(KIND) load docker-image $(FAULT_IMG) --name $(FAULT_CLUSTER)-workloads
+	KIND_CLUSTER=$(FAULT_CLUSTER)-workloads FAULT_TOPOLOGY=workloads IMG=$(FAULT_IMG) \
+		go test -tags=fault ./test/fault/ -v -count=1 -parallel 20 -timeout 40m -run '^TestWorkload' $(FAULT_ARGS)
+
 .PHONY: test-fault-k3s
 test-fault-k3s: ## Run the k3s fault tests on the lab VMs. Reset them first: bin/ansible-run cluster k3s-lab --tags reset (ansible workspace).
 	$(CONTAINER_TOOL) build --platform linux/amd64 -t $(FAULT_IMG) .
@@ -261,6 +271,13 @@ test-fault-okd: ## Run the OVN-Kubernetes and OpenShift network fault tests on t
 	FAULT_TOPOLOGY=okd OKD_LAB_USER=$(OKD_LAB_USER) IMG=localhost/$(FAULT_IMG) \
 		go test -tags=fault ./test/fault/ -v -count=1 -timeout 120m -run '^Test(OVN|OVS|OpenShift)' $(FAULT_ARGS)
 
+.PHONY: test-fault-workloads-okd
+test-fault-workloads-okd: ## Run the fault tests of Kuratio Workloads on the OKD lab VM, with real Routes.
+	$(CONTAINER_TOOL) build --platform linux/amd64 -t localhost/$(FAULT_IMG) .
+	$(CONTAINER_TOOL) save localhost/$(FAULT_IMG) | ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new $(OKD_LAB_USER)@$(OKD_LAB_SERVER) sudo podman load
+	FAULT_TOPOLOGY=workloads-okd IMG=localhost/$(FAULT_IMG) \
+		go test -tags=fault ./test/fault/ -v -count=1 -parallel 20 -timeout 40m -run '^TestWorkload' $(FAULT_ARGS)
+
 .PHONY: cleanup-test-fault
 cleanup-test-fault: ## Delete the fault-injection clusters in Docker.
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER)
@@ -268,6 +285,7 @@ cleanup-test-fault: ## Delete the fault-injection clusters in Docker.
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-cilium
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-networking
 	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-platform
+	@$(KIND) delete cluster --name $(FAULT_CLUSTER)-workloads
 	@test/fault/k3s-ha.sh down $(FAULT_CLUSTER)-k3s-ha
 
 .PHONY: cleanup-test-e2e
@@ -290,14 +308,18 @@ scan: ## Trivy on the source tree and the image, as CI does (Docker).
 verify: test ui-test lint vuln helm-lint build ui ## The full local gate: tests, lint, vulnerabilities, chart, build.
 
 CHART ?= charts/kur8io
+WORKLOADS_CHART ?= charts/kur8io-workloads
 
 .PHONY: helm-sync
-helm-sync: manifests ## Copy the generated CRDs and the manager and agent roles into the chart, and the CRDs' schemas into the UI's made-up cluster. The generated files are the source of truth.
+helm-sync: manifests ## Copy the generated CRDs and the manager and agent roles into the charts, and the CRDs' schemas into the UI's made-up cluster. The generated files are the source of truth.
 	@mkdir -p $(CHART)/crds $(CHART)/files
 	rm -f $(CHART)/crds/*.yaml
 	cp config/crd/bases/*.yaml $(CHART)/crds/
 	cp config/rbac/role.yaml $(CHART)/files/manager-role.yaml
 	cp config/rbac/agent/role.yaml $(CHART)/files/agent-role.yaml
+	@mkdir -p $(WORKLOADS_CHART)/crds
+	rm -f $(WORKLOADS_CHART)/crds/*.yaml
+	cp config/crd/workloads/*.yaml $(WORKLOADS_CHART)/crds/
 	go test ./internal/ui/fixture -run TestSchemas -update
 
 .PHONY: reference
@@ -305,12 +327,20 @@ reference: ## Write docs/reference from pkg/catalog and the built-in rules. A te
 	go run ./hack/reference
 
 .PHONY: helm-lint
-helm-lint: helm-sync ## Lint the chart and check that it renders.
+helm-lint: helm-sync ## Lint the charts and check that they render.
 	helm lint $(CHART)
 	helm template kur8io $(CHART) --namespace kur8io-system > /dev/null
 	helm template kur8io $(CHART) --namespace kur8io-system --set ui.enabled=true,ui.ingress.enabled=true \
 		--set ui.auth.oidc.enabled=true,ui.auth.oidc.issuerURL=https://idp.example.com,ui.auth.oidc.clientID=c \
 		--set ui.auth.oidc.redirectURL=https://ui.example.com/auth/callback > /dev/null
+	helm lint $(WORKLOADS_CHART)
+	helm template kur8io-workloads $(WORKLOADS_CHART) --namespace kur8io-workloads > /dev/null
+	helm template kur8io-workloads $(WORKLOADS_CHART) --namespace kur8io-workloads \
+		--set ui.enabled=true,ui.host=ui.example.com > /dev/null
+	helm template kur8io-workloads $(WORKLOADS_CHART) --namespace kur8io-workloads \
+		--set ui.enabled=true,ui.host=ui.example.com,ui.auth.openshift.enabled=false,ui.route.enabled=false \
+		--set ui.auth.oidc.enabled=true,ui.auth.oidc.issuerURL=https://idp.example.com,ui.auth.oidc.clientID=c \
+		--set ui.auth.oidc.clientSecret=s,ui.ingress.enabled=true > /dev/null
 
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint linter
@@ -327,9 +357,10 @@ lint-config: golangci-lint ## Verify golangci-lint linter configuration
 ##@ Build
 
 .PHONY: build
-build: manifests generate fmt vet ## Build the manager and agent binaries.
+build: manifests generate fmt vet ## Build the manager, agent and workloads binaries.
 	go build -trimpath -ldflags '$(LDFLAGS)' -o bin/manager ./cmd/manager
 	go build -trimpath -ldflags '$(LDFLAGS)' -o bin/agent ./cmd/agent
+	go build -trimpath -ldflags '$(LDFLAGS)' -o bin/workloads ./cmd/workloads
 
 .PHONY: run
 run: manifests generate fmt vet ## Run a controller from your host.

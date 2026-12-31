@@ -1,0 +1,35 @@
+# Built-in rule: a Route that no router takes, such as one whose host another
+# namespace has. Nobody reaches the application there. Only reported. It
+# passes on a cluster without Routes.
+#
+# Fault test: test/fault/workloads_test.go (kind, with the CRD of Route, and the OKD lab).
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: workload-route-not-admitted
+spec:
+  description: >-
+    The router does not accept this Route, for example because another namespace has the same host
+    name. Nobody reaches the application there. The evidence has the reason.
+  domain: workloads
+  severity: warning
+  interval: 1m
+  for: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: route.openshift.io/v1
+      kind: Route
+      optional: true
+  # Several ingress controllers may look at a Route, each with an entry.
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && has(object.status) && has(object.status.ingress) &&
+    object.status.ingress.exists(i, has(i.conditions) && i.conditions.exists(c, c.type == 'Admitted' && c.status == 'False'))
+  evidence:
+    - name: host
+      expression: "has(object.spec.host) ? object.spec.host : ''"
+    - name: problems
+      expression: >-
+        object.status.ingress.map(i, has(i.conditions) ? i.conditions.filter(c, c.type == 'Admitted' && c.status == 'False')
+        .map(c, i.routerName + ' ' + (has(c.reason) ? c.reason : '') + ': ' + (has(c.message) ? c.message : '')).join('; ') : '')
+        .filter(s, s != '').join('; ')

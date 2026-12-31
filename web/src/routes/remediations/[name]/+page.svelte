@@ -16,14 +16,16 @@
 	import { Fetcher } from '#lib/fetcher.svelte.ts';
 	import { duration, href, runsOn, targetText } from '#lib/format.ts';
 	import { live } from '#lib/live.svelte.ts';
+	import { namespaceOf, objectPath } from '#lib/namespace.ts';
 	import { approvalText, tone } from '#lib/status.ts';
 	import type { RemediationDetail, Step, StepStatus } from '#lib/types.ts';
 
 	const name = $derived(page.params.name ?? '');
+	const namespace = $derived(namespaceOf(page.url.pathname));
 	const f = new Fetcher<RemediationDetail>();
 	function load() {
-		const n = name;
-		f.run(() => api<RemediationDetail>('remediations/' + encodeURIComponent(n)), n);
+		const n = objectPath('remediations', name, namespace);
+		f.run(() => api<RemediationDetail>(n), n);
 	}
 	$effect(() => {
 		live.cluster;
@@ -55,6 +57,11 @@
 
 <p class="crumb"><a href="/remediations">Remediations</a> /</p>
 <h1 class="page-title mono">{name}</h1>
+{#if namespace}
+	<p class="prose-sm muted">
+		in namespace <a class="link mono" href="/p/{encodeURIComponent(namespace)}/policy">{namespace}</a>
+	</p>
+{/if}
 
 <Loading {f}>
 	{#if d && o}
@@ -87,7 +94,7 @@
 			<Section title="What and where">
 				<dl class="kv">
 					<dt>Incident</dt>
-					<dd><a class="link mono" href={href('incidents', o.spec?.incidentRef ?? '')}>{o.spec?.incidentRef}</a>
+					<dd><a class="link mono" href={href('incidents', o.spec?.incidentRef ?? '', namespace)}>{o.spec?.incidentRef}</a>
 						{#if d.incidents?.length}<span class="muted">and {d.incidents.length} more</span>{/if}</dd
 					>
 					<dt>Runbook</dt>
