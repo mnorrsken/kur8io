@@ -519,6 +519,9 @@ spec:
 
 - The webhook gets a JSON body with the incident, its evidence and the `kubectl`
   command to look at it. `status` is `undiagnosed`, `held` or `resolved`.
+- `checkDescription` says in plain words what is wrong, and for a held repair `runbookDescription`
+  says what it does. They are the `description` of the [check and the runbook](docs/write-rules.md),
+  and the annotations `check_description` and `runbook_description` of the alert.
 - A held repair that several incidents wait for gives one notice. `incidents` in the JSON lists
   them, and the severity is their highest.
 - `group` in the JSON and as a label of the alert is the [group](#see-what-belongs-together) of

@@ -29,6 +29,9 @@ kind: Check
 metadata:
   name: node-cordoned-too-long
 spec:
+  description: >-
+    This node has been closed for new pods (cordoned) for more than 2 hours. Maybe somebody forgot
+    to open it again. Until then Kuratio opens no other incidents about it.
   domain: node
   severity: info
   interval: 5m
@@ -52,6 +55,9 @@ kind: Check
 metadata:
   name: node-drain-blocked
 spec:
+  description: >-
+    This pod stands on a cordoned node and may not be moved, because of its PodDisruptionBudget. A
+    drain of the node waits forever. The evidence names the budget.
   domain: node
   severity: warning
   interval: 1m

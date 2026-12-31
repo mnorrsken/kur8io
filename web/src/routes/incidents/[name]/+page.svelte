@@ -64,6 +64,7 @@
 			{o.spec?.domain}
 			<Mode mode={d.mode} source={d.modeSource} />
 		</div>
+		{#if d.checkDescription}<p class="about">{d.checkDescription}</p>{/if}
 
 		{#if st.phase === 'Undiagnosed'}
 			<p class="banner bad">

@@ -64,6 +64,7 @@
 			<Mode mode={d.mode} source={d.modeSource} />
 			<EditLink resource="checks" {name} />
 		</div>
+		{#if spec.description}<p class="about">{spec.description}</p>{/if}
 		{#if ready && ready.status !== 'True'}
 			<p class="banner bad"><span class="mono">{ready.reason}</span>: {ready.message}</p>
 		{/if}

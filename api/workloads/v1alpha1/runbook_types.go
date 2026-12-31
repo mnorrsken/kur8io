@@ -65,6 +65,13 @@ type Step struct {
 
 // RunbookSpec maps a diagnosis to ordered actions.
 type RunbookSpec struct {
+	// description says in plain words what this runbook does, and what people
+	// notice of it. It is shown to humans, above all to those who approve it;
+	// Kuratio never uses it to decide anything.
+	// +optional
+	// +kubebuilder:validation:MaxLength=500
+	Description string `json:"description,omitempty"`
+
 	// domain this runbook belongs to. The Policy sets the mode per domain.
 	// +required
 	Domain kur8iov1alpha1.Domain `json:"domain"`

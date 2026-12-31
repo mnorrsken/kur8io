@@ -37,6 +37,10 @@ kind: Check
 metadata:
   name: database-cnpg-replica-broken
 spec:
+  description: >-
+    A PostgreSQL replica gets no more changes from its primary, although the cluster may look
+    healthy. It falls behind and cannot safely take over if the primary fails. The evidence says
+    what is known about the cause.
   domain: database
   severity: warning
   interval: 1m
@@ -69,6 +73,9 @@ kind: Runbook
 metadata:
   name: database-cnpg-restart-replica
 spec:
+  description: >-
+    Restarts the pod of the replica. Its data stays, and the primary goes on without a break.
+    Applications that read from this replica lose their connections.
   domain: database
   diagnosis:
     name: cnpg-replica-stuck
@@ -97,6 +104,10 @@ kind: Runbook
 metadata:
   name: database-cnpg-recreate-damaged-replica
 spec:
+  description: >-
+    Deletes this replica with its data and copies the primary again. For a replica whose files are
+    missing or damaged. The primary goes on, but there is one copy less until the new one is ready,
+    which can take hours for a large database.
   domain: database
   diagnosis:
     name: cnpg-replica-damaged
@@ -128,6 +139,10 @@ kind: Runbook
 metadata:
   name: database-cnpg-recreate-outdated-replica
 spec:
+  description: >-
+    Deletes this replica with its data and copies the primary again. For a replica that is so far
+    behind that the primary no longer has the changes it needs. There is one copy less until the new
+    one is ready.
   domain: database
   diagnosis:
     name: cnpg-replica-outdated
@@ -157,6 +172,9 @@ kind: Runbook
 metadata:
   name: database-cnpg-recreate-diverged-replica
 spec:
+  description: >-
+    Deletes this replica with its data and copies the primary again. Careful: this replica has
+    changes that the primary never had, and they are lost for good. Look at them before you approve.
   domain: database
   diagnosis:
     name: cnpg-replica-diverged
@@ -186,6 +204,9 @@ kind: Check
 metadata:
   name: database-cnpg-no-primary
 spec:
+  description: >-
+    This PostgreSQL cluster has no working primary, so applications cannot write. CloudNativePG
+    normally chooses a new one by itself, and has not managed to.
   domain: database
   severity: critical
   interval: 30s
@@ -210,6 +231,9 @@ kind: Check
 metadata:
   name: database-cnpg-blocked
 spec:
+  description: >-
+    CloudNativePG has stopped working on this PostgreSQL cluster and waits for a human. It repairs
+    and changes nothing there until then.
   domain: database
   severity: critical
   interval: 1m
@@ -230,6 +254,9 @@ kind: Check
 metadata:
   name: database-cnpg-instances-missing
 spec:
+  description: >-
+    This PostgreSQL cluster has fewer ready instances than it should. It works, but with less safety
+    if another one fails.
   domain: database
   severity: warning
   interval: 1m
@@ -252,6 +279,9 @@ kind: Check
 metadata:
   name: database-cnpg-archiving-failing
 spec:
+  description: >-
+    This PostgreSQL cluster cannot save its log of changes (WAL) to the backup storage. A restore to
+    a recent moment is not possible, and the disk can fill up.
   domain: database
   severity: warning
   interval: 1m
@@ -272,6 +302,9 @@ kind: Check
 metadata:
   name: database-cnpg-backup-failed
 spec:
+  description: >-
+    The last backup of this PostgreSQL cluster failed. If data is lost now, the newest copy is older
+    than you expect.
   domain: database
   severity: warning
   interval: 1m
@@ -292,6 +325,9 @@ kind: Check
 metadata:
   name: database-cnpg-operator-down
 spec:
+  description: >-
+    The CloudNativePG operator does not run. The databases go on, but nobody chooses a new primary
+    when one fails, and no backups are started.
   domain: database
   severity: warning
   interval: 30s

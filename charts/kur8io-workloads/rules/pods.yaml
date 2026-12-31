@@ -16,6 +16,9 @@ kind: Check
 metadata:
   name: workload-pod-not-ready
 spec:
+  description: >-
+    This pod runs but is not ready, while another pod of the same version is. So the version works,
+    and only this pod hangs. It gets no traffic.
   domain: workloads
   severity: warning
   interval: 1m
@@ -50,6 +53,9 @@ kind: Runbook
 metadata:
   name: workload-restart-not-ready-pod
 spec:
+  description: >-
+    Restarts that one pod. It gets no traffic now, and another pod of the same version is ready. Its
+    ReplicaSet makes a new one.
   domain: workloads
   diagnosis:
     name: one-pod-hangs
@@ -73,6 +79,9 @@ kind: Check
 metadata:
   name: workload-crash-loop
 spec:
+  description: >-
+    A container of this pod keeps ending and is started again and again. The evidence shows the exit
+    code. Look at the pod's log for the cause.
   domain: workloads
   severity: warning
   interval: 1m
@@ -112,6 +121,9 @@ kind: Check
 metadata:
   name: workload-image-pull
 spec:
+  description: >-
+    The image of this pod cannot be pulled, so the pod does not start. The name or tag is wrong, or
+    the registry refuses it.
   domain: workloads
   severity: warning
   interval: 1m
@@ -143,6 +155,9 @@ kind: Check
 metadata:
   name: workload-pod-unschedulable
 spec:
+  description: >-
+    This pod fits on no node, so it does not start. It asks for more CPU or memory than any node has
+    free, or for a kind of node that does not exist. The evidence has the reason.
   domain: workloads
   severity: warning
   interval: 1m
@@ -175,6 +190,9 @@ kind: Check
 metadata:
   name: workload-pod-stuck-deleting
 spec:
+  description: >-
+    This pod should be gone but is still there. Something holds it with a finalizer, or its node
+    does not answer.
   domain: workloads
   severity: warning
   interval: 1m

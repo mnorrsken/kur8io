@@ -69,6 +69,13 @@ spec:
                 x-kubernetes-validations:
                 - message: cooldown must be between 1m and 168h
                   rule: duration(self) >= duration('1m') && duration(self) <= duration('168h')
+              description:
+                description: |-
+                  description says in plain words what this runbook does, and what people
+                  notice of it. It is shown to humans, above all to those who approve it;
+                  Kuratio never uses it to decide anything.
+                maxLength: 500
+                type: string
               diagnosis:
                 description: diagnosis this runbook fixes.
                 properties:

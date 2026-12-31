@@ -204,7 +204,8 @@ func TestTenantsHidden(t *testing.T) {
 func TestTenantDetails(t *testing.T) {
 	s := newTenantServer(t, nil)
 	i := into[Detail](t, s.get(fixture.Bo, "/api/v1/ns/billing/incidents/workload-crash-loop-api-3f1"))
-	if len(i.Events) != 1 || !strings.Contains(i.Events[0].Message, "api-59b7c") || i.Mode != "suggest" || i.Check == nil {
+	if len(i.Events) != 1 || !strings.Contains(i.Events[0].Message, "api-59b7c") || i.Mode != "suggest" || i.Check == nil ||
+		i.CheckDescription == "" {
 		t.Errorf("incident of billing = %+v", i)
 	}
 	p := into[Detail](t, s.get(fixture.Root, "/api/v1/ns/search/policies/default"))

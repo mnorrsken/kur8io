@@ -21,6 +21,8 @@ Read the page for the area you touch first. Wiki skills hold cross-repo rules.
 - Always, in the same change: a source, probe, action or plugin that is added, changed or removed (its
   parameters, results, limits, or only what one means) also changes `pkg/catalog`, and
   `docs/write-rules.md` if the guide mentions it. Tests find missing names, not a wrong meaning.
+- Every built-in Check and Runbook has a `spec.description`: plain words for the user, not how it works (that is the
+  file's comment). It changes with the rule. For humans only: nothing decides by it.
 - After a change of a rule or of `pkg/catalog`, run `make reference`: it writes `docs/reference/`, never edit that.
 - Metrics: client_golang on controller-runtime's `/metrics`, not the wiki skill's way.
 - `charts/kur8io/crds/` and `files/manager-role.yaml` are copies made by

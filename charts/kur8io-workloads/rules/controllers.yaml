@@ -12,6 +12,9 @@ kind: Check
 metadata:
   name: workload-rollout-stuck
 spec:
+  description: >-
+    The new version of this Deployment does not get ready in time. The old version often goes on
+    running. Look at the new pods, or go back to the last version.
   domain: workloads
   severity: warning
   interval: 1m
@@ -41,6 +44,9 @@ kind: Check
 metadata:
   name: workload-job-failed
 spec:
+  description: >-
+    This Job failed and is not tried again. If it belongs to a CronJob, this incident closes when a
+    later run works. If not, fix the cause and delete the Job.
   domain: workloads
   severity: warning
   interval: 1m
@@ -76,6 +82,9 @@ kind: Check
 metadata:
   name: workload-quota-blocks-pods
 spec:
+  description: >-
+    A quota or limit of the namespace does not allow new pods. The workload runs with fewer pods
+    than it should, or with none. Lower what it asks for, or ask for a larger quota.
   domain: workloads
   severity: warning
   interval: 1m

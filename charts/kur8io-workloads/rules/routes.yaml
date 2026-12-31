@@ -8,6 +8,9 @@ kind: Check
 metadata:
   name: workload-route-not-admitted
 spec:
+  description: >-
+    The router does not accept this Route, for example because another namespace has the same host
+    name. Nobody reaches the application there. The evidence has the reason.
   domain: workloads
   severity: warning
   interval: 1m

@@ -34,6 +34,9 @@ kind: Check
 metadata:
   name: node-network-not-ready
 spec:
+  description: >-
+    The pod network on this node is not set up, usually because its configuration is missing. New
+    pods cannot start there, and the node is not ready.
   domain: cni
   severity: critical
   interval: 30s
@@ -69,6 +72,9 @@ kind: Runbook
 metadata:
   name: cni-restart-kindnet
 spec:
+  description: >-
+    Restarts the kindnet pod on this node, which writes the network configuration again. Only for
+    test clusters made with kind.
   domain: cni
   diagnosis:
     name: kindnet-config-missing
@@ -97,6 +103,9 @@ kind: Runbook
 metadata:
   name: cni-restart-flannel-pod
 spec:
+  description: >-
+    Restarts the Flannel pod on this node, which sets up the pod network again. Pods on the node may
+    lose contact with other nodes until it is done.
   domain: cni
   diagnosis:
     name: flannel-network-not-ready
@@ -125,6 +134,9 @@ kind: Runbook
 metadata:
   name: cni-restart-k3s-agent
 spec:
+  description: >-
+    Restarts k3s-agent on this node, which sets up the pod network again. Running containers go on,
+    but their network may stop for a short time.
   domain: cni
   diagnosis:
     name: k3s-agent-network-not-ready
@@ -150,6 +162,9 @@ kind: Runbook
 metadata:
   name: cni-restart-k3s-server
 spec:
+  description: >-
+    Restarts k3s on this server, which sets up the pod network again. The API server and the rest of
+    the control plane on this node are away for a short time, so a human approves it.
   domain: cni
   diagnosis:
     name: k3s-server-network-not-ready
@@ -175,6 +190,9 @@ kind: Runbook
 metadata:
   name: cni-reboot-node
 spec:
+  description: >-
+    Reboots the node, when a restart did not bring its network back. All pods on the node stop and
+    start again, or move to other nodes. A human approves it.
   domain: cni
   diagnosis:
     name: node-network-still-not-ready

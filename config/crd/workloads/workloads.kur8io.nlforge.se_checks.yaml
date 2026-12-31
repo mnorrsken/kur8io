@@ -60,6 +60,13 @@ spec:
           spec:
             description: spec defines the desired state of Check
             properties:
+              description:
+                description: |-
+                  description says in plain words what is wrong when this check finds its
+                  fault, and what that means. It is shown to humans on the pages and in the
+                  notices; Kuratio never uses it to decide anything.
+                maxLength: 500
+                type: string
               domain:
                 description: domain this check belongs to. The Policy sets the mode
                   per domain.

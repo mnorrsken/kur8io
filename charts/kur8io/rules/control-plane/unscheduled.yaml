@@ -21,6 +21,9 @@ kind: Check
 metadata:
   name: control-plane-pods-not-scheduled
 spec:
+  description: >-
+    New pods wait, and no scheduler has even looked at them. The scheduler is stopped or stuck, so
+    nothing new starts in the cluster.
   domain: control-plane
   severity: critical
   interval: 30s

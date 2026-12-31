@@ -110,6 +110,9 @@ metadata:
   generation: 1
   creationTimestamp: "2025-12-01T09:00:00Z"
 spec:
+  description: >-
+    The kubelet on this node does not answer. Its pods mostly run on, but Kubernetes can no longer
+    start, stop or check them, and soon moves them to other nodes.
   domain: node
   severity: critical
   source:
@@ -143,6 +146,9 @@ metadata:
   generation: 1
   creationTimestamp: "2025-12-01T09:00:00Z"
 spec:
+  description: >-
+    This node has nearly no memory left. Everything on it becomes very slow, and it may stop
+    answering.
   domain: node
   severity: warning
   source:
@@ -176,6 +182,9 @@ metadata:
   generation: 2
   creationTimestamp: "2025-12-01T09:00:00Z"
 spec:
+  description: >-
+    A CoreDNS pod runs but is not ready, so it gets no requests. The cluster's DNS runs on fewer
+    pods than it should.
   domain: dns
   severity: critical
   source:
@@ -212,6 +221,9 @@ metadata:
   generation: 1
   creationTimestamp: "2025-12-01T09:00:00Z"
 spec:
+  description: >-
+    The etcd member on this node does not answer or is not healthy. etcd holds all data of the
+    cluster. If more than half of the members fail, nothing can be changed any more.
   domain: etcd
   severity: critical
   source:
@@ -245,6 +257,8 @@ metadata:
   generation: 1
   creationTimestamp: "2025-12-01T09:00:00Z"
 spec:
+  description: >-
+    This etcd member knows no leader, so it accepts no changes.
   domain: etcd
   severity: critical
   source:
@@ -278,6 +292,9 @@ metadata:
   generation: 3
   creationTimestamp: "2025-12-20T09:00:00Z"
 spec:
+  description: >-
+    A pod of the storage driver runs but is not ready. Volumes on its node may not be attached or
+    mounted.
   domain: storage
   severity: warning
   source:
@@ -341,6 +358,8 @@ metadata:
   generation: 1
   creationTimestamp: "2025-12-01T09:00:00Z"
 spec:
+  description: >-
+    Restarts the kubelet on this node. Running containers go on.
   domain: node
   diagnosis:
     name: kubelet-unresponsive
@@ -377,6 +396,9 @@ metadata:
   generation: 1
   creationTimestamp: "2025-12-01T09:00:00Z"
 spec:
+  description: >-
+    Kills up to two pods that use the most memory on this node, so that the node can work again. They
+    start again by themselves.
   domain: node
   diagnosis:
     name: memory-exhausted
@@ -410,6 +432,9 @@ metadata:
   generation: 1
   creationTimestamp: "2025-12-01T09:00:00Z"
 spec:
+  description: >-
+    Reboots the node, when killing a pod did not free enough memory. All pods on it stop and start
+    again, or move to other nodes.
   domain: node
   diagnosis:
     name: memory-exhausted-reboot
@@ -445,6 +470,8 @@ metadata:
   generation: 1
   creationTimestamp: "2025-12-01T09:00:00Z"
 spec:
+  description: >-
+    Restarts that one CoreDNS pod. It gets no requests now, so nothing is lost.
   domain: dns
   diagnosis:
     name: coredns-silent
@@ -481,6 +508,9 @@ metadata:
   generation: 2
   creationTimestamp: "2025-12-01T09:00:00Z"
 spec:
+  description: >-
+    Restarts the etcd member on this node. It is broken already, and the others go on. Kuratio does
+    it only while enough other members are healthy.
   domain: etcd
   diagnosis:
     name: etcd-member-down
@@ -519,6 +549,9 @@ metadata:
   generation: 1
   creationTimestamp: "2025-12-01T09:00:00Z"
 spec:
+  description: >-
+    Restarts the etcd member on this node, so that it finds the leader again. Kuratio does it only
+    while enough other members are healthy.
   domain: etcd
   diagnosis:
     name: etcd-no-leader

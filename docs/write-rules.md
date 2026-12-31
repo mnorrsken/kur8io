@@ -27,6 +27,9 @@ kind: Check
 metadata:
   name: monitoring-node-exporter-down
 spec:
+  description: >-
+    The node exporter on this node does not answer. Its metrics are missing in Prometheus, and
+    alerts about the node may not fire.
   domain: monitoring
   interval: 1m
   for: 5m
@@ -45,6 +48,7 @@ kind: Runbook
 metadata:
   name: monitoring-restart-node-exporter
 spec:
+  description: Restarts the node exporter on this node. Only its metrics stop for a moment.
   domain: monitoring
   diagnosis:
     name: node-exporter-down
@@ -88,6 +92,7 @@ kubectl get remediations.kur8io.nlforge.se
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `domain` | **required** | The group whose mode in the Policy counts |
+| `description` | - | What is wrong and what that means, in plain words, at most 500 characters. For humans only: it is on the pages of the web UI and in the notices |
 | `severity` | `warning` | How bad the fault is: `critical`, `warning` or `info`, see [the README](../README.md#read-an-incident). For humans only: it does not change what Kuratio may do |
 | `source` | **required** | Where to look: [sources](reference/sources.md) |
 | `faultWhen` | **required** | An expression that is true when there is a fault |
@@ -212,6 +217,7 @@ can read it.
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `domain` | **required** | The group whose mode in the Policy counts |
+| `description` | - | What it does and what people notice of it, in plain words, at most 500 characters. Whoever approves it reads this first |
 | `diagnosis.name` | **required** | What is wrong, in a few words with dashes |
 | `diagnosis.checks` | **required** | The checks whose incidents it repairs, up to 16 |
 | `diagnosis.when` | - | An expression that must be true too |

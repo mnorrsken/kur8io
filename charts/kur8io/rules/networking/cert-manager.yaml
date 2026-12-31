@@ -20,6 +20,9 @@ kind: Check
 metadata:
   name: networking-cert-manager-hung
 spec:
+  description: >-
+    A part of cert-manager runs but has stopped working. Certificates are not renewed, or webhooks
+    keep an old CA and fail later.
   domain: networking
   severity: warning
   interval: 30s
@@ -58,6 +61,9 @@ kind: Runbook
 metadata:
   name: networking-restart-cert-manager
 spec:
+  description: >-
+    Restarts that one cert-manager pod. It works in the background, so nothing notices. Certificates
+    that exist stay as they are.
   domain: networking
   diagnosis:
     name: cert-manager-hangs
@@ -78,6 +84,9 @@ kind: Check
 metadata:
   name: networking-cert-manager-cannot-start
 spec:
+  description: >-
+    A pod of cert-manager does not start or keeps crashing. Certificates are not made or renewed,
+    and expire in the end. The evidence has the reason.
   domain: networking
   severity: warning
   interval: 30s
@@ -129,6 +138,9 @@ kind: Check
 metadata:
   name: networking-clusterissuer-not-ready
 spec:
+  description: >-
+    This ClusterIssuer of cert-manager does not work. All certificates that use it, in any
+    namespace, cannot be made or renewed. The evidence has the error.
   domain: networking
   severity: warning
   interval: 1m
@@ -161,6 +173,9 @@ kind: Check
 metadata:
   name: networking-issuer-not-ready
 spec:
+  description: >-
+    This Issuer of cert-manager does not work. Certificates in its namespace that use it cannot be
+    made or renewed. The evidence has the error.
   domain: networking
   severity: warning
   interval: 1m

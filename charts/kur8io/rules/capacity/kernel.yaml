@@ -22,6 +22,10 @@ kind: Check
 metadata:
   name: capacity-kernel-limit-near
 spec:
+  description: >-
+    The node has used 80% or more of a kernel limit, such as open files, inotify watches or tracked
+    connections. At the limit, programs fail with errors like "too many open files". The evidence
+    proposes a higher value; Kuratio does not set it.
   domain: capacity
   severity: warning
   interval: 1m
@@ -45,6 +49,9 @@ kind: Check
 metadata:
   name: capacity-clock-not-synchronized
 spec:
+  description: >-
+    The node's clock is wrong, or the service that keeps it right does not run. Certificates, leader
+    election and etcd need clocks that agree.
   domain: capacity
   severity: warning
   interval: 1m
@@ -72,6 +79,9 @@ kind: Runbook
 metadata:
   name: capacity-restart-time-sync
 spec:
+  description: >-
+    Restarts the node's time service (chrony, systemd-timesyncd or ntpd). Pods are not touched. The
+    clock may jump when it is corrected.
   domain: capacity
   diagnosis:
     name: time-sync-service-not-working

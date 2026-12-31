@@ -33,6 +33,9 @@ kind: Check
 metadata:
   name: storage-csi-driver-pod-not-ready
 spec:
+  description: >-
+    A pod of a storage driver runs but is not ready. Volumes of this driver may not be made,
+    attached or mounted.
   domain: storage
   severity: warning
   interval: 1m
@@ -85,6 +88,9 @@ kind: Check
 metadata:
   name: storage-csi-driver-pod-crash-looping
 spec:
+  description: >-
+    A pod of a storage driver keeps crashing. Volumes of this driver may not be made, attached or
+    mounted. The evidence shows how it last ended.
   domain: storage
   severity: warning
   interval: 1m
@@ -122,6 +128,10 @@ kind: Runbook
 metadata:
   name: storage-restart-csi-driver-pod
 spec:
+  description: >-
+    Restarts that one pod of the storage driver. Volumes normally stay mounted. Drivers that use
+    FUSE (s3fs, ceph-fuse) lose their mounts on that node, and the pods that use them must be
+    restarted.
   domain: storage
   diagnosis:
     name: csi-driver-pod-stuck
@@ -150,6 +160,9 @@ kind: Check
 metadata:
   name: storage-csi-driver-not-registered
 spec:
+  description: >-
+    The storage driver of a volume does not run on the node of this pod, so the volume cannot be
+    mounted and the pod does not start.
   domain: storage
   severity: warning
   interval: 1m

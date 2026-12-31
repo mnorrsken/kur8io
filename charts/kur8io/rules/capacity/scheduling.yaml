@@ -26,6 +26,9 @@ kind: Check
 metadata:
   name: capacity-infra-pod-unschedulable
 spec:
+  description: >-
+    An infrastructure pod fits on no node, because none has enough free CPU or memory, or room for
+    one more pod. The evidence shows what it asks for.
   domain: capacity
   severity: warning
   interval: 1m
@@ -63,6 +66,9 @@ kind: Check
 metadata:
   name: capacity-infra-quota-blocks-pods
 spec:
+  description: >-
+    A quota or limit in an infrastructure namespace does not allow new pods. The workload runs with
+    fewer pods than it should, or with none.
   domain: capacity
   severity: warning
   interval: 1m
@@ -97,6 +103,9 @@ kind: Check
 metadata:
   name: capacity-pdb-blocks-drain
 spec:
+  description: >-
+    This PodDisruptionBudget wants all of its pods healthy, so none may ever be moved. A drain of
+    their node waits forever. Allow at least one pod to be away, or run one more.
   domain: capacity
   severity: info
   interval: 1m
@@ -129,6 +138,9 @@ kind: Check
 metadata:
   name: capacity-pdb-broken
 spec:
+  description: >-
+    This PodDisruptionBudget cannot work. Kubernetes cannot count its pods, or another budget covers
+    the same ones, so it refuses to move any of them. A drain of their node waits forever.
   domain: capacity
   severity: warning
   interval: 5m

@@ -123,6 +123,13 @@ type RelatedObjects struct {
 
 // CheckSpec defines what to observe and how often.
 type CheckSpec struct {
+	// description says in plain words what is wrong when this check finds its
+	// fault, and what that means. It is shown to humans on the pages and in the
+	// notices; Kuratio never uses it to decide anything.
+	// +optional
+	// +kubebuilder:validation:MaxLength=500
+	Description string `json:"description,omitempty"`
+
 	// domain this check belongs to. The Policy sets the mode per domain.
 	// +required
 	Domain kur8iov1alpha1.Domain `json:"domain"`

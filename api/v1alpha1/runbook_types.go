@@ -460,6 +460,13 @@ type Verification struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.offline) || !self.offline || self.steps.all(s, s.action.type in ['RestartSystemdUnit', 'RestartStaticPod', 'FreeMemory', 'RebootNode'])",message="an offline runbook may only have node-side steps: RestartSystemdUnit, RestartStaticPod, FreeMemory and RebootNode (not EtcdDefragment: offline, nothing keeps the members to one at a time)"
 // +kubebuilder:validation:XValidation:rule="!has(self.offline) || !self.offline || self.risk == 'low' || (has(self.lastResort) && self.lastResort)",message="an offline runbook must have risk low unless it is a last resort"
 type RunbookSpec struct {
+	// description says in plain words what this runbook does, and what people
+	// notice of it. It is shown to humans, above all to those who approve it;
+	// Kuratio never uses it to decide anything.
+	// +optional
+	// +kubebuilder:validation:MaxLength=500
+	Description string `json:"description,omitempty"`
+
 	// domain this runbook belongs to. The Policy sets the mode per domain.
 	// +required
 	Domain Domain `json:"domain"`

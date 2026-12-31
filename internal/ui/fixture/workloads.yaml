@@ -168,6 +168,9 @@ metadata:
   generation: 1
   creationTimestamp: "2025-12-01T09:00:00Z"
 spec:
+  description: >-
+    This pod runs but is not ready, while another pod of the same version is. So the version works,
+    and only this pod hangs. It gets no traffic.
   domain: workloads
   severity: warning
   interval: 1m0s
@@ -197,6 +200,9 @@ metadata:
   generation: 1
   creationTimestamp: "2025-12-01T09:00:00Z"
 spec:
+  description: >-
+    A container of this pod keeps ending and is started again and again. The evidence shows the exit
+    code. Look at the pod's log for the cause.
   domain: workloads
   severity: critical
   interval: 1m0s
@@ -226,6 +232,9 @@ metadata:
   generation: 1
   creationTimestamp: "2025-12-01T09:00:00Z"
 spec:
+  description: >-
+    The new version of this Deployment does not get ready in time. The old version often goes on
+    running. Look at the new pods, or go back to the last version.
   domain: workloads
   severity: warning
   interval: 1m0s
@@ -255,6 +264,9 @@ metadata:
   generation: 1
   creationTimestamp: "2025-12-01T09:00:00Z"
 spec:
+  description: >-
+    Restarts that one pod. It gets no traffic now, and another pod of the same version is ready. Its
+    ReplicaSet makes a new one.
   domain: workloads
   diagnosis:
     name: one-pod-hangs

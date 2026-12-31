@@ -16,6 +16,9 @@ kind: Check
 metadata:
   name: cni-multus-not-answering
 spec:
+  description: >-
+    Multus, which connects pods to their networks, does not answer on this node. New pods there
+    cannot start. Running pods are not affected.
   domain: cni
   severity: warning
   interval: 30s
@@ -35,6 +38,9 @@ kind: Runbook
 metadata:
   name: cni-restart-multus
 spec:
+  description: >-
+    Restarts the Multus pod on this node. Running pods do not use it. New pods wait until it is
+    back.
   domain: cni
   diagnosis:
     name: multus-daemon-hangs
@@ -60,6 +66,10 @@ kind: Check
 metadata:
   name: cni-multus-attachment-refused
 spec:
+  description: >-
+    A pod asks for an extra network that does not exist, that it may not use, or that is written
+    wrongly. The pod does not start until its annotation or the missing NetworkAttachmentDefinition
+    is fixed.
   domain: cni
   severity: warning
   interval: 1m

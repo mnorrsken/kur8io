@@ -162,7 +162,9 @@ func (r *NotificationReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			st.Notification = &kur8iov1alpha1.NotificationStatus{Since: held.CreationTimestamp, Remediation: held.Name,
 				Severity: severity}
 		}
-		after = r.fire(ctx, &inc, cfg, now, heldNotice(&inc, held))
+		n := heldNotice(&inc, held)
+		n.RunbookDescription = r.runbookDescription(ctx, held.Spec.RunbookRef)
+		after = r.fire(ctx, &inc, cfg, now, n)
 	default:
 		after = r.resolved(ctx, &inc, cfg, now)
 	}
@@ -236,6 +238,25 @@ func heldNotice(inc *kur8iov1alpha1.Incident, rem *kur8iov1alpha1.Remediation) n
 	return n
 }
 
+// checkDescription is what the check says about its fault. A notice goes out
+// without it when the check cannot be read, such as one that was deleted.
+func (r *NotificationReconciler) checkDescription(ctx context.Context, name string) string {
+	var c kur8iov1alpha1.Check
+	if err := r.Get(ctx, r.Tenancy.rule(name), &c); err != nil {
+		return ""
+	}
+	return c.Spec.Description
+}
+
+// runbookDescription is the same for what a runbook does.
+func (r *NotificationReconciler) runbookDescription(ctx context.Context, name string) string {
+	var rb kur8iov1alpha1.Runbook
+	if err := r.Get(ctx, r.Tenancy.rule(name), &rb); err != nil {
+		return ""
+	}
+	return rb.Spec.Description
+}
+
 // fire sends the notices that are due and returns when to come back.
 func (r *NotificationReconciler) fire(ctx context.Context, inc *kur8iov1alpha1.Incident,
 	cfg kur8iov1alpha1.Notification, now time.Time, n notify.Notice) time.Duration {
@@ -252,7 +273,7 @@ func (r *NotificationReconciler) fire(ctx context.Context, inc *kur8iov1alpha1.I
 			return wait
 		}
 	}
-	n.Group = ns.Group
+	n.Group, n.CheckDescription = ns.Group, r.checkDescription(ctx, inc.Spec.CheckRef)
 
 	if cfg.WebhookURL != nil && ns.WebhookSentTime == nil {
 		err := r.webhook(ctx, cfg.WebhookURL, n)
@@ -322,7 +343,7 @@ func (r *NotificationReconciler) resolved(ctx context.Context, inc *kur8iov1alph
 		return 0
 	}
 	n := notify.Notice{Status: notify.StatusResolved, Incident: inc, Since: ns.Since.Time, Remediation: ns.Remediation,
-		Group: ns.Group, Severity: ns.Severity}
+		Group: ns.Group, Severity: ns.Severity, CheckDescription: r.checkDescription(ctx, inc.Spec.CheckRef)}
 	var errs []error
 	if ns.WebhookSentTime != nil && cfg.WebhookURL != nil {
 		if err := r.webhook(ctx, cfg.WebhookURL, n); err != nil {

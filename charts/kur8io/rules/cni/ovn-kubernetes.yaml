@@ -39,6 +39,9 @@ kind: Check
 metadata:
   name: cni-ovn-node-health
 spec:
+  description: >-
+    OVN-Kubernetes on this node hangs or has lost its database. Running pods mostly keep their
+    network, but new pods and changes to the network do not work there.
   domain: cni
   severity: warning
   interval: 30s
@@ -66,6 +69,9 @@ kind: Runbook
 metadata:
   name: cni-restart-ovnkube-node
 spec:
+  description: >-
+    Restarts the OVN-Kubernetes pod on this node. Connections between pods go on. New connections to
+    the outside can fail for about a second, and new pods wait until it is back.
   domain: cni
   diagnosis:
     name: ovn-node-unhealthy
@@ -93,6 +99,9 @@ kind: Check
 metadata:
   name: cni-ovn-node-not-ready
 spec:
+  description: >-
+    The OVN-Kubernetes pod on this node runs but is not ready. Its network configuration is gone, or
+    one of its databases does not answer. New pods may not start there.
   domain: cni
   severity: warning
   interval: 30s
@@ -127,6 +136,9 @@ kind: Runbook
 metadata:
   name: cni-restart-ovnkube-node-not-ready
 spec:
+  description: >-
+    Restarts that one OVN-Kubernetes pod. Connections between pods go on. New connections to the
+    outside can fail for about a second, and new pods wait until it is back.
   domain: cni
   diagnosis:
     name: ovn-node-pod-not-ready
@@ -158,6 +170,9 @@ kind: Check
 metadata:
   name: cni-ovn-ports-out-of-sync
 spec:
+  description: >-
+    OVN-Kubernetes on this node does not know a pod that runs there, so the pod has no network. Or
+    it still knows one that is gone.
   domain: cni
   severity: warning
   interval: 2m
@@ -180,6 +195,9 @@ kind: Runbook
 metadata:
   name: cni-restart-ovnkube-node-ports
 spec:
+  description: >-
+    Restarts the OVN-Kubernetes pod on this node, which then compares its database with the pods.
+    Connections between pods go on. New connections to the outside can fail for about a second.
   domain: cni
   diagnosis:
     name: ovn-ports-out-of-sync
@@ -207,6 +225,9 @@ kind: Check
 metadata:
   name: cni-ovn-control-plane-no-leader
 spec:
+  description: >-
+    No pod of the OVN-Kubernetes control plane is in charge. Running pods keep their network, but
+    new nodes get no pod addresses.
   domain: cni
   severity: warning
   interval: 30s
@@ -231,6 +252,9 @@ kind: Runbook
 metadata:
   name: cni-restart-ovnkube-control-plane
 spec:
+  description: >-
+    Restarts the control plane pods of OVN-Kubernetes, so that one of them takes charge again.
+    Running pods keep their network. It works for the whole cluster, so a human approves it.
   domain: cni
   diagnosis:
     name: ovn-control-plane-no-leader
@@ -260,6 +284,10 @@ kind: Check
 metadata:
   name: cni-ovn-vswitchd-down
 spec:
+  description: >-
+    Open vSwitch, which moves all network traffic of this node, does not run. Pods there, and
+    perhaps the node itself, lose their network. Kuratio does not restart it, because that could cut
+    the node off.
   domain: cni
   severity: critical
   interval: 30s
@@ -281,6 +309,9 @@ kind: Check
 metadata:
   name: cni-ovn-ovsdb-down
 spec:
+  description: >-
+    The database of Open vSwitch does not run on this node. New pods get no network there. Kuratio
+    does not restart it, because that could cut the node off.
   domain: cni
   severity: critical
   interval: 30s

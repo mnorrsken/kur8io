@@ -77,6 +77,10 @@
 <section class="card pad approval" aria-label="Approval">
 	<h2 class="section-title">This remediation waits for a human</h2>
 	<dl class="kv">
+		{#if d.checkDescription}<dt>What is wrong</dt>
+			<dd class="text">{d.checkDescription}</dd>{/if}
+		{#if d.runbookObject?.spec?.description}<dt>What it does</dt>
+			<dd class="text">{d.runbookObject.spec.description}</dd>{/if}
 		<dt>Risk</dt>
 		<dd><Pill tone={tone('risk', o.spec?.risk)} text={o.spec?.risk ?? 'not known'} /></dd>
 		<dt>Target</dt>
@@ -89,7 +93,7 @@
 					<div><a class="link mono" href={href('incidents', n, namespace)}>{n}</a></div>
 				{/each}
 			</dd>{/if}
-		<dt>Will do</dt>
+		<dt>Steps</dt>
 		<dd>
 			{#each steps as s, i (s.name)}{i ? ', then ' : ''}<span class="mono">{s.name}</span>
 				<span class="muted">({s.action.type})</span>{:else}not known: the runbook is gone{/each}
@@ -168,8 +172,12 @@
 		gap: 10px;
 		font-size: 13px;
 	}
-	.value {
+	.value,
+	.text {
 		overflow-wrap: anywhere;
+	}
+	.text {
+		max-width: 80ch;
 	}
 	.primary {
 		border-color: var(--accent);

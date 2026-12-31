@@ -34,6 +34,9 @@ kind: Check
 metadata:
   name: kuratio-check-no-answer
 spec:
+  description: >-
+    One of Kuratio's checks has had no answer for 15 minutes, so Kuratio cannot see if there is a
+    fault. The evidence says why.
   domain: kuratio
   severity: warning
   interval: 2m
@@ -59,6 +62,9 @@ kind: Check
 metadata:
   name: kuratio-agent-no-answer
 spec:
+  description: >-
+    Some of Kuratio's checks on this node have had no answer for 15 minutes, so Kuratio cannot see
+    faults there. The evidence names the checks and says why.
   domain: kuratio
   severity: warning
   interval: 1m
@@ -79,6 +85,8 @@ kind: Check
 metadata:
   name: kuratio-plugin-down
 spec:
+  description: >-
+    A plugin that the Policy lists does not run or does not answer. Checks that need it see nothing.
   domain: kuratio
   severity: warning
   interval: 2m
@@ -107,6 +115,8 @@ kind: Check
 metadata:
   name: kuratio-plugin-hung
 spec:
+  description: >-
+    A plugin of Kuratio runs but does not answer. Checks that need it see nothing.
   domain: kuratio
   severity: warning
   interval: 1m
@@ -148,6 +158,9 @@ kind: Runbook
 metadata:
   name: kuratio-restart-plugin
 spec:
+  description: >-
+    Restarts the plugin's pod. A plugin keeps no data, and nothing else in the cluster depends on
+    it.
   domain: kuratio
   diagnosis:
     name: kuratio-plugin-hung
@@ -168,6 +181,9 @@ kind: Check
 metadata:
   name: kuratio-pod-failing
 spec:
+  description: >-
+    A pod of Kuratio does not start, keeps crashing or is not ready. Kuratio may miss faults or not
+    repair them. The evidence has the reason.
   domain: kuratio
   severity: warning
   interval: 1m
@@ -221,6 +237,9 @@ kind: Check
 metadata:
   name: kuratio-pods-missing
 spec:
+  description: >-
+    Kuratio's agent or a plugin does not run on all the nodes where it should, because the pods were
+    not made at all. Something refuses them, such as a quota or a security rule.
   domain: kuratio
   severity: warning
   interval: 2m

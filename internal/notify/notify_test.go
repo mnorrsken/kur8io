@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -240,6 +241,43 @@ func TestGroup(t *testing.T) {
 	}
 	if _, ok := without[0].Labels["group"]; ok || with[0].Labels["group"] != name || NewPayload(n).Group != name {
 		t.Fatalf("labels %v and %v", without[0].Labels, with[0].Labels)
+	}
+}
+
+// The descriptions of the rules are in the webhook's body and in annotations:
+// a changed text must not make another alert, as a label would.
+func TestDescriptions(t *testing.T) {
+	rec := &recorder{}
+	srv := httptest.NewServer(rec)
+	defer srv.Close()
+	s := &Sender{Client: srv.Client()}
+	n := Notice{Status: StatusHeld, Incident: testIncident(), Since: since, Remediation: "rem", Message: "no quorum"}
+	send := func(n Notice) alert {
+		t.Helper()
+		if err := s.Alert(context.Background(), srv.URL, n, since); err != nil {
+			t.Fatal(err)
+		}
+		var a []alert
+		if err := json.Unmarshal(rec.bodies[len(rec.bodies)-1], &a); err != nil {
+			t.Fatal(err)
+		}
+		return a[0]
+	}
+	without := send(n)
+	n.CheckDescription, n.RunbookDescription = "The kubelet does not answer.", "Restarts the kubelet."
+	with := send(n)
+	if !maps.Equal(with.Labels, without.Labels) {
+		t.Errorf("labels = %v, without descriptions %v", with.Labels, without.Labels)
+	}
+	if a := with.Annotations; a["check_description"] != n.CheckDescription || a["runbook_description"] != n.RunbookDescription ||
+		a["description"] != n.Message {
+		t.Errorf("annotations = %v", a)
+	}
+	if a := without.Annotations; len(a) != 3 {
+		t.Errorf("annotations of rules without a description = %v", a)
+	}
+	if p := NewPayload(n); p.CheckDescription != n.CheckDescription || p.RunbookDescription != n.RunbookDescription {
+		t.Errorf("payload = %+v", p)
 	}
 }
 

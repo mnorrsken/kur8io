@@ -2,7 +2,10 @@
 
 ## [Unreleased]
 
+> **[Apply the CRDs](README.md#upgrade) before the upgrade**: a `Check` and a `Runbook` have the new field `spec.description`. With the old CRDs, Helm 4 stops with `field not declared in schema`. Helm 3 goes on, but the rules then have no description, also after a later upgrade. If that happened: apply the CRDs, go back with `helm rollback`, and upgrade again.
+
 ### Added
+- **A description for every check and runbook** — the new field `spec.description` says in plain words what is wrong, or what a runbook does and what you notice of it. All built-in rules have one. The web UI shows it on the pages of checks, runbooks and incidents, and next to the Approve button. Notices have it too: `checkDescription` and `runbookDescription` in the webhook's JSON, `check_description` and `runbook_description` as annotations of the alert. It is for humans only: Kuratio never decides anything by it.
 - **Kuratio Workloads** — Kuratio for the teams' own applications, on OpenShift or any other Kubernetes: a program and a chart of its own (`kur8io-workloads`), from the same image. Its Policy, incidents and remediations are in the namespace where things happen, and the usual roles `view`, `edit` and `admin` there decide who sees, approves and sets them. A namespace joins with a Policy, and lets Kuratio restart pods with a RoleBinding. Nine checks, one repair. See [Kuratio Workloads](docs/workloads.md). Nothing changes for Kuratio in the cluster.
 - **One list of all your incidents** — in the web UI of Kuratio Workloads every user sees all namespaces that they may read, and nothing of the others. It signs in with OpenShift's own login, or with OIDC.
 

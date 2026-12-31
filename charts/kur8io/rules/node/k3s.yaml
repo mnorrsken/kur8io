@@ -13,6 +13,9 @@ kind: Runbook
 metadata:
   name: node-restart-k3s-agent
 spec:
+  description: >-
+    Restarts k3s-agent on this node, because the kubelet or the container runtime inside it hangs.
+    Running containers go on, but their network may stop for a short time.
   domain: node
   diagnosis:
     name: k3s-agent-unresponsive
@@ -42,6 +45,9 @@ kind: Runbook
 metadata:
   name: node-restart-k3s-server
 spec:
+  description: >-
+    Restarts k3s on this server, because the kubelet or the container runtime inside it hangs. The
+    whole control plane on this node is away for a short time, so a human approves it.
   domain: node
   diagnosis:
     name: k3s-server-unresponsive

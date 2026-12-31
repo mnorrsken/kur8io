@@ -32,6 +32,9 @@ kind: Check
 metadata:
   name: node-unreachable
 spec:
+  description: >-
+    The cluster has heard nothing from this node for some time. It is off, hangs or has no network.
+    Its pods with volumes cannot start on another node until it is certain that this one is off.
   domain: node
   severity: critical
   interval: 30s
@@ -76,6 +79,9 @@ kind: Runbook
 metadata:
   name: node-mark-fenced
 spec:
+  description: >-
+    Tells Kubernetes that this node is off, so that its pods and volumes move to other nodes. Runs
+    only once it is certain that the node's watchdog has reset it.
   domain: node
   diagnosis:
     name: node-reset-by-its-watchdog
@@ -101,6 +107,10 @@ kind: Runbook
 metadata:
   name: node-mark-out-of-service
 spec:
+  description: >-
+    Tells Kubernetes that this node is off, so that its pods and volumes move to other nodes.
+    Approve only if you know that the machine is switched off. If it still runs, two machines can
+    write to the same volume and destroy the data.
   domain: node
   diagnosis:
     name: node-off
@@ -124,6 +134,10 @@ kind: Runbook
 metadata:
   name: node-mark-out-of-service-unproven
 spec:
+  description: >-
+    Tells Kubernetes that this node is off. Kuratio could not prove that its watchdog has reset it,
+    so you must know it. Approve only if the machine is switched off. If it still runs, two machines
+    can write to the same volume and destroy the data.
   domain: node
   lastResort: true
   diagnosis:
@@ -148,6 +162,9 @@ kind: Check
 metadata:
   name: node-out-of-service-left
 spec:
+  description: >-
+    This node is back, but Kuratio's mark that it is off is still on it. No pods start there because
+    of that.
   domain: node
   severity: warning
   interval: 30s
@@ -173,6 +190,8 @@ kind: Runbook
 metadata:
   name: node-remove-out-of-service
 spec:
+  description: >-
+    Removes the mark that Kuratio put on the node while it was off. Pods can start there again.
   domain: node
   diagnosis:
     name: node-is-back

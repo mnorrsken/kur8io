@@ -19,6 +19,9 @@ kind: Check
 metadata:
   name: node-memory-exhausted
 spec:
+  description: >-
+    This node has nearly no memory left, or spends its time waiting for memory. Everything on it
+    becomes very slow, and it may stop answering.
   domain: node
   severity: critical
   interval: 15s
@@ -40,6 +43,10 @@ kind: Runbook
 metadata:
   name: node-free-memory
 spec:
+  description: >-
+    Kills the pod that uses the most memory on this node, so that the node can work again. The pod
+    starts again by itself. Pods in kube-system, static pods, Kuratio's own and those with
+    guaranteed resources are left alone.
   domain: node
   diagnosis:
     name: memory-exhausted
@@ -63,6 +70,9 @@ kind: Runbook
 metadata:
   name: node-reboot-memory
 spec:
+  description: >-
+    Reboots the node, when killing a pod did not free enough memory. All pods on it stop and start
+    again, or move to other nodes.
   domain: node
   diagnosis:
     name: memory-exhausted-after-free

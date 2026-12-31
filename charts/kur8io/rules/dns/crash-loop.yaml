@@ -23,6 +23,10 @@ kind: Check
 metadata:
   name: dns-coredns-crash-loop
 spec:
+  description: >-
+    A CoreDNS pod keeps crashing. Often its requests come back to itself in a loop, because of a
+    wrong DNS server on the node, or its configuration has an error. The evidence shows the last
+    message.
   domain: dns
   severity: warning
   interval: 30s

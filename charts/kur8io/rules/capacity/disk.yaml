@@ -25,6 +25,9 @@ kind: Check
 metadata:
   name: capacity-image-filesystem-filling
 spec:
+  description: >-
+    The disk with the container images on this node is nearly full, or will be within a day. When it
+    is full, new pods cannot start there and running ones are evicted.
   domain: capacity
   severity: warning
   interval: 1m
@@ -53,6 +56,9 @@ kind: Check
 metadata:
   name: capacity-node-filesystem-filling
 spec:
+  description: >-
+    The node's main disk, with logs and temporary volumes, is nearly full, or will be within a day.
+    When it is full, the node evicts pods.
   domain: capacity
   severity: warning
   interval: 1m
@@ -90,6 +96,9 @@ kind: Check
 metadata:
   name: capacity-container-logs-large
 spec:
+  description: >-
+    The logs of one pod take more than 1 GiB on the node's disk. Log rotation is turned off, set too
+    high, or too slow for what the pod writes.
   domain: capacity
   severity: info
   interval: 5m
@@ -110,6 +119,10 @@ kind: Runbook
 metadata:
   name: capacity-remove-unused-images
 spec:
+  description: >-
+    Removes container images that no container on the node has used for 24 hours, the largest first,
+    until the disk is below 65%. Running pods do not notice. A pod that needs a removed image later
+    must pull it again.
   domain: capacity
   diagnosis:
     name: image-filesystem-filling
@@ -133,6 +146,10 @@ kind: Runbook
 metadata:
   name: capacity-free-node-disk
 spec:
+  description: >-
+    Deletes old archived system logs on the node, down to 500 MiB, then images that no container has
+    used for 24 hours, until the disk is below 65%. The logs of the last 24 hours stay. A removed
+    image is pulled again when a pod needs it.
   domain: capacity
   diagnosis:
     name: node-filesystem-with-images-filling
@@ -163,6 +180,9 @@ kind: Runbook
 metadata:
   name: capacity-vacuum-journal
 spec:
+  description: >-
+    Deletes the oldest archived files of the node's system log (journal) until 500 MiB are left. The
+    last 24 hours stay. Pods and their logs are not touched.
   domain: capacity
   diagnosis:
     name: node-filesystem-journal-large

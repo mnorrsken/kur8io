@@ -17,6 +17,9 @@ kind: Check
 metadata:
   name: dns-coredns-replicas-missing
 spec:
+  description: >-
+    Fewer CoreDNS pods run than asked for, or none are asked for. Name lookups in the cluster can
+    become slow or fail.
   domain: dns
   severity: warning
   interval: 30s

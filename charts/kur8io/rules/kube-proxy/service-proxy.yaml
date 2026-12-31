@@ -23,6 +23,9 @@ kind: Check
 metadata:
   name: kube-proxy-service-unreachable
 spec:
+  description: >-
+    Services cannot be reached from this node, although the API server itself can. The Service rules
+    on the node are broken, so pods there may not reach any Service.
   domain: kube-proxy
   severity: critical
   interval: 15s
@@ -50,6 +53,9 @@ kind: Runbook
 metadata:
   name: kube-proxy-restart-pod
 spec:
+  description: >-
+    Restarts the kube-proxy pod on this node, which writes all Service rules again. Other nodes are
+    not touched.
   domain: kube-proxy
   diagnosis:
     name: kube-proxy-rules-broken
@@ -76,6 +82,9 @@ kind: Runbook
 metadata:
   name: kube-proxy-restart-k3s-agent
 spec:
+  description: >-
+    Restarts k3s-agent on this node, which writes all Service rules again. Running containers go on,
+    but their network may stop for a short time.
   domain: kube-proxy
   diagnosis:
     name: kube-proxy-rules-broken-k3s-agent
@@ -99,6 +108,9 @@ kind: Runbook
 metadata:
   name: kube-proxy-restart-k3s-server
 spec:
+  description: >-
+    Restarts k3s on this server, which writes all Service rules again. The control plane on this
+    node is away for a short time, so a human approves it.
   domain: kube-proxy
   diagnosis:
     name: kube-proxy-rules-broken-k3s-server

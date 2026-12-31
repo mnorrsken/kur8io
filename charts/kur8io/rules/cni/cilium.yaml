@@ -42,6 +42,9 @@ kind: Check
 metadata:
   name: cni-cilium-not-ready
 spec:
+  description: >-
+    A Cilium agent pod runs but is not ready. The pods on its node usually keep their network, but
+    new pods may not get one, and changes to policies and Services do not arrive there.
   domain: cni
   severity: warning
   interval: 30s
@@ -76,6 +79,9 @@ kind: Runbook
 metadata:
   name: cni-restart-cilium-not-ready
 spec:
+  description: >-
+    Restarts that one Cilium agent pod. Pods on the node keep their network. New pods there wait a
+    minute or two until the agent is back.
   domain: cni
   diagnosis:
     name: cilium-pod-not-ready
@@ -102,6 +108,9 @@ kind: Check
 metadata:
   name: cni-cilium-operator-not-ready
 spec:
+  description: >-
+    A pod of the Cilium operator runs but is not ready. The operator gives nodes their pod addresses
+    and cleans up for the whole cluster. New nodes may get no addresses.
   domain: cni
   severity: warning
   interval: 30s
@@ -135,6 +144,10 @@ kind: Runbook
 metadata:
   name: cni-restart-cilium-operator
 spec:
+  description: >-
+    Restarts that one pod of the Cilium operator. Running pods keep their network. Until it is back,
+    new nodes may wait for their pod addresses. It works for the whole cluster, so a human approves
+    it.
   domain: cni
   diagnosis:
     name: cilium-operator-not-ready
@@ -162,6 +175,9 @@ kind: Check
 metadata:
   name: cni-cilium-agent-health
 spec:
+  description: >-
+    The Cilium agent on this node does not answer, or says that it is not healthy, even if its pod
+    looks ready. New pods there may get no network.
   domain: cni
   severity: warning
   interval: 30s
@@ -187,6 +203,9 @@ kind: Runbook
 metadata:
   name: cni-restart-cilium-agent
 spec:
+  description: >-
+    Restarts the Cilium agent pod on this node. Pods on the node keep their network. New pods there
+    wait a minute or two until the agent is back.
   domain: cni
   diagnosis:
     name: cilium-agent-unhealthy
@@ -212,6 +231,9 @@ kind: Check
 metadata:
   name: cni-cilium-ipam-exhausted
 spec:
+  description: >-
+    This node has nearly no free pod addresses left. Soon new pods cannot start there. Give the node
+    a larger range, or run fewer pods on it.
   domain: cni
   severity: warning
   interval: 1m
@@ -233,6 +255,10 @@ kind: Check
 metadata:
   name: cni-cilium-node-connectivity
 spec:
+  description: >-
+    Cilium on this node cannot reach another node, or the pods there. Pods on the two nodes may not
+    be able to talk to each other. The cause can be a firewall, routing or the MTU between the
+    nodes.
   domain: cni
   severity: critical
   interval: 1m
@@ -266,6 +292,9 @@ kind: Check
 metadata:
   name: cni-cilium-endpoint-regeneration
 spec:
+  description: >-
+    Cilium cannot update the network rules of some pods on this node. They keep their old rules, so
+    a new NetworkPolicy does not work for them, or they have no network at all.
   domain: cni
   severity: warning
   interval: 1m
@@ -291,6 +320,9 @@ kind: Check
 metadata:
   name: cni-cilium-map-pressure
 spec:
+  description: >-
+    One of Cilium's tables in the kernel of this node is at least 90% full. When it is full,
+    connections, Services or policies get lost. Its size is set in Cilium's configuration.
   domain: cni
   severity: warning
   interval: 1m

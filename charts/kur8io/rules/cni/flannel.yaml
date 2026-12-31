@@ -18,6 +18,9 @@ kind: Check
 metadata:
   name: cni-flannel-not-ready
 spec:
+  description: >-
+    A Flannel pod runs but is not ready. Its node may not reach the pods on other nodes, and new
+    nodes may be missing from its routes.
   domain: cni
   severity: warning
   interval: 30s
@@ -51,6 +54,8 @@ kind: Runbook
 metadata:
   name: cni-restart-flannel-not-ready
 spec:
+  description: >-
+    Restarts that one Flannel pod. Pods on the node normally keep their network while it starts.
   domain: cni
   diagnosis:
     name: flannel-pod-not-ready
@@ -77,6 +82,9 @@ kind: Check
 metadata:
   name: cni-flannel-backend
 spec:
+  description: >-
+    Flannel's network on this node is broken. Its interface, its settings file or the route to
+    another node is missing, or its MTU is wrong. Pods here may not reach pods on other nodes.
   domain: cni
   severity: critical
   interval: 30s

@@ -32,6 +32,9 @@ kind: Check
 metadata:
   name: storage-volume-filesystem-error
 spec:
+  description: >-
+    The filesystem of a volume on this node has errors. Its pods look healthy, but their writes can
+    fail. Check the disk and the filesystem, and have a backup ready. Kuratio does not touch it.
   domain: storage
   severity: critical
   interval: 1m

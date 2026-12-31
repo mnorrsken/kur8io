@@ -22,6 +22,9 @@ kind: Check
 metadata:
   name: backup-velero-failing
 spec:
+  description: >-
+    Velero refuses this Schedule, or its last backup failed, completely or in part. Do not count on
+    that backup for a restore.
   domain: backup
   severity: warning
   interval: 1m
@@ -67,6 +70,9 @@ kind: Check
 metadata:
   name: backup-velero-missing
 spec:
+  description: >-
+    This Velero Schedule has had no complete backup for longer than its schedule allows. If data is
+    lost now, the newest copy is older than you expect.
   domain: backup
   severity: warning
   interval: 5m
@@ -117,6 +123,9 @@ kind: Check
 metadata:
   name: backup-velero-location-unavailable
 spec:
+  description: >-
+    Velero cannot use this backup storage. Every backup to it fails until the storage or its
+    credentials work again.
   domain: backup
   severity: warning
   interval: 1m
@@ -139,6 +148,9 @@ kind: Check
 metadata:
   name: backup-velero-repository-not-ready
 spec:
+  description: >-
+    Velero cannot open the repository that holds the files of a namespace's volumes, for example
+    because the password changed. The volumes there are not backed up.
   domain: backup
   severity: warning
   interval: 1m

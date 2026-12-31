@@ -263,6 +263,10 @@ type Detail struct {
 	// maintenance.
 	Maintenance *kv1.NodeMaintenance `json:"maintenance,omitempty"`
 
+	// CheckDescription says what is wrong, on the page of an incident or a
+	// remediation. A runbook's is in its own object.
+	CheckDescription string `json:"checkDescription,omitempty"`
+
 	Check        *model.CheckRow        `json:"check,omitempty"`
 	Runbook      *model.RunbookRow      `json:"runbook,omitempty"`
 	Incident     *model.IncidentRow     `json:"incident,omitempty"`
@@ -323,7 +327,7 @@ func (s *Server) incident(w http.ResponseWriter, r *http.Request) {
 	d.Group = snap.GroupOf(o)
 	if c, ok := snap.Checks[inc.Spec.CheckRef]; ok {
 		row := snap.CheckRow(c)
-		d.Check = &row
+		d.Check, d.CheckDescription = &row, c.Typed.Spec.Description
 	}
 	if inc.Status.Diagnosis != nil {
 		if rb, ok := snap.Runbooks[inc.Status.Diagnosis.RunbookRef]; ok {
@@ -373,6 +377,9 @@ func (s *Server) remediation(w http.ResponseWriter, r *http.Request) {
 		row := snap.IncidentRow(inc)
 		out.Incident = &row
 		out.Evidence = inc.Typed.Status.Evidence
+		if c, ok := snap.Checks[inc.Typed.Spec.CheckRef]; ok {
+			out.CheckDescription = c.Typed.Spec.Description
+		}
 	}
 	for _, name := range snap.RemediationRow(o).Joined {
 		if j, ok := snap.Incidents[name]; ok {

@@ -115,6 +115,9 @@ func TestIncidentDetail(t *testing.T) {
 	if !strings.Contains(d.YAML, "kind: Incident") {
 		t.Errorf("yaml = %q", d.YAML)
 	}
+	if !strings.HasPrefix(d.CheckDescription, "The kubelet on this node") {
+		t.Errorf("what is wrong = %q", d.CheckDescription)
+	}
 }
 
 func TestGroups(t *testing.T) {
@@ -180,6 +183,9 @@ func TestRemediationDetail(t *testing.T) {
 	}
 	if d.RunbookChanged {
 		t.Error("runbook generation matches, want not changed")
+	}
+	if spec, _ := d.RunbookObject["spec"].(map[string]any); spec["description"] == nil || d.CheckDescription == "" {
+		t.Errorf("no description of the check (%q) or the runbook", d.CheckDescription)
 	}
 	if d.Blocked != model.BlockedApproval {
 		t.Errorf("blocked = %q", d.Blocked)

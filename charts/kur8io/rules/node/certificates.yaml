@@ -26,6 +26,9 @@ kind: Check
 metadata:
   name: node-certificates-expiring
 spec:
+  description: >-
+    A certificate on this node expires in less than 30 days. When it does, the node or its control
+    plane stops working. The evidence names the certificate.
   domain: node
   severity: warning
   # Certificates change rarely, but verification waits for the next run.
@@ -52,6 +55,9 @@ kind: Runbook
 metadata:
   name: node-renew-k3s-agent-certificates
 spec:
+  description: >-
+    Restarts k3s-agent on this node, which renews its certificates when it starts. Running
+    containers go on, but their network may stop for a short time. A human approves it.
   domain: node
   diagnosis:
     name: k3s-agent-certificates-expiring
@@ -75,6 +81,9 @@ kind: Runbook
 metadata:
   name: node-renew-k3s-server-certificates
 spec:
+  description: >-
+    Restarts k3s on this server, which renews its certificates when it starts. The control plane on
+    this node is away for a short time. A human approves it.
   domain: node
   diagnosis:
     name: k3s-server-certificates-expiring

@@ -20,6 +20,9 @@ kind: Check
 metadata:
   name: node-kubelet-pleg-unhealthy
 spec:
+  description: >-
+    The kubelet on this node cannot list its containers any more ("PLEG is not healthy"), so the
+    node is not ready. Usually the container runtime hangs.
   domain: node
   severity: critical
   interval: 30s

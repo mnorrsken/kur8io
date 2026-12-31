@@ -278,6 +278,15 @@ a.link:hover {
 	color: var(--ink-2);
 }
 
+/* The description of a check or runbook, under the page's title. */
+.about {
+	font-size: 14px;
+	line-height: 1.6;
+	max-width: 80ch;
+	margin-bottom: 18px;
+	overflow-wrap: anywhere;
+}
+
 /* Status pills: a colored dot next to the text, so color is never the only
    signal. */
 .pill .dot {

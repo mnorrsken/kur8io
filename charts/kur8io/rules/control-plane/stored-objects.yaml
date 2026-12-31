@@ -20,6 +20,9 @@ kind: Check
 metadata:
   name: control-plane-stored-objects-large
 spec:
+  description: >-
+    One kind of object takes a large part of the API server's memory. Often a scanner or policy tool
+    writes too many reports. The node can run out of memory. The evidence names the kind.
   domain: control-plane
   severity: warning
   interval: 5m
