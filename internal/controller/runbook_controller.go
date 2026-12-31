@@ -43,6 +43,7 @@ type RunbookReconciler struct {
 	Scheme   *runtime.Scheme
 	Engine   *engine.Engine
 	Recorder events.EventRecorder
+	Tenancy  Tenancy
 }
 
 // +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=runbooks,verbs=get;list;watch
@@ -55,7 +56,13 @@ func (r *RunbookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	if err := r.Get(ctx, req.NamespacedName, &rb); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	if r.Tenancy.on() && rb.Namespace != r.Tenancy.Shared {
+		return ctrl.Result{}, nil
+	}
 	problems := validateRunbook(r.Engine, &rb.Spec)
+	if r.Tenancy.on() {
+		problems = append(problems, workloadRunbookProblems(&rb.Spec)...)
+	}
 
 	base := rb.DeepCopy()
 	readyChanged := setReady(&rb.Status.Conditions, rb.Generation, problems)
@@ -98,6 +105,22 @@ func validateRunbook(e *engine.Engine, spec *kur8iov1alpha1.RunbookSpec) []strin
 				problems = append(problems, problemf("step %s precondition %d: %v", s.Name, i, err))
 			}
 		}
+	}
+	return problems
+}
+
+// workloadRunbookProblems returns what a runbook of Kuratio Workloads may not
+// have. The CRD does not let it through either. An action must act on the
+// incident's own target: one that names an object could name another team's.
+func workloadRunbookProblems(spec *kur8iov1alpha1.RunbookSpec) []string {
+	var problems []string
+	for _, s := range spec.Steps {
+		if s.Action.Type != kur8iov1alpha1.ActionRestartPod || s.Action.RestartPod != nil {
+			problems = append(problems, problemf("step %s: only RestartPod without parameters is for workloads", s.Name))
+		}
+	}
+	if spec.Offline || spec.LastResort {
+		problems = append(problems, "offline and lastResort are not for workloads")
 	}
 	return problems
 }

@@ -1,0 +1,502 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  name: incidents.workloads.kur8io.nlforge.se
+spec:
+  group: workloads.kur8io.nlforge.se
+  names:
+    kind: Incident
+    listKind: IncidentList
+    plural: incidents
+    shortNames:
+    - wlincident
+    singular: incident
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.severity
+      name: Severity
+      type: string
+    - jsonPath: .spec.target.kind
+      name: Kind
+      type: string
+    - jsonPath: .spec.target.name
+      name: Target
+      type: string
+    - jsonPath: .status.faultPresent
+      name: Fault
+      type: boolean
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .status.diagnosis.name
+      name: Diagnosis
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Incident is one detected fault in its own namespace: evidence, diagnosis
+          and state history. Kuratio makes it.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: spec defines the desired state of Incident
+            properties:
+              checkRef:
+                description: checkRef is the name of the Check that detected the fault.
+                maxLength: 253
+                minLength: 1
+                type: string
+              domain:
+                description: domain of the check.
+                pattern: ^[a-z][a-z0-9-]{0,62}$
+                type: string
+              fingerprint:
+                description: |-
+                  fingerprint is a stable hash of check and target. One open incident
+                  exists per fingerprint; a reopened fault reuses it.
+                pattern: ^[a-f0-9]{16,64}$
+                type: string
+              nodeName:
+                description: nodeName is the node the fault is on, when it is on one
+                  node.
+                maxLength: 253
+                type: string
+              target:
+                description: target is the faulty object.
+                properties:
+                  kind:
+                    description: kind of the target, such as Node, Pod, DaemonSet
+                      or APIService.
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                  name:
+                    description: name of the target.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  namespace:
+                    description: namespace of the target. Empty for cluster-scoped
+                      targets.
+                    maxLength: 63
+                    type: string
+                required:
+                - kind
+                - name
+                type: object
+            required:
+            - checkRef
+            - domain
+            - fingerprint
+            - target
+            type: object
+            x-kubernetes-validations:
+            - message: spec is immutable
+              rule: self == oldSelf
+          status:
+            description: status defines the observed state of Incident
+            properties:
+              bundle:
+                description: bundle is the evidence bundle of the latest Undiagnosed
+                  episode.
+                properties:
+                  collectedTime:
+                    description: collectedTime is when the bundle was collected.
+                    format: date-time
+                    type: string
+                  errors:
+                    description: errors met while collecting, such as a target that
+                      no longer exists.
+                    items:
+                      maxLength: 512
+                      type: string
+                    maxItems: 8
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  events:
+                    description: events are the newest Events about the target, newest
+                      first.
+                    items:
+                      description: BundleEvent is one Kubernetes Event in an evidence
+                        bundle.
+                      properties:
+                        count:
+                          description: count of occurrences.
+                          format: int32
+                          type: integer
+                        message:
+                          description: message of the event, redacted and cut to 512
+                            bytes.
+                          maxLength: 512
+                          type: string
+                        reason:
+                          description: reason of the event.
+                          maxLength: 128
+                          type: string
+                        source:
+                          description: source is the component that reported the event.
+                          maxLength: 253
+                          type: string
+                        time:
+                          description: time the event was last seen.
+                          format: date-time
+                          type: string
+                        type:
+                          description: type is Normal or Warning.
+                          maxLength: 32
+                          type: string
+                      type: object
+                    maxItems: 20
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  runbooks:
+                    description: runbooks are the runbooks of the incident's domain
+                      that name its check.
+                    items:
+                      maxLength: 253
+                      type: string
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  target:
+                    description: |-
+                      target is the target object's metadata and status as JSON, redacted
+                      and cut to 8192 bytes. Spec and data are left out.
+                    maxLength: 8192
+                    type: string
+                required:
+                - collectedTime
+                type: object
+              conditions:
+                description: conditions represent the current state of the Incident.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              diagnosis:
+                description: diagnosis is set once a single diagnosis matches.
+                properties:
+                  name:
+                    description: name of the diagnosis.
+                    pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
+                    type: string
+                  runbookRef:
+                    description: runbookRef is the name of the Runbook that carries
+                      the diagnosis.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                - runbookRef
+                type: object
+              evidence:
+                description: evidence from the detecting check, redacted and bounded.
+                items:
+                  description: |-
+                    EvidenceEntry is one value captured by a check's evidence rule. Values are
+                    redacted before they are stored.
+                  properties:
+                    name:
+                      description: name of the evidence rule.
+                      pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
+                      type: string
+                    value:
+                      description: value captured, cut to 1024 bytes.
+                      maxLength: 1024
+                      type: string
+                  required:
+                  - name
+                  - value
+                  type: object
+                maxItems: 16
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              faultPresent:
+                description: |-
+                  faultPresent is the latest observation: true when the check last saw
+                  the fault on the target.
+                type: boolean
+              faultSince:
+                description: |-
+                  faultSince is when the current run of observations that see the fault
+                  began. It is cleared when a run does not see it. The check's `for`
+                  counts from here.
+                format: date-time
+                type: string
+              faultStartTime:
+                description: |-
+                  faultStartTime is set when the node agent saw the fault before
+                  faultSince: the API was away, or the node was in maintenance. The
+                  check's `for` does not count from here.
+                format: date-time
+                type: string
+              firstSeenTime:
+                description: firstSeenTime is when the fault was first detected.
+                format: date-time
+                type: string
+              group:
+                description: |-
+                  group is the place of the latest episode of the fault among the faults
+                  that began at about the same time. For humans only.
+                properties:
+                  faultSince:
+                    description: |-
+                      faultSince is the episode this is about: the incident's faultSince
+                      then. A fault that comes back gets a new place.
+                    format: date-time
+                    type: string
+                  name:
+                    description: |-
+                      name of the IncidentGroup. The object exists once the group has a
+                      second incident.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  startTime:
+                    description: startTime is when the fault began, as far as Kuratio
+                      can tell.
+                    format: date-time
+                    type: string
+                required:
+                - faultSince
+                - name
+                - startTime
+                type: object
+              history:
+                description: history of phase changes, newest last. Older entries
+                  are dropped.
+                items:
+                  description: HistoryEntry records one phase change.
+                  properties:
+                    message:
+                      description: message says why.
+                      maxLength: 512
+                      type: string
+                    phase:
+                      description: phase entered.
+                      enum:
+                      - Detected
+                      - Diagnosed
+                      - Remediating
+                      - Verifying
+                      - Resolved
+                      - Undiagnosed
+                      type: string
+                    time:
+                      description: time of the change.
+                      format: date-time
+                      type: string
+                  required:
+                  - phase
+                  - time
+                  type: object
+                maxItems: 50
+                type: array
+                x-kubernetes-list-type: atomic
+              lastCheckedTime:
+                description: |-
+                  lastCheckedTime is when the check last looked at the target, fault or
+                  not. Verification waits for an observation after the fix.
+                format: date-time
+                type: string
+              lastSeenTime:
+                description: lastSeenTime is when the check last saw the fault.
+                format: date-time
+                type: string
+              notification:
+                description: |-
+                  notification tracks the notices of the current Undiagnosed episode. It
+                  is cleared once the notices that the incident is over are delivered.
+                properties:
+                  alertSentTime:
+                    description: |-
+                      alertSentTime is when the alert was last posted to Alertmanager. It is
+                      posted again every minute while the incident is Undiagnosed.
+                    format: date-time
+                    type: string
+                  endTime:
+                    description: |-
+                      endTime is when Kuratio first saw that the reason for the notice was
+                      over. Kuratio stops trying to send the resolved notice an hour later.
+                    format: date-time
+                    type: string
+                  group:
+                    description: |-
+                      group is the name of the incident's group when the first notice was
+                      sent. All later ones carry the same.
+                    maxLength: 253
+                    type: string
+                  lastError:
+                    description: lastError is the last delivery error, empty after
+                      a success.
+                    maxLength: 1024
+                    type: string
+                  remediation:
+                    description: |-
+                      remediation is set when the notice is about this remediation, held by
+                      the safety gate for too long, instead of the incident being
+                      Undiagnosed.
+                    maxLength: 253
+                    type: string
+                  severity:
+                    description: |-
+                      severity is set for a notice about a held remediation: the highest of
+                      the incidents that waited for it when the first notice was sent. All
+                      later ones carry the same.
+                    enum:
+                    - critical
+                    - warning
+                    - info
+                    type: string
+                  since:
+                    description: |-
+                      since is when the Undiagnosed episode began, or when the held
+                      remediation was created.
+                    format: date-time
+                    type: string
+                  webhookSentTime:
+                    description: webhookSentTime is when the webhook accepted the
+                      notice.
+                    format: date-time
+                    type: string
+                required:
+                - since
+                type: object
+              phase:
+                description: phase of the incident.
+                enum:
+                - Detected
+                - Diagnosed
+                - Remediating
+                - Verifying
+                - Resolved
+                - Undiagnosed
+                type: string
+              remediationRef:
+                description: |-
+                  remediationRef is the name of the Remediation for the current episode
+                  of the fault. One remediation per episode; a reopened fault gets a new
+                  one. It may have been made for another incident, when that one's runbook
+                  does the same on the same target.
+                maxLength: 253
+                type: string
+              reopenCount:
+                description: |-
+                  reopenCount counts how often in a row the fault came back soon after a
+                  verified fix. It resets when a fix holds. When it reaches the limit, the
+                  incident is Undiagnosed with reason Reopened.
+                format: int32
+                type: integer
+              resolvedTime:
+                description: resolvedTime is when verification last passed.
+                format: date-time
+                type: string
+              severity:
+                description: |-
+                  severity of the check when it last saw the fault. Empty on an incident
+                  from before checks had one.
+                enum:
+                - critical
+                - warning
+                - info
+                type: string
+              undiagnosedReason:
+                description: undiagnosedReason is set when phase is Undiagnosed.
+                enum:
+                - NoMatch
+                - Conflict
+                - VerificationFailed
+                - Reopened
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: an incident of a workload has no node
+          rule: '!has(self.spec.nodeName)'
+    served: true
+    storage: true
+    subresources:
+      status: {}

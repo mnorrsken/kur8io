@@ -20,6 +20,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/google/cel-go/common/decls"
+
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 	"github.com/mnorrsken/kur8io/pkg/catalog"
 )
@@ -87,8 +89,15 @@ func TestCatalogHasTheVariables(t *testing.T) {
 			}
 		}
 	}
+	// The catalog is for rules of the cluster. A check of workloads sees
+	// nothing that those do not see too, in the same meaning.
+	for _, v := range e.envs[KindCheckWorkload].Variables() {
+		if !slices.ContainsFunc(e.envs[KindCheckKubernetes].Variables(), func(o *decls.VariableDecl) bool { return o.Name() == v.Name() }) {
+			t.Errorf("a check of workloads sees %s, which the catalog does not know", v.Name())
+		}
+	}
 	for k := range kindVariables {
-		if !seen[k] {
+		if !seen[k] && k != KindCheckWorkload {
 			t.Errorf("the catalog has no expression of kind %s", k)
 		}
 	}

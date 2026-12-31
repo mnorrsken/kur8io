@@ -1,0 +1,88 @@
+# Kuratio Workloads. A namespace joins when it has a Policy named default:
+# see docs/workloads.md.
+
+# One replica works; a second one only takes over when it is gone.
+replicaCount: 1
+
+image:
+  repository: ghcr.io/mnorrsken/kur8io
+  pullPolicy: IfNotPresent
+  # Empty uses the chart's appVersion.
+  tag: ""
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  annotations: {}
+  name: ""
+
+podAnnotations: {}
+
+# No user ID: OpenShift gives each namespace its own. The image has 65532.
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: [ALL]
+
+resources:
+  requests:
+    cpu: 20m
+    memory: 64Mi
+  limits:
+    memory: 512Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+manager:
+  leaderElect: true
+  # debug, info or error.
+  logLevel: info
+  healthPort: 8081
+  # Requests per second to the API server at most. Every check reads every
+  # namespace that joined.
+  apiQPS: 50
+
+# The Policy named platform: the most that the Policies of the namespaces may.
+# The lower mode of the two counts.
+platform:
+  # observe: record incidents only. suggest: propose repairs that wait for
+  # approval. enforce: also run low-risk repairs without asking, where the
+  # team's Policy says so too.
+  mode: observe
+  # Stops the repairs in all namespaces.
+  paused: false
+  # Repairs started per hour, in all namespaces together. When something that
+  # all teams use breaks, everything looks sick at once.
+  maxActionsPerHour: 30
+  # Times without repairs, for all namespaces: {name, schedule, duration}.
+  maintenanceWindows: []
+  # Where incidents are announced: the Policy's spec.notification. Notices to
+  # Alertmanager have the label namespace, to route them to the teams.
+  notification: {}
+
+rules:
+  # The built-in checks and runbooks.
+  enabled: true
+
+# More kinds that your own checks read, in all namespaces. Never Secrets.
+# Such as: [{apiGroups: [kafka.strimzi.io], resources: [kafkatopics]}]
+extraReadRules: []
+
+metrics:
+  enabled: false
+  port: 8443
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    labels: {}

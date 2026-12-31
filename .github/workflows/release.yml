@@ -15,7 +15,7 @@ permissions: {}
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
-  CHART: charts/kur8io
+  CHARTS: charts/kur8io charts/kur8io-workloads
 
 jobs:
   image:
@@ -80,7 +80,7 @@ jobs:
           done
 
   chart:
-    name: Package and push Helm chart
+    name: Package and push the Helm charts
     runs-on: ubuntu-latest
     needs: image
     permissions:
@@ -98,14 +98,18 @@ jobs:
       - name: Set chart version from the tag
         run: |
           TAG_NO_V="${GITHUB_REF_NAME#v}"
-          sed -i "s/^version:.*/version: ${TAG_NO_V}/" "$CHART/Chart.yaml"
-          sed -i "s/^appVersion:.*/appVersion: \"${TAG_NO_V}\"/" "$CHART/Chart.yaml"
+          for chart in $CHARTS; do
+            sed -i "s/^version:.*/version: ${TAG_NO_V}/" "$chart/Chart.yaml"
+            sed -i "s/^appVersion:.*/appVersion: \"${TAG_NO_V}\"/" "$chart/Chart.yaml"
+          done
 
       - name: Lint and package
         run: |
-          helm lint "$CHART"
           mkdir -p .helm-packages
-          helm package "$CHART" -d .helm-packages
+          for chart in $CHARTS; do
+            helm lint "$chart"
+            helm package "$chart" -d .helm-packages
+          done
 
       - name: Push chart to GHCR
         env:
@@ -114,14 +118,18 @@ jobs:
           helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GITHUB_TOKEN"
           # GHCR often says "not found" for the manifest it has just received.
           # The same package again works; a new run makes another package.
-          for try in 1 2 3 4 5; do
-            if helm push .helm-packages/*.tgz "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts"; then
-              exit 0
-            fi
-            echo "::warning::chart push failed (try $try of 5)"
-            sleep $((try * 5))
+          for package in .helm-packages/*.tgz; do
+            for try in 1 2 3 4 5 failed; do
+              if [ "$try" = failed ]; then
+                exit 1
+              fi
+              if helm push "$package" "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts"; then
+                break
+              fi
+              echo "::warning::chart push failed (try $try of 5)"
+              sleep $((try * 5))
+            done
           done
-          exit 1
 
   release:
     name: GitHub release

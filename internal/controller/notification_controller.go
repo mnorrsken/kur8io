@@ -446,9 +446,9 @@ func (r *NotificationReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Complete(r)
 }
 
-func (r *NotificationReconciler) notifiable(ctx context.Context, _ client.Object) []reconcile.Request {
+func (r *NotificationReconciler) notifiable(ctx context.Context, o client.Object) []reconcile.Request {
 	var list kur8iov1alpha1.IncidentList
-	if err := r.List(ctx, &list); err != nil {
+	if err := r.List(ctx, &list, r.Tenancy.policyScope(o)); err != nil {
 		return nil
 	}
 	var reqs []reconcile.Request

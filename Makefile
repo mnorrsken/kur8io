@@ -55,7 +55,8 @@ help: ## Display this help.
 
 .PHONY: manifests
 manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.
-	"$(CONTROLLER_GEN)" rbac:roleName=manager-role crd webhook paths="./api/...;./internal/controller/..." output:crd:artifacts:config=config/crd/bases
+	"$(CONTROLLER_GEN)" rbac:roleName=manager-role crd webhook paths="./api/v1alpha1/...;./internal/controller/..." output:crd:artifacts:config=config/crd/bases
+	"$(CONTROLLER_GEN)" crd paths="./api/workloads/..." output:crd:artifacts:config=config/crd/workloads
 	"$(CONTROLLER_GEN)" rbac:roleName=agent-role paths="./internal/agent/..." output:rbac:artifacts:config=config/rbac/agent
 
 .PHONY: generate
@@ -290,14 +291,18 @@ scan: ## Trivy on the source tree and the image, as CI does (Docker).
 verify: test ui-test lint vuln helm-lint build ui ## The full local gate: tests, lint, vulnerabilities, chart, build.
 
 CHART ?= charts/kur8io
+WORKLOADS_CHART ?= charts/kur8io-workloads
 
 .PHONY: helm-sync
-helm-sync: manifests ## Copy the generated CRDs and the manager and agent roles into the chart, and the CRDs' schemas into the UI's made-up cluster. The generated files are the source of truth.
+helm-sync: manifests ## Copy the generated CRDs and the manager and agent roles into the charts, and the CRDs' schemas into the UI's made-up cluster. The generated files are the source of truth.
 	@mkdir -p $(CHART)/crds $(CHART)/files
 	rm -f $(CHART)/crds/*.yaml
 	cp config/crd/bases/*.yaml $(CHART)/crds/
 	cp config/rbac/role.yaml $(CHART)/files/manager-role.yaml
 	cp config/rbac/agent/role.yaml $(CHART)/files/agent-role.yaml
+	@mkdir -p $(WORKLOADS_CHART)/crds
+	rm -f $(WORKLOADS_CHART)/crds/*.yaml
+	cp config/crd/workloads/*.yaml $(WORKLOADS_CHART)/crds/
 	go test ./internal/ui/fixture -run TestSchemas -update
 
 .PHONY: reference
@@ -305,12 +310,14 @@ reference: ## Write docs/reference from pkg/catalog and the built-in rules. A te
 	go run ./hack/reference
 
 .PHONY: helm-lint
-helm-lint: helm-sync ## Lint the chart and check that it renders.
+helm-lint: helm-sync ## Lint the charts and check that they render.
 	helm lint $(CHART)
 	helm template kur8io $(CHART) --namespace kur8io-system > /dev/null
 	helm template kur8io $(CHART) --namespace kur8io-system --set ui.enabled=true,ui.ingress.enabled=true \
 		--set ui.auth.oidc.enabled=true,ui.auth.oidc.issuerURL=https://idp.example.com,ui.auth.oidc.clientID=c \
 		--set ui.auth.oidc.redirectURL=https://ui.example.com/auth/callback > /dev/null
+	helm lint $(WORKLOADS_CHART)
+	helm template kur8io-workloads $(WORKLOADS_CHART) --namespace kur8io-workloads > /dev/null
 
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint linter
@@ -327,9 +334,10 @@ lint-config: golangci-lint ## Verify golangci-lint linter configuration
 ##@ Build
 
 .PHONY: build
-build: manifests generate fmt vet ## Build the manager and agent binaries.
+build: manifests generate fmt vet ## Build the manager, agent and workloads binaries.
 	go build -trimpath -ldflags '$(LDFLAGS)' -o bin/manager ./cmd/manager
 	go build -trimpath -ldflags '$(LDFLAGS)' -o bin/agent ./cmd/agent
+	go build -trimpath -ldflags '$(LDFLAGS)' -o bin/workloads ./cmd/workloads
 
 .PHONY: run
 run: manifests generate fmt vet ## Run a controller from your host.

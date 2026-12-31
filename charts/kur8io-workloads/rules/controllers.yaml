@@ -1,0 +1,97 @@
+# Built-in rules: what makes the pods of the teams' workloads.
+#
+# All of them are only reported: what is wrong is in the new version, in the
+# Job itself, or in a limit that somebody set on purpose.
+#
+# Fault tests: test/fault/workloads_test.go (kind, make test-fault-workloads).
+#
+# The Deployment controller says it itself, after progressDeadlineSeconds (10
+# minutes if the Deployment does not say).
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: workload-rollout-stuck
+spec:
+  domain: workloads
+  severity: warning
+  interval: 1m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: apps/v1
+      kind: Deployment
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && has(object.status.conditions) && object.status.conditions.exists(c,
+    c.type == 'Progressing' && c.status == 'False' && has(c.reason) && c.reason == 'ProgressDeadlineExceeded')
+  evidence:
+    - name: message
+      expression: >-
+        object.status.conditions.filter(c, c.status == (c.type == 'ReplicaFailure' ? 'True' : 'False') && has(c.message))
+        .map(c, c.type + ': ' + c.message).join('; ')
+    - name: replicas
+      expression: >-
+        'wanted ' + string(has(object.spec.replicas) ? object.spec.replicas : 1) +
+        ', new version ' + string(has(object.status.updatedReplicas) ? object.status.updatedReplicas : 0) +
+        ', available ' + string(has(object.status.availableReplicas) ? object.status.availableReplicas : 0)
+---
+# A failed Job of a CronJob counts until a later one of the same CronJob
+# works. Any other failed Job counts until it is deleted.
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: workload-job-failed
+spec:
+  domain: workloads
+  severity: warning
+  interval: 1m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: batch/v1
+      kind: Job
+      related:
+        - {name: jobs, apiVersion: batch/v1, kind: Job}
+  faultWhen: >-
+    !has(object.metadata.deletionTimestamp) && has(object.status.conditions) &&
+    object.status.conditions.exists(c, c.type == 'Failed' && c.status == 'True') &&
+    !(has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(o, o.kind == 'CronJob' &&
+    related.jobs.exists(j, has(j.status.completionTime) && has(j.metadata.ownerReferences) &&
+    j.metadata.ownerReferences.exists(p, p.uid == o.uid) &&
+    timestamp(j.metadata.creationTimestamp) > timestamp(object.metadata.creationTimestamp))))
+  evidence:
+    - name: message
+      expression: >-
+        object.status.conditions.filter(c, c.type == 'Failed' && c.status == 'True')
+        .map(c, (has(c.reason) ? c.reason : '') + ': ' + (has(c.message) ? c.message : '')).join('; ')
+    - name: failed-pods
+      expression: "has(object.status.failed) ? object.status.failed : 0"
+    - name: owner
+      expression: >-
+        has(object.metadata.ownerReferences) ? object.metadata.ownerReferences.map(o, o.kind + '/' + o.name).join(', ') : 'none'
+---
+# A ReplicaSet, StatefulSet, DaemonSet or Job whose pods the API server
+# refuses. Its controller tries again up to every 17 minutes, hence 20.
+apiVersion: workloads.kur8io.nlforge.se/v1alpha1
+kind: Check
+metadata:
+  name: workload-quota-blocks-pods
+spec:
+  domain: workloads
+  severity: warning
+  interval: 1m
+  for: 5m
+  source:
+    type: Kubernetes
+    kubernetes:
+      apiVersion: v1
+      kind: Event
+      fieldSelector: reason=FailedCreate
+      involvedObject: true
+  faultWhen: >-
+    has(object.message) &&
+    object.message.matches('exceeded quota: |failed quota: |(maximum|minimum) [a-z.-]+ usage per |limit to request ratio') &&
+    now - (has(object.lastTimestamp) && object.lastTimestamp != null ?
+    timestamp(object.lastTimestamp) : timestamp(object.eventTime)) < duration('20m')
+  evidence:
+    - name: message
+      expression: object.message

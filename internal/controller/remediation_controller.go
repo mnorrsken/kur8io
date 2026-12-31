@@ -181,6 +181,11 @@ func (r *RemediationReconciler) noteIncidents(ctx context.Context, rem *kur8iov1
 // finished records a finished remediation for the circuit breaker and prunes
 // the incident's old ones. Both are safe to repeat.
 func (r *RemediationReconciler) finished(ctx context.Context, rem *kur8iov1alpha1.Remediation) error {
+	if r.Tenancy.on() {
+		// The Runbook is shared, so its status must not name a team's objects.
+		// See withBreaker.
+		return r.prune(ctx, rem)
+	}
 	if err := r.recordBreaker(ctx, rem); err != nil {
 		return err
 	}
@@ -254,6 +259,12 @@ func (r *RemediationReconciler) step(ctx context.Context, rem *kur8iov1alpha1.Re
 		st.Phase = kur8iov1alpha1.RemediationPending
 	}
 	ru := &run{rem: rem, now: now}
+
+	if r.Tenancy.on() && rem.Spec.Target.Namespace != rem.Namespace {
+		// Before anything is read: a dry run does not pass the gate.
+		finish(rem, now, kur8iov1alpha1.RemediationSkipped, ReasonSkipped, "the target is not in the remediation's own namespace")
+		return ctrl.Result{}, nil
+	}
 
 	var inc kur8iov1alpha1.Incident
 	if err := r.Get(ctx, client.ObjectKey{Namespace: rem.Namespace, Name: rem.Spec.IncidentRef}, &inc); err != nil {
@@ -540,7 +551,7 @@ func (r *RemediationReconciler) continueStep(ctx context.Context, ru *run, s *ku
 		countStep(spec, s, rem.Spec.DryRun)
 		return ctrl.Result{}, true
 	}
-	res, err := r.Actions.Run(ctx, actions.Request{
+	res, err := r.Tenancy.executor(r.Actions, rem.Namespace).Run(ctx, actions.Request{
 		Action:   spec.Action,
 		Target:   rem.Spec.Target,
 		NodeName: rem.Spec.NodeName,
@@ -698,6 +709,12 @@ func (r *RemediationReconciler) gate(ctx context.Context, ru *run) (safety.Verdi
 		return safety.Verdict{}, err
 	}
 	in.History = h
+	if r.Tenancy.on() {
+		if in.Tenant, err = r.tenant(ctx, rem); err != nil {
+			return safety.Verdict{}, err
+		}
+		in.Runbook = withBreaker(ru.rb, rem.Spec.Target, h.RunbookFailures)
+	}
 	v := safety.Check(in)
 	if !rem.Spec.DryRun {
 		metrics.GateVerdicts.WithLabelValues(v.Outcome.String()).Inc()
@@ -875,6 +892,15 @@ func (r *RemediationReconciler) history(ctx context.Context, self *kur8iov1alpha
 	slices.SortFunc(finished, func(a, b *kur8iov1alpha1.Remediation) int {
 		return b.Status.CompletionTime.Compare(a.Status.CompletionTime.Time)
 	})
+	for _, o := range finished {
+		if o.Spec.RunbookRef != self.Spec.RunbookRef {
+			continue
+		}
+		if o.Status.Phase != kur8iov1alpha1.RemediationFailed {
+			break
+		}
+		h.RunbookFailures++
+	}
 	for _, o := range finished {
 		if o.Status.Phase != kur8iov1alpha1.RemediationFailed {
 			break

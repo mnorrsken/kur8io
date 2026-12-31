@@ -394,7 +394,7 @@ func (r *IncidentReconciler) escalate(ctx context.Context, inc *kur8iov1alpha1.I
 // for other targets.
 func (r *IncidentReconciler) diagnosisVars(ctx context.Context, inc *kur8iov1alpha1.Incident) (map[string]any, error) {
 	expansion := map[string]any{}
-	if t := inc.Spec.Target; t.Kind == actions.KindPVC {
+	if t := inc.Spec.Target; t.Kind == actions.KindPVC && !r.Tenancy.on() {
 		reader := r.APIReader
 		if reader == nil {
 			reader = r.Client
@@ -600,14 +600,7 @@ func (r *IncidentReconciler) recordPhase(before, after *kur8iov1alpha1.Incident)
 
 // getPolicy returns the cluster Policy, or nil if there is none.
 func getPolicy(ctx context.Context, c client.Reader) (*kur8iov1alpha1.Policy, error) {
-	var p kur8iov1alpha1.Policy
-	if err := c.Get(ctx, client.ObjectKey{Name: kur8iov1alpha1.PolicyName}, &p); err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("reading policy: %w", err)
-	}
-	return &p, nil
+	return readPolicy(ctx, c, client.ObjectKey{Name: kur8iov1alpha1.PolicyName})
 }
 
 // SetupWithManager sets up the controller with the Manager. Incidents are
@@ -625,9 +618,9 @@ func (r *IncidentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Complete(r)
 }
 
-func (r *IncidentReconciler) policyIncidents(ctx context.Context, _ client.Object) []reconcile.Request {
+func (r *IncidentReconciler) policyIncidents(ctx context.Context, o client.Object) []reconcile.Request {
 	var list kur8iov1alpha1.IncidentList
-	if err := r.List(ctx, &list); err != nil {
+	if err := r.List(ctx, &list, r.Tenancy.policyScope(o)); err != nil {
 		return nil
 	}
 	reqs := make([]reconcile.Request, 0, len(list.Items))
