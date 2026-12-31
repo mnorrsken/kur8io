@@ -604,20 +604,5 @@ func dump(t *testing.T) {
 // after another need it; the cooldown itself is covered by envtest.
 func shortCooldown(t *testing.T, name string) {
 	t.Helper()
-	ctx := context.Background()
-	var rb kur8iov1alpha1.Runbook
-	if err := env.Client.Get(ctx, client.ObjectKey{Name: name}, &rb); err != nil {
-		t.Fatal(err)
-	}
-	was := rb.Spec.Cooldown
-	rb.Spec.Cooldown = metav1.Duration{Duration: time.Minute}
-	if err := env.Client.Update(ctx, &rb); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := env.Client.Get(ctx, client.ObjectKey{Name: name}, &rb); err == nil {
-			rb.Spec.Cooldown = was
-			_ = env.Client.Update(ctx, &rb)
-		}
-	})
+	changeRunbook(t, name, func(s *kur8iov1alpha1.RunbookSpec) { s.Cooldown = metav1.Duration{Duration: time.Minute} })
 }

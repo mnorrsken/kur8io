@@ -34,7 +34,7 @@ const plegCheck = "node-kubelet-pleg-unhealthy"
 // node selector matches no node.
 func pauseNodeCheck(t *testing.T, name string) {
 	t.Helper()
-	patchCheck(t, name, func(s *kur8iov1alpha1.CheckSpec) {
+	changeCheck(t, name, func(s *kur8iov1alpha1.CheckSpec) {
 		s.Source.Node.NodeSelector = &metav1.LabelSelector{
 			MatchLabels: map[string]string{"kur8io.nlforge.se/fault-test-paused": "true"},
 		}

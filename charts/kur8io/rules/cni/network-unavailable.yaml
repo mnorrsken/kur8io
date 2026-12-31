@@ -12,7 +12,8 @@
 # it works while the CNI is down.
 #
 # Fault test: test/fault/cni_plugins_test.go (k3s lab: the condition set to
-# True by hand while Flannel stays up).
+# True by hand while Flannel stays up, and back once k3s-agent restarted:
+# k3s's own Flannel never sets it).
 apiVersion: kur8io.nlforge.se/v1alpha1
 kind: Check
 metadata:
