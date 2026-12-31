@@ -100,7 +100,7 @@ func TestCoreDNSNotAnswering(t *testing.T) {
 		}
 	})
 
-	find := func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, dnsAnswerCheck, victim.Name) }
+	find := func() *kur8iov1alpha1.KuratioIncident { return incidentForTarget(ctx, dnsAnswerCheck, victim.Name) }
 	rem := waitRemediated(ctx, t, find, stopped, 6*time.Minute)
 	if rem.Spec.RunbookRef != "dns-restart-coredns-not-answering" {
 		t.Fatalf("runbook %s ran; want dns-restart-coredns-not-answering", rem.Spec.RunbookRef)
@@ -165,8 +165,8 @@ func TestCoreDNSUpstreamFailing(t *testing.T) {
 	}
 	stopped := time.Now()
 
-	find := func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, dnsUpstreamCheck, victim.Name) }
-	var inc *kur8iov1alpha1.Incident
+	find := func() *kur8iov1alpha1.KuratioIncident { return incidentForTarget(ctx, dnsUpstreamCheck, victim.Name) }
+	var inc *kur8iov1alpha1.KuratioIncident
 	eventually(t, "incident Undiagnosed", 6*time.Minute, func() (bool, string) {
 		inc = find()
 		if inc == nil {

@@ -86,7 +86,7 @@ type webhookUse struct {
 // runWebhooks connects to the Service of every webhook, and writes an
 // observation for each Service, or for the configuration that names a
 // Service that is gone.
-func (r *CheckReconciler) runWebhooks(ctx context.Context, chk *kur8iov1alpha1.Check,
+func (r *CheckReconciler) runWebhooks(ctx context.Context, chk *kur8iov1alpha1.KuratioCheck,
 	now time.Time) (outcome, error) {
 	uses, err := r.webhookUses(ctx)
 	if err != nil {

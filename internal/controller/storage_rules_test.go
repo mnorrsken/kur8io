@@ -83,7 +83,7 @@ var _ = Describe("Built-in storage rules", func() {
 	DescribeTable("see their fault",
 		func(check string, input any, want bool) {
 			checks, _ := loadRules()
-			var chk *kur8iov1alpha1.Check
+			var chk *kur8iov1alpha1.KuratioCheck
 			for _, c := range checks {
 				if c.Name == check {
 					chk = c
@@ -162,7 +162,7 @@ var _ = Describe("Built-in storage rules", func() {
 
 	It("sees a volume whose filesystem failed, from the VolumeMounts probe", func() {
 		checks, _ := loadRules()
-		var chk *kur8iov1alpha1.Check
+		var chk *kur8iov1alpha1.KuratioCheck
 		for _, c := range checks {
 			if c.Name == "storage-volume-filesystem-error" {
 				chk = c
@@ -207,7 +207,7 @@ var _ = Describe("Built-in storage rules", func() {
 
 	It("repairs only what the decisions allow", func() {
 		_, runbooks := loadRules()
-		byCheck := map[string]*kur8iov1alpha1.Runbook{}
+		byCheck := map[string]*kur8iov1alpha1.KuratioRunbook{}
 		for _, rb := range runbooks {
 			if rb.Spec.Domain != "storage" {
 				continue
@@ -320,7 +320,7 @@ var _ = Describe("The volume capacity rule", func() {
 
 	It("sees a claim that is nearly full or fills within a day", func() {
 		checks, _ := loadRules()
-		var chk *kur8iov1alpha1.Check
+		var chk *kur8iov1alpha1.KuratioCheck
 		for _, c := range checks {
 			if c.Name == capacityCheck {
 				chk = c
@@ -448,14 +448,14 @@ var _ = Describe("The Ceph rules", func() {
 		return map[string]any{"percentUsed": used, "pgTotal": 32.0, "pgActive": active, "pgStale": 0.0, "pgClean": clean,
 			"pgUndersized": undersized, "pgDegraded": undersized}
 	}
-	find := func(name string) *kur8iov1alpha1.Check {
+	find := func(name string) *kur8iov1alpha1.KuratioCheck {
 		GinkgoHelper()
 		checks, _ := loadRules()
-		i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.Check) bool { return c.Name == name })
+		i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.KuratioCheck) bool { return c.Name == name })
 		Expect(i).To(BeNumerically(">=", 0))
 		return checks[i]
 	}
-	evaluate := func(chk *kur8iov1alpha1.Check, result map[string]any, maintenance ...string) (bool, map[string]string) {
+	evaluate := func(chk *kur8iov1alpha1.KuratioCheck, result map[string]any, maintenance ...string) (bool, map[string]string) {
 		GinkgoHelper()
 		vars := map[string]any{varResult: result, varNode: map[string]any{}, varMaintenance: append([]string{}, maintenance...)}
 		got, err := newEngine().EvalBool(ctx, engine.KindCheckNode, string(chk.Spec.FaultWhen), vars)
@@ -501,7 +501,7 @@ var _ = Describe("The Ceph rules", func() {
 
 	It("restart a daemon only when it crashed and Ceph does without it", func() {
 		_, runbooks := loadRules()
-		i := slices.IndexFunc(runbooks, func(rb *kur8iov1alpha1.Runbook) bool { return rb.Name == "storage-ceph-restart-daemon" })
+		i := slices.IndexFunc(runbooks, func(rb *kur8iov1alpha1.KuratioRunbook) bool { return rb.Name == "storage-ceph-restart-daemon" })
 		Expect(i).To(BeNumerically(">=", 0))
 		for _, c := range []struct {
 			result map[string]any

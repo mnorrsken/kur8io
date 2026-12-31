@@ -214,7 +214,7 @@ spec: {egressIPs: ["`+egressIP+`"], namespaceSelector: {matchLabels: {kur8io-fau
 	if got := kubectl(t, "get", "egressip", "kur8io-fault", "-o", "jsonpath={.status.items[*].node}"); got != node {
 		t.Fatalf("the status names node %q; the fault is that it still names %s", got, node)
 	}
-	find := func() *kur8iov1alpha1.Incident { return incidentFor(ctx, eipAppliedCheck, node) }
+	find := func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, eipAppliedCheck, node) }
 	inc := ovnRepaired(ctx, t, find, "networking-restart-ovnkube-node-egressip", ovn, 12*time.Minute)
 	if got := evidence(inc, "leave-with-the-node-address"); got != "1" {
 		t.Fatalf("%q pods leave with the node's address; want 1", got)
@@ -235,7 +235,7 @@ func TestOpenShiftOVNStalePort(t *testing.T) {
 	nbctl(ctx, t, "lsp-add", node, port, "--", "set", "Logical_Switch_Port", port,
 		"external_ids:pod=true", "external_ids:namespace=kur8io-fault")
 	t.Cleanup(func() { nbctl(ctx, t, "--if-exists", "lsp-del", port) })
-	inc := ovnRepaired(ctx, t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, portsCheck, node) },
+	inc := ovnRepaired(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, portsCheck, node) },
 		"cni-restart-ovnkube-node-ports", pod, 12*time.Minute)
 	if got := evidence(inc, "ports-without-a-pod"); got != "1: kur8io-fault/gone" {
 		t.Fatalf("ports without a pod: %q", got)
@@ -261,7 +261,7 @@ func TestOpenShiftMultusHung(t *testing.T) {
 	}
 	stopped := time.Now()
 	kubectl(t, "-n", multusNamespace, "exec", old.Name, "-c", "kube-multus", "--", "pkill", "-STOP", "-x", "multus-daemon")
-	waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident {
+	waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident {
 		// Not the remediation of an earlier run.
 		if inc := incidentFor(ctx, multusCheck, node); inc != nil && inc.Status.RemediationRef != before {
 			return inc

@@ -137,7 +137,7 @@ func TestCertManagerHung(t *testing.T) {
 	quickCheck(t, check)
 	old := onlyPod(ctx, t, "cert-manager", "cainjector")
 	freezeAll(t, old.Spec.NodeName, "cainjector")
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentIn(t, check, "cert-manager", old.Name) },
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentIn(t, check, "cert-manager", old.Name) },
 		time.Now(), 12*time.Minute)
 	if rem.Spec.RunbookRef != "networking-restart-cert-manager" || !replaced(ctx, old) {
 		t.Fatalf("runbook %s ran; the old pod is gone: %t", rem.Spec.RunbookRef, replaced(ctx, old))
@@ -242,7 +242,7 @@ func TestArgoCDControllerHung(t *testing.T) {
 	quickCheck(t, argoReadyCheck)
 	old := onlyPod(ctx, t, argoNS, argoController)
 	freezeAll(t, old.Spec.NodeName, argoController)
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentIn(t, argoReadyCheck, argoNS, old.Name) },
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentIn(t, argoReadyCheck, argoNS, old.Name) },
 		time.Now(), 8*time.Minute)
 	if rem.Spec.RunbookRef != "gitops-restart-argocd-pod" {
 		t.Fatalf("runbook %s ran", rem.Spec.RunbookRef)
@@ -300,7 +300,7 @@ func TestArgoCDControllerStuck(t *testing.T) {
 	// Nothing waits for the controller yet, so this is not a fault.
 	quiet(t, argoStuckCheck, argoNS, argoController)
 	kubectl(t, "-n", argoNS, "annotate", "applications.argoproj.io", "app-waits", "argocd.argoproj.io/refresh=normal")
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentIn(t, argoStuckCheck, argoNS, old.Name) },
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentIn(t, argoStuckCheck, argoNS, old.Name) },
 		time.Now(), 6*time.Minute)
 	if rem.Spec.RunbookRef != "gitops-restart-argocd-controller" {
 		t.Fatalf("runbook %s ran", rem.Spec.RunbookRef)
@@ -329,7 +329,7 @@ func TestArgoCDCannotSync(t *testing.T) {
 	quiet(t, argoAppCheck, argoNS, "app-works")
 	quiet(t, argoAppCheck, argoNS, "app-elsewhere")
 	quiet(t, argoLoadCheck, argoNS, "")
-	out, err := run("kubectl", "--context", env.Context, "get", "incidents.kur8io.nlforge.se", "-o", "yaml")
+	out, err := run("kubectl", "--context", env.Context, "get", "kuratioincidents.kur8io.nlforge.se", "-o", "yaml")
 	if err != nil || strings.Contains(out, "hunter2") {
 		t.Errorf("an incident holds a Helm value, or there is an error: %v", err)
 	}

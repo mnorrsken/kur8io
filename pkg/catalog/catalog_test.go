@@ -51,7 +51,7 @@ type schema = apiextensionsv1.JSONSchemaProps
 // specSchema is the schema of a kind's spec, from the generated CRD.
 func specSchema(t *testing.T, plural string) schema {
 	t.Helper()
-	return crdSpec(t, "bases", "kur8io.nlforge.se_"+plural+".yaml")
+	return crdSpec(t, "bases", "kur8io.nlforge.se_kuratio"+plural+".yaml")
 }
 
 func crdSpec(t *testing.T, dir, file string) schema {
@@ -150,7 +150,7 @@ func TestSourcesMatchTheCRD(t *testing.T) {
 // not promise more.
 func TestWorkloadsMatchesItsCRDs(t *testing.T) {
 	c := Workloads()
-	check := crdSpec(t, "workloads", "workloads.kur8io.nlforge.se_checks.yaml")
+	check := crdSpec(t, "workloads", "workloads.kur8io.nlforge.se_kuratioappchecks.yaml")
 	src := check.Properties["source"]
 	sameSet(t, "sources", names(c.Sources, func(s Source) string { return string(s.Type) }), enum(t, src.Properties["type"]))
 	fields := append(make([]string, 0, 1+len(c.Sources)), "type")
@@ -164,7 +164,7 @@ func TestWorkloadsMatchesItsCRDs(t *testing.T) {
 	}
 	sameSet(t, "fields of source", fields, slices.Collect(maps.Keys(src.Properties)))
 
-	runbook := crdSpec(t, "workloads", "workloads.kur8io.nlforge.se_runbooks.yaml")
+	runbook := crdSpec(t, "workloads", "workloads.kur8io.nlforge.se_kuratioapprunbooks.yaml")
 	step := runbook.Properties["steps"].Items.Schema
 	act := step.Properties["action"]
 	sameSet(t, "actions", actionNames(c.Actions), enum(t, act.Properties["type"]))
@@ -413,11 +413,11 @@ func TestBuiltInRulesUseKnownResults(t *testing.T) {
 			return err
 		}
 		for doc := range bytes.SplitSeq(data, []byte("\n---\n")) {
-			var c kur8iov1alpha1.Check
+			var c kur8iov1alpha1.KuratioCheck
 			if err := yaml.Unmarshal(doc, &c); err != nil {
 				return fmt.Errorf("%s: %w", path, err)
 			}
-			if c.Kind != "Check" {
+			if c.Kind != "KuratioCheck" {
 				continue
 			}
 			checks++

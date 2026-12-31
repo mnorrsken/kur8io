@@ -68,7 +68,7 @@ func waitNetworkRepaired(t *testing.T, node, conf, runbook string) {
 		return !ready, readyWord(ready)
 	})
 
-	find := func() *kur8iov1alpha1.Incident { return incidentFor(ctx, networkCheck, node) }
+	find := func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, networkCheck, node) }
 	rem := waitRemediated(ctx, t, find, removed, 8*time.Minute)
 	if rem.Spec.RunbookRef != runbook {
 		t.Fatalf("runbook %s ran; want %s", rem.Spec.RunbookRef, runbook)

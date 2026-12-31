@@ -32,8 +32,8 @@ const (
 // The valid* helpers return the smallest object of each kind that the API
 // server accepts. Tests change one field to check one validation rule.
 
-func validCheck(name string) *kur8iov1alpha1.Check {
-	return &kur8iov1alpha1.Check{
+func validCheck(name string) *kur8iov1alpha1.KuratioCheck {
+	return &kur8iov1alpha1.KuratioCheck{
 		Name: name,
 		Spec: kur8iov1alpha1.CheckSpec{
 			Domain: testDomain,
@@ -46,8 +46,8 @@ func validCheck(name string) *kur8iov1alpha1.Check {
 	}
 }
 
-func validRunbook(name string) *kur8iov1alpha1.Runbook {
-	return &kur8iov1alpha1.Runbook{
+func validRunbook(name string) *kur8iov1alpha1.KuratioRunbook {
+	return &kur8iov1alpha1.KuratioRunbook{
 		Name: name,
 		Spec: kur8iov1alpha1.RunbookSpec{
 			Domain: testDomain,
@@ -67,8 +67,8 @@ func validRunbook(name string) *kur8iov1alpha1.Runbook {
 	}
 }
 
-func validIncident(name string) *kur8iov1alpha1.Incident {
-	return &kur8iov1alpha1.Incident{
+func validIncident(name string) *kur8iov1alpha1.KuratioIncident {
+	return &kur8iov1alpha1.KuratioIncident{
 		Name: name,
 		Spec: kur8iov1alpha1.IncidentSpec{
 			Fingerprint: "3f2a9c1b7e6d5a40",
@@ -80,8 +80,8 @@ func validIncident(name string) *kur8iov1alpha1.Incident {
 	}
 }
 
-func validRemediation(name string) *kur8iov1alpha1.Remediation {
-	return &kur8iov1alpha1.Remediation{
+func validRemediation(name string) *kur8iov1alpha1.KuratioRemediation {
+	return &kur8iov1alpha1.KuratioRemediation{
 		Name: name,
 		Spec: kur8iov1alpha1.RemediationSpec{
 			IncidentRef:       "kubelet-healthz-worker-1",
@@ -94,9 +94,9 @@ func validRemediation(name string) *kur8iov1alpha1.Remediation {
 	}
 }
 
-func validPolicy() *kur8iov1alpha1.Policy {
+func validPolicy() *kur8iov1alpha1.KuratioPolicy {
 	// No soak: specs that set enforce mean it. The soak has its own specs.
-	return &kur8iov1alpha1.Policy{
+	return &kur8iov1alpha1.KuratioPolicy{
 		Name: kur8iov1alpha1.PolicyName,
 		Spec: kur8iov1alpha1.PolicySpec{SoakPeriod: &metav1.Duration{}},
 	}

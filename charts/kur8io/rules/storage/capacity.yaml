@@ -19,7 +19,7 @@
 # Fault test: test/fault/storage_test.go (kind, CSI hostpath driver with
 # its resizer).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: storage-volume-nearly-full
 spec:
@@ -52,7 +52,7 @@ spec:
       expression: "result.pods.join(', ')"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: storage-expand-pvc
 spec:
@@ -77,7 +77,7 @@ spec:
   cooldown: 1h
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: storage-expand-pvc-past-cap
 spec:

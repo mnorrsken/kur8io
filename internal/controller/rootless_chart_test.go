@@ -181,14 +181,14 @@ var _ = Describe("Chart without node access", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ofKind(objs, "DaemonSet")).To(BeEmpty())
 		checks := map[string]bool{}
-		for _, c := range ofKind(objs, "Check") {
+		for _, c := range ofKind(objs, "KuratioCheck") {
 			typ, _, _ := unstructured.NestedString(c.Object, "spec", "source", "type")
 			Expect(typ).NotTo(BeElementOf("Node", "Plugin"), c.GetName())
 			checks[c.GetName()] = true
 		}
 		Expect(checks).To(HaveKey("dns-coredns-not-ready"))
 		runbooks := map[string]bool{}
-		for _, rb := range ofKind(objs, "Runbook") {
+		for _, rb := range ofKind(objs, "KuratioRunbook") {
 			runbooks[rb.GetName()] = true
 		}
 		Expect(runbooks).NotTo(HaveKey("node-restart-kubelet"), "its only check is a node check")

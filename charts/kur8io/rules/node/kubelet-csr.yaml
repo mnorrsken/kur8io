@@ -19,7 +19,7 @@
 # credentials make a serving request; one for its own names is approved, one
 # with a foreign name is refused).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: node-kubelet-csr-pending
 spec:
@@ -46,7 +46,7 @@ spec:
       expression: object.spec.username
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: node-approve-kubelet-serving-csr
 spec:

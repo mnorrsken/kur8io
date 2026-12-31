@@ -98,10 +98,10 @@ type NodeCheckReportStatus struct {
 // +kubebuilder:printcolumn:name="Errors",type=integer,JSONPath=`.status.errorCount`
 // +kubebuilder:printcolumn:name="Reported",type=date,JSONPath=`.status.reportTime`
 
-// NodeCheckReport says what the checks that a node agent runs last saw on its
+// KuratioNodeCheckReport says what the checks that a node agent runs last saw on its
 // node. It has the name of the node and is deleted with it. It is a record
 // for humans: Kuratio decides nothing by it, that is what Incidents are for.
-type NodeCheckReport struct {
+type KuratioNodeCheckReport struct {
 	metav1.TypeMeta `json:",inline"`
 
 	// metadata is a standard object metadata
@@ -115,16 +115,16 @@ type NodeCheckReport struct {
 
 // +kubebuilder:object:root=true
 
-// NodeCheckReportList contains a list of NodeCheckReport
-type NodeCheckReportList struct {
+// KuratioNodeCheckReportList contains a list of KuratioNodeCheckReport
+type KuratioNodeCheckReportList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitzero"`
-	Items           []NodeCheckReport `json:"items"`
+	Items           []KuratioNodeCheckReport `json:"items"`
 }
 
 func init() {
 	SchemeBuilder.Register(func(s *runtime.Scheme) error {
-		s.AddKnownTypes(SchemeGroupVersion, &NodeCheckReport{}, &NodeCheckReportList{})
+		s.AddKnownTypes(SchemeGroupVersion, &KuratioNodeCheckReport{}, &KuratioNodeCheckReportList{})
 		return nil
 	})
 }

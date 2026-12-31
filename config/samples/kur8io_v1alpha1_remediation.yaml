@@ -1,7 +1,7 @@
 # Remediations are created by the controller. This sample shows the shape;
 # a human sets spec.approval when the remediation waits for approval.
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Remediation
+kind: KuratioRemediation
 metadata:
   labels:
     app.kubernetes.io/name: kur8io

@@ -29,7 +29,7 @@
 # driver: the plugin frozen, so its readiness probe through the
 # livenessprobe sidecar fails).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: storage-csi-driver-pod-not-ready
 spec:
@@ -84,7 +84,7 @@ spec:
 # Fault test: test/fault/storage_test.go (a pod of the csi-provisioner image
 # with a flag it does not know).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: storage-csi-driver-pod-crash-looping
 spec:
@@ -124,7 +124,7 @@ spec:
         ' exit ' + string(c.lastState.terminated.exitCode)).join(', ')
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: storage-restart-csi-driver-pod
 spec:
@@ -156,7 +156,7 @@ spec:
 # recreate pods on that node, since a new pod would not mount either. A node
 # pod that is there but not ready is repaired by the rule above.
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: storage-csi-driver-not-registered
 spec:

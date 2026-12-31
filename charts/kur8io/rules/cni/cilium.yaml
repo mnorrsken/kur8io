@@ -38,7 +38,7 @@
 # Fault tests: test/fault/cni_plugins_test.go (kind with Cilium, make
 # test-fault-cilium; k3s lab with Cilium).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: cni-cilium-not-ready
 spec:
@@ -75,7 +75,7 @@ spec:
       expression: "has(object.status.conditions) ? object.status.conditions.filter(c, c.type == 'Ready').map(c, has(c.message) ? c.message : '').join('; ') : ''"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: cni-restart-cilium-not-ready
 spec:
@@ -104,7 +104,7 @@ spec:
   cooldown: 30m
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: cni-cilium-operator-not-ready
 spec:
@@ -140,7 +140,7 @@ spec:
       expression: "has(object.status.conditions) ? object.status.conditions.filter(c, c.type == 'Ready').map(c, has(c.message) ? c.message : '').join('; ') : ''"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: cni-restart-cilium-operator
 spec:
@@ -171,7 +171,7 @@ spec:
   cooldown: 1h
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: cni-cilium-agent-health
 spec:
@@ -199,7 +199,7 @@ spec:
       expression: "result.failingControllerNames.join(', ')"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: cni-restart-cilium-agent
 spec:
@@ -227,7 +227,7 @@ spec:
   cooldown: 30m
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: cni-cilium-ipam-exhausted
 spec:
@@ -251,7 +251,7 @@ spec:
       expression: result.ipamCapacity
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: cni-cilium-node-connectivity
 spec:
@@ -288,7 +288,7 @@ spec:
       expression: "result.unreachableEndpointNames.join(', ')"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: cni-cilium-endpoint-regeneration
 spec:
@@ -316,7 +316,7 @@ spec:
       expression: "result.mapFull ? 'yes' : 'no'"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: cni-cilium-map-pressure
 spec:

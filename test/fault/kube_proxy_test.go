@@ -82,7 +82,7 @@ func TestKubeProxyRulesFlushed(t *testing.T) {
 	defer dump(t)
 	flushed := breakServiceRules(ctx, t, node)
 
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, proxyCheck, node) },
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, proxyCheck, node) },
 		flushed, 6*time.Minute)
 	if rem.Spec.RunbookRef != runbook {
 		t.Fatalf("runbook %s ran; want %s", rem.Spec.RunbookRef, runbook)

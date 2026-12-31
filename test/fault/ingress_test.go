@@ -53,7 +53,7 @@ func TestIngressControllerHung(t *testing.T) {
 	old := &pods.Items[0]
 
 	freeze(t, old.Spec.NodeName, "traefik")
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident {
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident {
 		return incidentIn(t, "networking-ingress-controller-not-ready", "traefik", old.Name)
 	}, time.Now(), 8*time.Minute)
 	if rem.Spec.RunbookRef != "networking-restart-ingress-controller" || !replaced(ctx, old) {

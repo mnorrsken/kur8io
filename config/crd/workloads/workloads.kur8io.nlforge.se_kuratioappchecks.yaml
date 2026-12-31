@@ -4,16 +4,16 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.22.0
-  name: checks.workloads.kur8io.nlforge.se
+  name: kuratioappchecks.workloads.kur8io.nlforge.se
 spec:
   group: workloads.kur8io.nlforge.se
   names:
-    kind: Check
-    listKind: CheckList
-    plural: checks
+    kind: KuratioAppCheck
+    listKind: KuratioAppCheckList
+    plural: kuratioappchecks
     shortNames:
     - wlcheck
-    singular: check
+    singular: kuratioappcheck
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
@@ -36,7 +36,7 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          Check says what to observe in a namespace, and how often. One in Kuratio's
+          KuratioAppCheck says what to observe in a namespace, and how often. One in Kuratio's
           own namespace counts for every namespace that has a Policy. One in another
           namespace is not used yet.
         properties:

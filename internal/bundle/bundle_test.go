@@ -48,7 +48,7 @@ func TestCollectKubernetesTarget(t *testing.T) {
 	s := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(s)
 	_ = kur8iov1alpha1.AddToScheme(s)
-	chk := &kur8iov1alpha1.Check{
+	chk := &kur8iov1alpha1.KuratioCheck{
 		Name: "coredns-available",
 		Spec: kur8iov1alpha1.CheckSpec{Domain: "dns", Source: kur8iov1alpha1.CheckSource{
 			Type:       kur8iov1alpha1.SourceKubernetes,
@@ -68,7 +68,7 @@ func TestCollectKubernetesTarget(t *testing.T) {
 		WithIndex(&corev1.Event{}, "involvedObject.name", func(o client.Object) []string { return []string{o.(*corev1.Event).InvolvedObject.Name} }).
 		Build()
 
-	inc := &kur8iov1alpha1.Incident{Spec: kur8iov1alpha1.IncidentSpec{Domain: "dns", CheckRef: chk.Name,
+	inc := &kur8iov1alpha1.KuratioIncident{Spec: kur8iov1alpha1.IncidentSpec{Domain: "dns", CheckRef: chk.Name,
 		Target: kur8iov1alpha1.Target{Kind: kindDeployment, Namespace: "kube-system", Name: coredns}}}
 	b := (&Collector{Reader: c}).Collect(context.Background(), inc, time.Now())
 	for _, want := range []string{`"apiVersion":"apps/v1"`, `"unavailableReplicas":2`, `"namespace":"kube-system"`} {
@@ -115,13 +115,13 @@ status:
 `), &app.Object); err != nil {
 		t.Fatal(err)
 	}
-	chk := &kur8iov1alpha1.Check{Name: "app", Spec: kur8iov1alpha1.CheckSpec{Domain: "gitops", Source: kur8iov1alpha1.CheckSource{
+	chk := &kur8iov1alpha1.KuratioCheck{Name: "app", Spec: kur8iov1alpha1.CheckSpec{Domain: "gitops", Source: kur8iov1alpha1.CheckSource{
 		Type: kur8iov1alpha1.SourceKubernetes, Kubernetes: &kur8iov1alpha1.KubernetesSource{APIVersion: "argoproj.io/v1alpha1", Kind: "Application"}}}}
 	c := fake.NewClientBuilder().WithScheme(s).WithObjects(chk, app).
 		WithIndex(&corev1.Event{}, "involvedObject.kind", func(o client.Object) []string { return []string{o.(*corev1.Event).InvolvedObject.Kind} }).
 		WithIndex(&corev1.Event{}, "involvedObject.name", func(o client.Object) []string { return []string{o.(*corev1.Event).InvolvedObject.Name} }).
 		Build()
-	b := (&Collector{Reader: c}).Collect(context.Background(), &kur8iov1alpha1.Incident{Spec: kur8iov1alpha1.IncidentSpec{Domain: "gitops",
+	b := (&Collector{Reader: c}).Collect(context.Background(), &kur8iov1alpha1.KuratioIncident{Spec: kur8iov1alpha1.IncidentSpec{Domain: "gitops",
 		CheckRef: chk.Name, Target: kur8iov1alpha1.Target{Kind: "Application", Namespace: "argocd", Name: "web"}}}, time.Now())
 	if strings.Contains(b.Target, "hunter2") {
 		t.Errorf("target leaks a Helm value: %s", b.Target)
@@ -139,7 +139,7 @@ func TestCollectAggregateTarget(t *testing.T) {
 	_ = coordinationv1.AddToScheme(s)
 	_ = kur8iov1alpha1.AddToScheme(s)
 	target := kur8iov1alpha1.Target{Kind: "Lease", Namespace: metav1.NamespaceSystem, Name: "kube-scheduler"}
-	chk := &kur8iov1alpha1.Check{
+	chk := &kur8iov1alpha1.KuratioCheck{
 		Name: "pods-not-scheduled",
 		Spec: kur8iov1alpha1.CheckSpec{Domain: "control-plane", Source: kur8iov1alpha1.CheckSource{
 			Type: kur8iov1alpha1.SourceKubernetes,
@@ -153,7 +153,7 @@ func TestCollectAggregateTarget(t *testing.T) {
 		WithIndex(&corev1.Event{}, "involvedObject.kind", func(o client.Object) []string { return []string{o.(*corev1.Event).InvolvedObject.Kind} }).
 		WithIndex(&corev1.Event{}, "involvedObject.name", func(o client.Object) []string { return []string{o.(*corev1.Event).InvolvedObject.Name} }).
 		Build()
-	inc := &kur8iov1alpha1.Incident{Spec: kur8iov1alpha1.IncidentSpec{Domain: "control-plane", CheckRef: chk.Name, Target: target}}
+	inc := &kur8iov1alpha1.KuratioIncident{Spec: kur8iov1alpha1.IncidentSpec{Domain: "control-plane", CheckRef: chk.Name, Target: target}}
 	b := (&Collector{Reader: c}).Collect(context.Background(), inc, time.Now())
 	if len(b.Errors) > 0 || !strings.Contains(b.Target, `"apiVersion":"coordination.k8s.io/v1"`) {
 		t.Fatalf("bundle = %+v", b)
@@ -189,9 +189,9 @@ func TestTargetKind(t *testing.T) {
 		{"other", "Cluster", plugin("other"), "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			chk := &kur8iov1alpha1.Check{Name: tc.name, Spec: kur8iov1alpha1.CheckSpec{Source: tc.source}}
+			chk := &kur8iov1alpha1.KuratioCheck{Name: tc.name, Spec: kur8iov1alpha1.CheckSpec{Source: tc.source}}
 			c := &Collector{Reader: fake.NewClientBuilder().WithScheme(s).WithObjects(chk).Build()}
-			gvk, err := c.targetKind(context.Background(), &kur8iov1alpha1.Incident{Spec: kur8iov1alpha1.IncidentSpec{
+			gvk, err := c.targetKind(context.Background(), &kur8iov1alpha1.KuratioIncident{Spec: kur8iov1alpha1.IncidentSpec{
 				CheckRef: tc.name, Target: kur8iov1alpha1.Target{Kind: tc.kind, Name: "x"}}})
 			if (err != nil) != tc.err || gvk.GroupVersion().String() != tc.want {
 				t.Fatalf("got %s, %v", gvk, err)
@@ -200,7 +200,7 @@ func TestTargetKind(t *testing.T) {
 	}
 	// The check is gone: a known kind is still found.
 	c := &Collector{Reader: fake.NewClientBuilder().WithScheme(s).Build()}
-	if gvk, err := c.targetKind(context.Background(), &kur8iov1alpha1.Incident{Spec: kur8iov1alpha1.IncidentSpec{
+	if gvk, err := c.targetKind(context.Background(), &kur8iov1alpha1.KuratioIncident{Spec: kur8iov1alpha1.IncidentSpec{
 		CheckRef: "gone", Target: kur8iov1alpha1.Target{Kind: "Node", Name: "x"}}}); err != nil || gvk.Version != "v1" {
 		t.Fatalf("got %s, %v", gvk, err)
 	}

@@ -46,7 +46,7 @@ func Protected(namespace, own string) bool {
 }
 
 // Joined reports whether p turns Kuratio on in its namespace.
-func Joined(p *kur8iov1alpha1.Policy, own string) bool {
+func Joined(p *kur8iov1alpha1.KuratioPolicy, own string) bool {
 	return p != nil && p.Name == workloadsv1alpha1.TeamPolicyName && p.DeletionTimestamp.IsZero() &&
 		!Protected(p.Namespace, own)
 }
@@ -60,7 +60,7 @@ func Joined(p *kur8iov1alpha1.Policy, own string) bool {
 // The domains of both Policies are listed one by one, so the soak in the
 // team's status is counted for each of them, and only while the platform lets
 // it run.
-func Effective(platform, team *kur8iov1alpha1.Policy) *kur8iov1alpha1.Policy {
+func Effective(platform, team *kur8iov1alpha1.KuratioPolicy) *kur8iov1alpha1.KuratioPolicy {
 	if team == nil {
 		return nil
 	}
@@ -92,20 +92,20 @@ func Effective(platform, team *kur8iov1alpha1.Policy) *kur8iov1alpha1.Policy {
 }
 
 // Paused reports whether a Policy stops all repairs.
-func Paused(p *kur8iov1alpha1.Policy) bool {
+func Paused(p *kur8iov1alpha1.KuratioPolicy) bool {
 	return p != nil && (p.Spec.Paused || p.Annotations[kur8iov1alpha1.PauseAnnotation] == "true")
 }
 
 // PlatformActionsPerHour is how many remediations may start per hour in all
 // namespaces together.
-func PlatformActionsPerHour(platform *kur8iov1alpha1.Policy) int {
+func PlatformActionsPerHour(platform *kur8iov1alpha1.KuratioPolicy) int {
 	if platform == nil || platform.Spec.RateLimits.MaxActionsPerHour <= 0 {
 		return DefaultPlatformActionsPerHour
 	}
 	return int(platform.Spec.RateLimits.MaxActionsPerHour)
 }
 
-func mode(p *kur8iov1alpha1.Policy, d kur8iov1alpha1.Domain) kur8iov1alpha1.Mode {
+func mode(p *kur8iov1alpha1.KuratioPolicy, d kur8iov1alpha1.Domain) kur8iov1alpha1.Mode {
 	for _, x := range p.Spec.Domains {
 		if x.Name == d {
 			return x.Mode

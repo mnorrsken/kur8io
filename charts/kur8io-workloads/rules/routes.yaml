@@ -4,7 +4,7 @@
 #
 # Fault test: test/fault/workloads_test.go (kind, with the CRD of Route, and the OKD lab).
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioAppCheck
 metadata:
   name: workload-route-not-admitted
 spec:

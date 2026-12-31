@@ -28,7 +28,7 @@
 # Fault tests: test/fault/unreachable_test.go (kind: a worker that is stopped,
 # with a StatefulSet on it) and TestK3sFencing (k3s: a node that is cut off).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: node-unreachable
 spec:
@@ -75,7 +75,7 @@ spec:
         'switch the machine off, or make sure that it is off; if it still runs, its volumes can be damaged'
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: node-mark-fenced
 spec:
@@ -103,7 +103,7 @@ spec:
   cooldown: 30m
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: node-mark-out-of-service
 spec:
@@ -130,7 +130,7 @@ spec:
   cooldown: 30m
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: node-mark-out-of-service-unproven
 spec:
@@ -158,7 +158,7 @@ spec:
   cooldown: 30m
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: node-out-of-service-left
 spec:
@@ -186,7 +186,7 @@ spec:
         .map(t, has(t.timeAdded) ? t.timeAdded : '').join('')
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: node-remove-out-of-service
 spec:

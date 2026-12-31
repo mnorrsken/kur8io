@@ -12,10 +12,10 @@ import (
 )
 
 func TestUpdateActsAsTheUser(t *testing.T) {
-	const reply = `{"kind":"Check","apiVersion":"` + Group + "/" + Version + `","metadata":{"name":"disk","uid":"u-1","resourceVersion":"7"}}`
+	const reply = `{"kind":"KuratioCheck","apiVersion":"` + Group + "/" + Version + `","metadata":{"name":"disk","uid":"u-1","resourceVersion":"7"}}`
 	var puts []string
 	mux := http.NewServeMux()
-	path := "/apis/" + Group + "/" + Version + "/checks/disk"
+	path := "/apis/" + Group + "/" + Version + "/kuratiochecks/disk"
 	mux.HandleFunc("GET "+path, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, reply)

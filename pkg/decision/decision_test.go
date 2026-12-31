@@ -30,8 +30,8 @@ const (
 	pluginX = "Resync"
 )
 
-func enforcePolicy() *kur8iov1alpha1.Policy {
-	return &kur8iov1alpha1.Policy{
+func enforcePolicy() *kur8iov1alpha1.KuratioPolicy {
+	return &kur8iov1alpha1.KuratioPolicy{
 		Name: kur8iov1alpha1.PolicyName,
 		Spec: kur8iov1alpha1.PolicySpec{
 			DefaultMode: kur8iov1alpha1.ModeObserve,
@@ -147,7 +147,7 @@ func TestDecide(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			in := Input{Policy: enforcePolicy(), Runbook: &kur8iov1alpha1.Runbook{Name: "restart",
+			in := Input{Policy: enforcePolicy(), Runbook: &kur8iov1alpha1.KuratioRunbook{Name: "restart",
 				Spec: kur8iov1alpha1.RunbookSpec{Domain: domain, Risk: kur8iov1alpha1.RiskLow,
 					Steps: step(kur8iov1alpha1.ActionRestartSystemdUnit)}}}
 			for _, change := range tt.change {
@@ -165,14 +165,14 @@ func TestDecide(t *testing.T) {
 }
 
 func TestNodeAgent(t *testing.T) {
-	policy := func(s metav1.ConditionStatus) *kur8iov1alpha1.Policy {
+	policy := func(s metav1.ConditionStatus) *kur8iov1alpha1.KuratioPolicy {
 		p := enforcePolicy()
 		p.Status.Conditions = []metav1.Condition{{Type: kur8iov1alpha1.ConditionNodeAgent, Status: s}}
 		return p
 	}
 	tests := []struct {
 		name             string
-		policy           *kur8iov1alpha1.Policy
+		policy           *kur8iov1alpha1.KuratioPolicy
 		installed, known bool
 	}{
 		{"no Policy", nil, false, false},

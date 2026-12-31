@@ -28,7 +28,7 @@ type GroupRow struct {
 }
 
 // GroupRow builds the row of a group.
-func (s *Snapshot) GroupRow(o *Object[kv1.IncidentGroup]) GroupRow {
+func (s *Snapshot) GroupRow(o *Object[kv1.KuratioIncidentGroup]) GroupRow {
 	st := &o.Typed.Status
 	r := GroupRow{
 		Name: o.Typed.Name, Severity: string(st.Severity), Count: max(int(st.IncidentCount), len(st.Incidents)), Listed: len(st.Incidents),
@@ -86,7 +86,7 @@ type GroupMember struct {
 
 // GroupMembers returns the incidents of a group, the one seen first at the
 // top, as Kuratio lists them.
-func (s *Snapshot) GroupMembers(g *kv1.IncidentGroup) []GroupMember {
+func (s *Snapshot) GroupMembers(g *kv1.KuratioIncidentGroup) []GroupMember {
 	out := make([]GroupMember, 0, len(g.Status.Incidents))
 	for _, m := range g.Status.Incidents {
 		row := GroupMember{
@@ -106,7 +106,7 @@ func (s *Snapshot) GroupMembers(g *kv1.IncidentGroup) []GroupMember {
 
 // GroupOf returns the group of an incident's latest fault, or nil. An incident
 // that is alone has the name of a group that does not exist.
-func (s *Snapshot) GroupOf(inc *Object[kv1.Incident]) *GroupRow {
+func (s *Snapshot) GroupOf(inc *Object[kv1.KuratioIncident]) *GroupRow {
 	g, ok := s.Groups[groupName(inc)]
 	if !ok {
 		return nil
@@ -115,7 +115,7 @@ func (s *Snapshot) GroupOf(inc *Object[kv1.Incident]) *GroupRow {
 	return &r
 }
 
-func groupName(inc *Object[kv1.Incident]) string {
+func groupName(inc *Object[kv1.KuratioIncident]) string {
 	if inc.Typed.Status.Group == nil {
 		return ""
 	}

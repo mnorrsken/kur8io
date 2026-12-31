@@ -25,7 +25,7 @@ func (a *AsUser) resource(token, resource, namespace string) (dynamic.ResourceIn
 	if err != nil {
 		return nil, fmt.Errorf("creating dynamic client: %w", err)
 	}
-	return dyn.Resource(schema.GroupVersionResource{Group: a.group, Version: Version, Resource: resource}).Namespace(namespace), nil
+	return dyn.Resource(schema.GroupVersionResource{Group: a.group, Version: Version, Resource: prefix(a.group) + resource}).Namespace(namespace), nil
 }
 
 // Get reads an object from the API server, with everything the cache drops.

@@ -15,7 +15,7 @@
 #
 # Fault tests: test/fault/control_plane_test.go (kind, three control planes).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: control-plane-no-leader
 spec:
@@ -46,7 +46,7 @@ spec:
       expression: object.spec.renewTime
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: control-plane-restart-scheduler
 spec:
@@ -72,7 +72,7 @@ spec:
   cooldown: 30m
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: control-plane-restart-controller-manager
 spec:

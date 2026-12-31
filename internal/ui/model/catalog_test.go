@@ -19,20 +19,20 @@ func find(t *testing.T, c Catalog, kind, from, name string) CatalogEntry {
 	return c.Entries[i]
 }
 
-func check(src kv1.CheckSource) *Object[kv1.Check] {
-	return &Object[kv1.Check]{Typed: kv1.Check{Spec: kv1.CheckSpec{Source: src}}}
+func check(src kv1.CheckSource) *Object[kv1.KuratioCheck] {
+	return &Object[kv1.KuratioCheck]{Typed: kv1.KuratioCheck{Spec: kv1.CheckSpec{Source: src}}}
 }
 
-func runbook(actions ...kv1.Action) *Object[kv1.Runbook] {
-	o := &Object[kv1.Runbook]{}
+func runbook(actions ...kv1.Action) *Object[kv1.KuratioRunbook] {
+	o := &Object[kv1.KuratioRunbook]{}
 	for _, a := range actions {
 		o.Typed.Spec.Steps = append(o.Typed.Spec.Steps, kv1.Step{Action: a})
 	}
 	return o
 }
 
-func pluginPolicy(allowed ...kv1.PluginCall) *Object[kv1.Policy] {
-	o := &Object[kv1.Policy]{}
+func pluginPolicy(allowed ...kv1.PluginCall) *Object[kv1.KuratioPolicy] {
+	o := &Object[kv1.KuratioPolicy]{}
 	o.Typed.Spec.Plugins = []kv1.PluginPolicy{{Name: "ceph", Actions: allowed}, {Name: "mine"}}
 	o.Typed.Status.Plugins = []kv1.PluginStatus{
 		{Name: "ceph", Scope: kv1.PluginScopeCluster, Probes: []kv1.PluginCall{"Health"},
@@ -77,7 +77,7 @@ func TestCatalogOfAnEmptyCluster(t *testing.T) {
 
 func TestCatalogUses(t *testing.T) {
 	s := &Snapshot{
-		Checks: map[string]*Object[kv1.Check]{
+		Checks: map[string]*Object[kv1.KuratioCheck]{
 			"b-memory": check(kv1.CheckSource{Type: kv1.SourceNode, Node: &kv1.NodeSource{Probe: kv1.ProbeMemory}}),
 			"a-memory": check(kv1.CheckSource{Type: kv1.SourceNode, Node: &kv1.NodeSource{Probe: kv1.ProbeMemory}}),
 			"newer":    check(kv1.CheckSource{Type: kv1.SourceNode, Node: &kv1.NodeSource{Probe: "FromTheFuture"}}),
@@ -85,7 +85,7 @@ func TestCatalogUses(t *testing.T) {
 			"ceph":     check(kv1.CheckSource{Type: kv1.SourcePlugin, Plugin: &kv1.PluginSource{Plugin: "ceph", Probe: "Health"}}),
 			"broken":   check(kv1.CheckSource{}),
 		},
-		Runbooks: map[string]*Object[kv1.Runbook]{
+		Runbooks: map[string]*Object[kv1.KuratioRunbook]{
 			"twice": runbook(kv1.Action{Type: kv1.ActionRestartPod}, kv1.Action{Type: kv1.ActionRestartPod}),
 			"ceph": runbook(kv1.Action{Type: kv1.ActionPlugin,
 				Plugin: &kv1.PluginAction{Plugin: "ceph", Action: "RestartDaemon"}}),
@@ -119,8 +119,8 @@ func TestCatalogUses(t *testing.T) {
 }
 
 func TestCatalogPluginsOfTheCluster(t *testing.T) {
-	policy := func(o *Object[kv1.Policy]) *Snapshot {
-		return &Snapshot{Policies: map[string]*Object[kv1.Policy]{kv1.PolicyName: o}}
+	policy := func(o *Object[kv1.KuratioPolicy]) *Snapshot {
+		return &Snapshot{Policies: map[string]*Object[kv1.KuratioPolicy]{kv1.PolicyName: o}}
 	}
 	c := policy(pluginPolicy()).Catalog()
 	allowed := policy(pluginPolicy("RestartDaemon")).Catalog()

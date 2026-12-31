@@ -31,16 +31,16 @@ import (
 
 const domain = "node"
 
-func incident(name string, phase kur8iov1alpha1.IncidentPhase) *kur8iov1alpha1.Incident {
-	return &kur8iov1alpha1.Incident{
+func incident(name string, phase kur8iov1alpha1.IncidentPhase) *kur8iov1alpha1.KuratioIncident {
+	return &kur8iov1alpha1.KuratioIncident{
 		Name:   name,
 		Spec:   kur8iov1alpha1.IncidentSpec{Domain: domain},
 		Status: kur8iov1alpha1.IncidentStatus{Phase: phase},
 	}
 }
 
-func remediation(name string, phase kur8iov1alpha1.RemediationPhase, reason string) *kur8iov1alpha1.Remediation {
-	r := &kur8iov1alpha1.Remediation{
+func remediation(name string, phase kur8iov1alpha1.RemediationPhase, reason string) *kur8iov1alpha1.KuratioRemediation {
+	r := &kur8iov1alpha1.KuratioRemediation{
 		Name:   name,
 		Status: kur8iov1alpha1.RemediationStatus{Phase: phase},
 	}
@@ -66,14 +66,14 @@ func newState(t *testing.T, leader bool, objs ...client.Object) *State {
 }
 
 func TestState(t *testing.T) {
-	rb := &kur8iov1alpha1.Runbook{
+	rb := &kur8iov1alpha1.KuratioRunbook{
 		Name: "restart-kubelet",
 		Status: kur8iov1alpha1.RunbookStatus{
 			Breakers:   []kur8iov1alpha1.Breaker{{Target: "Node//a", Open: true}, {Target: "Node//b"}},
 			Conditions: invalidConds(),
 		},
 	}
-	policy := &kur8iov1alpha1.Policy{
+	policy := &kur8iov1alpha1.KuratioPolicy{
 		Name: kur8iov1alpha1.PolicyName,
 		Spec: kur8iov1alpha1.PolicySpec{Paused: true},
 	}

@@ -19,7 +19,7 @@
 #
 # Fault tests: test/fault/workloads_test.go (kind, make test-fault-workloads).
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioAppCheck
 metadata:
   name: workload-pdb-blocks-drain
 spec:
@@ -52,7 +52,7 @@ spec:
         'run 2 replicas with maxUnavailable: 1; with one replica, delete the budget: a drain then stops the pod for a moment'
 ---
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioAppCheck
 metadata:
   name: workload-pdb-broken
 spec:
@@ -105,7 +105,7 @@ spec:
         'use minAvailable with a number, or delete the budget' : 'keep one of the budgets'
 ---
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioAppCheck
 metadata:
   name: workload-pdb-no-pods
 spec:

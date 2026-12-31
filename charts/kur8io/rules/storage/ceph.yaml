@@ -30,7 +30,7 @@
 #
 # Fault test: test/fault/ceph_test.go (k3s lab with Rook-Ceph).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: storage-ceph-health
 spec:
@@ -57,7 +57,7 @@ spec:
       expression: "result.messages.join('; ')"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: storage-ceph-daemon-down
 spec:
@@ -86,7 +86,7 @@ spec:
       expression: "result.safe ? 'yes' : result.unsafeReason"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: storage-ceph-restart-daemon
 spec:
@@ -118,7 +118,7 @@ spec:
   cooldown: 30m
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: storage-ceph-pool-near-full
 spec:
@@ -141,7 +141,7 @@ spec:
       expression: "string(int(result.percentUsed)) + '%'"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: storage-ceph-pgs-stuck
 spec:

@@ -23,7 +23,7 @@
 # Fault test: test/fault/cni_plugins_test.go (kind with Cilium: the agent
 # frozen, a pod scheduled on its node).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: cni-pod-sandbox-failing
 spec:
@@ -55,7 +55,7 @@ spec:
       expression: object.message
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: cni-recreate-stuck-pod
 spec:

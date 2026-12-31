@@ -18,7 +18,7 @@
 # deletion time, so the test cannot date it an hour back: it runs a copy of
 # each check with 1 minute in place of the hour.
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: storage-pvc-stuck-terminating
 spec:
@@ -43,7 +43,7 @@ spec:
       expression: object.metadata.deletionTimestamp
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: storage-pv-stuck-terminating
 spec:
@@ -69,7 +69,7 @@ spec:
         has(object.spec.claimRef) ? object.spec.claimRef.namespace + '/' + object.spec.claimRef.name : ''
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: storage-pv-delete-failing
 spec:

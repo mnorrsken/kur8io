@@ -46,13 +46,13 @@ type RunbookReconciler struct {
 	Tenancy  Tenancy
 }
 
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=runbooks,verbs=get;list;watch
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=runbooks/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratiorunbooks,verbs=get;list;watch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratiorunbooks/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
 // Reconcile sets a Runbook's Ready condition.
 func (r *RunbookReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	var rb kur8iov1alpha1.Runbook
+	var rb kur8iov1alpha1.KuratioRunbook
 	if err := r.Get(ctx, req.NamespacedName, &rb); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
@@ -141,10 +141,10 @@ func recordValidity(rec events.EventRecorder, obj runtime.Object, problems []str
 // (breakers, conditions) do not trigger a reconcile; only spec changes do.
 func (r *RunbookReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&kur8iov1alpha1.Runbook{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
-		Watches(&kur8iov1alpha1.Policy{}, handler.EnqueueRequestsFromMapFunc(onPolicy(mgr.GetClient(),
-			func() *kur8iov1alpha1.RunbookList { return &kur8iov1alpha1.RunbookList{} },
-			func(l *kur8iov1alpha1.RunbookList) []string {
+		For(&kur8iov1alpha1.KuratioRunbook{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		Watches(&kur8iov1alpha1.KuratioPolicy{}, handler.EnqueueRequestsFromMapFunc(onPolicy(mgr.GetClient(),
+			func() *kur8iov1alpha1.KuratioRunbookList { return &kur8iov1alpha1.KuratioRunbookList{} },
+			func(l *kur8iov1alpha1.KuratioRunbookList) []string {
 				var out []string
 				for _, rb := range l.Items {
 					if len(runbookPluginCalls(&rb.Spec)) > 0 {

@@ -59,7 +59,7 @@ func normal(o map[string]any) (map[string]any, error) {
 // Update changes an object in memory. Of the API server's checks it has only
 // the one for fields that do not exist.
 func (s *Source) Update(_ context.Context, _, resource string, o map[string]any, _ string, dryRun bool) (map[string]any, error) {
-	into := map[string]any{model.Checks: &kv1.Check{}, model.Runbooks: &kv1.Runbook{}, model.Policies: &kv1.Policy{}}[resource]
+	into := map[string]any{model.Checks: &kv1.KuratioCheck{}, model.Runbooks: &kv1.KuratioRunbook{}, model.Policies: &kv1.KuratioPolicy{}}[resource]
 	b, err := yaml.Marshal(o)
 	if err != nil {
 		return nil, fmt.Errorf("encoding: %w", err)

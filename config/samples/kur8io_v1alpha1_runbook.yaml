@@ -1,5 +1,5 @@
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   labels:
     app.kubernetes.io/name: kur8io

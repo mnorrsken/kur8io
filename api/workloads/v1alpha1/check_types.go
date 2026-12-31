@@ -207,10 +207,10 @@ type CheckStatus struct {
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// Check says what to observe in a namespace, and how often. One in Kuratio's
+// KuratioAppCheck says what to observe in a namespace, and how often. One in Kuratio's
 // own namespace counts for every namespace that has a Policy. One in another
 // namespace is not used yet.
-type Check struct {
+type KuratioAppCheck struct {
 	metav1.TypeMeta `json:",inline"`
 
 	// metadata is a standard object metadata

@@ -105,20 +105,20 @@ func newClient(t *testing.T, objs ...client.Object) client.Client {
 	if err := kur8iov1alpha1.AddToScheme(s); err != nil {
 		t.Fatal(err)
 	}
-	return fake.NewClientBuilder().WithScheme(s).WithStatusSubresource(&kur8iov1alpha1.Incident{}).
+	return fake.NewClientBuilder().WithScheme(s).WithStatusSubresource(&kur8iov1alpha1.KuratioIncident{}).
 		WithObjects(objs...).Build()
 }
 
-func check() *kur8iov1alpha1.Check {
-	return &kur8iov1alpha1.Check{
+func check() *kur8iov1alpha1.KuratioCheck {
+	return &kur8iov1alpha1.KuratioCheck{
 		Name: checkName,
 		Spec: kur8iov1alpha1.CheckSpec{Domain: "node"},
 	}
 }
 
-func get(t *testing.T, c client.Client, node string) *kur8iov1alpha1.Incident {
+func get(t *testing.T, c client.Client, node string) *kur8iov1alpha1.KuratioIncident {
 	t.Helper()
-	var inc kur8iov1alpha1.Incident
+	var inc kur8iov1alpha1.KuratioIncident
 	key := client.ObjectKey{Name: Name(checkName, Fingerprint(checkName, target(node)))}
 	if err := c.Get(context.Background(), key, &inc); err != nil {
 		return nil
@@ -257,7 +257,7 @@ func TestApplyTargetGone(t *testing.T) {
 
 func TestApplySkipsResolvedHealthy(t *testing.T) {
 	ctx := context.Background()
-	inc := &kur8iov1alpha1.Incident{
+	inc := &kur8iov1alpha1.KuratioIncident{
 		Name:   Name(checkName, Fingerprint(checkName, target(worker1))),
 		Labels: map[string]string{LabelCheck: checkName},
 		Spec:   kur8iov1alpha1.IncidentSpec{Fingerprint: Fingerprint(checkName, target(worker1))},
@@ -277,10 +277,10 @@ func TestApplySkipsResolvedHealthy(t *testing.T) {
 
 func TestApplyMaintenance(t *testing.T) {
 	ctx := context.Background()
-	pol := &kur8iov1alpha1.Policy{Name: kur8iov1alpha1.PolicyName, Status: kur8iov1alpha1.PolicyStatus{
+	pol := &kur8iov1alpha1.KuratioPolicy{Name: kur8iov1alpha1.PolicyName, Status: kur8iov1alpha1.PolicyStatus{
 		Maintenance: []kur8iov1alpha1.NodeMaintenance{{Node: worker1, Reason: kur8iov1alpha1.MaintenanceCordoned}}}}
 	fp := Fingerprint(checkName, target(worker1))
-	resolved := &kur8iov1alpha1.Incident{
+	resolved := &kur8iov1alpha1.KuratioIncident{
 		Name:   Name(checkName, fp),
 		Labels: map[string]string{LabelCheck: checkName},
 		Spec:   kur8iov1alpha1.IncidentSpec{Fingerprint: fp, NodeName: worker1},
@@ -328,9 +328,9 @@ func TestApplyOnNode(t *testing.T) {
 	c := newClient(t)
 	chk := check()
 	pvc := kur8iov1alpha1.Target{Kind: "PersistentVolumeClaim", Namespace: "app", Name: "data"}
-	list := func() []kur8iov1alpha1.Incident {
+	list := func() []kur8iov1alpha1.KuratioIncident {
 		t.Helper()
-		var l kur8iov1alpha1.IncidentList
+		var l kur8iov1alpha1.KuratioIncidentList
 		if err := c.List(ctx, &l); err != nil {
 			t.Fatal(err)
 		}

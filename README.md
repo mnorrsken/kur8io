@@ -90,12 +90,12 @@ flowchart LR
 
 A fault goes through these stages:
 
-1. **Detect.** A `Check` finds a fault that lasts as long as its `for`. An
-   `Incident` is opened, one per check and faulty object.
-2. **Diagnose.** Kuratio looks for the one `Runbook` that fits the incident and
+1. **Detect.** A `KuratioCheck` finds a fault that lasts as long as its `for`. An
+   `KuratioIncident` is opened, one per check and faulty object.
+2. **Diagnose.** Kuratio looks for the one `KuratioRunbook` that fits the incident and
    its evidence.
-3. **Remediate.** It creates a `Remediation`, which waits for approval or runs,
-   as the `Policy` says. Every action is a typed one with its own checks.
+3. **Remediate.** It creates a `KuratioRemediation`, which waits for approval or runs,
+   as the `KuratioPolicy` says. Every action is a typed one with its own checks.
    Nothing runs free-form commands.
 4. **Verify.** The check must pass again. If it does not, a last-resort runbook
    may follow (such as a reboot), or a human is told.
@@ -104,13 +104,17 @@ The seven kinds, all cluster-scoped:
 
 | Kind | Purpose | Who writes it |
 | --- | --- | --- |
-| `Check` | What to observe, how often, and when it is a fault | The chart, or you |
-| `Runbook` | The actions for one diagnosis, with risk, verification and cooldown | The chart, or you |
-| `Policy` | What Kuratio may do. There is one, named `cluster` | You, or a [policy pack](#policy-packs) |
-| `Incident` | One fault: evidence, diagnosis, history | Kuratio |
-| `IncidentGroup` | Incidents that [began together](#see-what-belongs-together) | Kuratio |
-| `Remediation` | One run of a runbook, and your approval | Kuratio; you approve |
-| `NodeCheckReport` | What the checks [last saw on each node](#see-what-the-checks-see) | Kuratio |
+| `KuratioCheck` | What to observe, how often, and when it is a fault | The chart, or you |
+| `KuratioRunbook` | The actions for one diagnosis, with risk, verification and cooldown | The chart, or you |
+| `KuratioPolicy` | What Kuratio may do. There is one, named `cluster` | You, or a [policy pack](#policy-packs) |
+| `KuratioIncident` | One fault: evidence, diagnosis, history | Kuratio |
+| `KuratioIncidentGroup` | Incidents that [began together](#see-what-belongs-together) | Kuratio |
+| `KuratioRemediation` | One run of a runbook, and your approval | Kuratio; you approve |
+| `KuratioNodeCheckReport` | What the checks [last saw on each node](#see-what-the-checks-see) | Kuratio |
+
+The names start with `Kuratio` so that they do not clash with the kinds of other operators, such as the
+`Policy` of Kyverno. The documentation says check, runbook, Policy, incident and remediation for short.
+The kinds of [Kuratio Workloads](docs/workloads.md) start with `KuratioApp`.
 
 Examples are in [`config/samples`](config/samples).
 
@@ -209,6 +213,15 @@ helm upgrade kur8io oci://ghcr.io/mnorrsken/charts/kur8io --version <version> \
   --namespace kur8io-system --reset-then-reuse-values
 ```
 
+**From 0.23 or older** the kinds have new names (`Policy` is now `KuratioPolicy`, and so on), so these
+are new CRDs. Change `kind` in the Policy, checks and runbooks that you made yourself, and apply them
+before the upgrade. Incidents, remediations and their approvals do not move over. When the new pods
+run on all nodes, delete the old CRDs, which also deletes their objects:
+
+```sh
+kubectl delete crd {policies,checks,runbooks,incidents,incidentgroups,remediations,nodecheckreports}.kur8io.nlforge.se
+```
+
 ### Uninstall
 
 `helm uninstall kur8io -n kur8io-system` removes the workloads, the rules and a
@@ -221,16 +234,16 @@ After the install, every domain is in `observe`: Kuratio records and does
 nothing else. Look at what it finds for some days:
 
 ```sh
-kubectl get checks.kur8io.nlforge.se          # result of every check
-kubectl get incidents.kur8io.nlforge.se       # faults, open and past
-kubectl describe incident.kur8io.nlforge.se <name>
+kubectl get kuratiochecks.kur8io.nlforge.se          # result of every check
+kubectl get kuratioincidents.kur8io.nlforge.se       # faults, open and past
+kubectl describe kuratioincident.kur8io.nlforge.se <name>
 ```
 
 Then make a Policy and let one domain propose repairs:
 
 ```yaml
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Policy
+kind: KuratioPolicy
 metadata:
   name: cluster        # the only name allowed
 spec:
@@ -260,7 +273,7 @@ as `suggest`, and a failed or rejected repair starts the 7 days again. See how
 far each domain has come:
 
 ```sh
-kubectl get policy.kur8io.nlforge.se cluster -o jsonpath='{.status.domains}'
+kubectl get kuratiopolicy.kur8io.nlforge.se cluster -o jsonpath='{.status.domains}'
 ```
 
 ### Policy packs
@@ -311,7 +324,7 @@ A fuller example:
 
 ```yaml
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Policy
+kind: KuratioPolicy
 metadata:
   name: cluster
 spec:
@@ -378,8 +391,8 @@ repairs and edit rules when you allow it.
 ### Read an incident
 
 ```sh
-kubectl get incidents.kur8io.nlforge.se
-kubectl get incident.kur8io.nlforge.se <name> -o yaml
+kubectl get kuratioincidents.kur8io.nlforge.se
+kubectl get kuratioincident.kur8io.nlforge.se <name> -o yaml
 ```
 
 | Severity | Meaning |
@@ -422,15 +435,15 @@ One event, such as a node that dies, can open many incidents. Those whose faults
 began within 5 minutes of each other are put in one group:
 
 ```sh
-kubectl get incidentgroups.kur8io.nlforge.se
-kubectl get incidentgroup.kur8io.nlforge.se <name> -o yaml   # the incidents, first seen at the top
-kubectl get incidents.kur8io.nlforge.se -o wide              # GROUP of each incident
+kubectl get kuratioincidentgroups.kur8io.nlforge.se
+kubectl get kuratioincidentgroup.kur8io.nlforge.se <name> -o yaml   # the incidents, first seen at the top
+kubectl get kuratioincidents.kur8io.nlforge.se -o wide              # GROUP of each incident
 ```
 
 - **Seen first does not mean that it is the cause.** Kuratio only looks at the time, so
   a group can also hold faults that have nothing to do with each other.
 - Short faults count too, also when they were gone before the check's `for`.
-- A single incident has a group name but no `IncidentGroup`. A group takes new incidents for
+- A single incident has a group name but no `KuratioIncidentGroup`. A group takes new incidents for
   30 minutes and lists at most 100; `incidentCount` counts more.
 - A fault that a new check finds stays alone, because it may be older than the check.
 - When a fault that a node agent sees could not be reported, because the API was away, the time is the
@@ -442,9 +455,9 @@ kubectl get incidents.kur8io.nlforge.se -o wide              # GROUP of each inc
 ### See what the checks see
 
 ```sh
-kubectl get checks.kur8io.nlforge.se                      # RESULT of the last run
-kubectl get nodecheckreports.kur8io.nlforge.se            # one per node: its checks, faults and errors
-kubectl get nodecheckreport.kur8io.nlforge.se <node> -o yaml
+kubectl get kuratiochecks.kur8io.nlforge.se                      # RESULT of the last run
+kubectl get kurationodecheckreports.kur8io.nlforge.se            # one per node: its checks, faults and errors
+kubectl get kurationodecheckreport.kur8io.nlforge.se <node> -o yaml
 ```
 
 | Result | Meaning |
@@ -463,21 +476,21 @@ kubectl get nodecheckreport.kur8io.nlforge.se <node> -o yaml
 ### Approve a repair
 
 ```sh
-kubectl get remediations.kur8io.nlforge.se      # PHASE AwaitingApproval
-kubectl get remediation.kur8io.nlforge.se <name> -o yaml
+kubectl get kuratioremediations.kur8io.nlforge.se      # PHASE AwaitingApproval
+kubectl get kuratioremediation.kur8io.nlforge.se <name> -o yaml
 
 # yes
-kubectl patch remediation.kur8io.nlforge.se <name> --type merge -p '{"spec":{"approval":"Approved"}}'
+kubectl patch kuratioremediation.kur8io.nlforge.se <name> --type merge -p '{"spec":{"approval":"Approved"}}'
 # no
-kubectl patch remediation.kur8io.nlforge.se <name> --type merge -p '{"spec":{"approval":"Rejected"}}'
+kubectl patch kuratioremediation.kur8io.nlforge.se <name> --type merge -p '{"spec":{"approval":"Rejected"}}'
 ```
 
 One fault often gives several incidents. When k3s stops on a server, the kubelet,
 the container runtime and etcd each have one, and the runbook of each restarts
-k3s. These share one `Remediation`, so you approve once and k3s restarts once:
+k3s. These share one `KuratioRemediation`, so you approve once and k3s restarts once:
 
 ```sh
-kubectl get remediation.kur8io.nlforge.se <name> -o jsonpath='{.status.incidents}'
+kubectl get kuratioremediation.kur8io.nlforge.se <name> -o jsonpath='{.status.incidents}'
 ```
 
 An incident joins only a repair with the same actions on the same target. After
@@ -493,12 +506,12 @@ Approval does not lift the safety rules. If the repair still waits, its
 
 ```sh
 # everything
-kubectl annotate policy.kur8io.nlforge.se cluster kur8io.nlforge.se/pause=true
+kubectl annotate kuratiopolicy.kur8io.nlforge.se cluster kur8io.nlforge.se/pause=true
 # one node, or one namespace
 kubectl annotate node <node> kur8io.nlforge.se/pause=true
 kubectl annotate namespace <namespace> kur8io.nlforge.se/pause=true
 # go on again
-kubectl annotate policy.kur8io.nlforge.se cluster kur8io.nlforge.se/pause-
+kubectl annotate kuratiopolicy.kur8io.nlforge.se cluster kur8io.nlforge.se/pause-
 ```
 
 Incidents are still recorded. Without a Policy there is nothing to pause.
@@ -509,8 +522,8 @@ After three failures in a row a runbook is disabled for that one target (reason
 `CircuitOpen`). Fix the cause, then clear it:
 
 ```sh
-kubectl get runbook.kur8io.nlforge.se <runbook> -o jsonpath='{.status.breakers}'
-kubectl patch runbook.kur8io.nlforge.se <runbook> --subresource=status --type merge \
+kubectl get kuratiorunbook.kur8io.nlforge.se <runbook> -o jsonpath='{.status.breakers}'
+kubectl patch kuratiorunbook.kur8io.nlforge.se <runbook> --subresource=status --type merge \
   -p '{"status":{"breakers":[]}}'
 ```
 
@@ -625,7 +638,7 @@ spec:
 ```
 
 A policy pack lists the enabled plugins for you, and all packs but `observe`
-their actions too. `kubectl get policy.kur8io.nlforge.se cluster -o yaml` shows which
+their actions too. `kubectl get kuratiopolicy.kur8io.nlforge.se cluster -o yaml` shows which
 plugins were found, on which nodes, under `status.plugins`.
 
 To write your own, see [Build a plugin](docs/plugins.md). It starts from a
@@ -641,13 +654,13 @@ probes and actions as data, to show or to check rules with.
 
 ## Your own rules
 
-`Check` and `Runbook` are normal objects, so you can add your own next to the
+`KuratioCheck` and `KuratioRunbook` are normal objects, so you can add your own next to the
 built-in ones. Conditions are [CEL](https://cel.dev) expressions. A mistake in one
 shows in the `Ready` condition of the object.
 
 ```yaml
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: node-chrony-stopped
 spec:

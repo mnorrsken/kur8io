@@ -40,8 +40,8 @@ var t0 = time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 func at(d time.Duration) *metav1.Time { return &metav1.Time{Time: t0.Add(d)} }
 
 // fault is an incident whose fault has been there since d.
-func fault(name string, d time.Duration) kur8iov1alpha1.Incident {
-	inc := kur8iov1alpha1.Incident{Name: name}
+func fault(name string, d time.Duration) kur8iov1alpha1.KuratioIncident {
+	inc := kur8iov1alpha1.KuratioIncident{Name: name}
 	inc.Spec = kur8iov1alpha1.IncidentSpec{CheckRef: checkName, Domain: "node", Fingerprint: fmt.Sprintf("%x0123456789abcdef", name)[:16],
 		Target: kur8iov1alpha1.Target{Kind: "Node", Name: name}, NodeName: name}
 	inc.Status = kur8iov1alpha1.IncidentStatus{FaultPresent: true, FaultSince: at(d), LastCheckedTime: at(d),
@@ -49,17 +49,17 @@ func fault(name string, d time.Duration) kur8iov1alpha1.Incident {
 	return inc
 }
 
-func checks() map[string]*kur8iov1alpha1.Check {
-	old, added := &kur8iov1alpha1.Check{}, &kur8iov1alpha1.Check{}
+func checks() map[string]*kur8iov1alpha1.KuratioCheck {
+	old, added := &kur8iov1alpha1.KuratioCheck{}, &kur8iov1alpha1.KuratioCheck{}
 	old.CreationTimestamp, added.CreationTimestamp = *at(-24 * time.Hour), *at(0)
 	added.Spec.Interval.Duration = time.Minute
-	return map[string]*kur8iov1alpha1.Check{checkName: old, newCheck: added}
+	return map[string]*kur8iov1alpha1.KuratioCheck{checkName: old, newCheck: added}
 }
 
 // assign runs Assign and writes the result to the incidents, as the
 // controller does.
-func assign(incs []kur8iov1alpha1.Incident, groups []kur8iov1alpha1.IncidentGroup,
-	chks map[string]*kur8iov1alpha1.Check) {
+func assign(incs []kur8iov1alpha1.KuratioIncident, groups []kur8iov1alpha1.KuratioIncidentGroup,
+	chks map[string]*kur8iov1alpha1.KuratioCheck) {
 	places := Assign(incs, groups, chks)
 	for i := range incs {
 		if ref, ok := places[incs[i].Name]; ok {
@@ -68,49 +68,49 @@ func assign(incs []kur8iov1alpha1.Incident, groups []kur8iov1alpha1.IncidentGrou
 	}
 }
 
-func clear(inc *kur8iov1alpha1.Incident, d time.Duration) {
+func clear(inc *kur8iov1alpha1.KuratioIncident, d time.Duration) {
 	inc.Status.FaultPresent, inc.Status.FaultSince, inc.Status.FaultStartTime = false, nil, nil
 	inc.Status.LastCheckedTime = at(d)
 }
 
 func TestAssign(t *testing.T) {
-	late := func(inc kur8iov1alpha1.Incident, began time.Duration) kur8iov1alpha1.Incident {
+	late := func(inc kur8iov1alpha1.KuratioIncident, began time.Duration) kur8iov1alpha1.KuratioIncident {
 		inc.Status.FaultStartTime = at(began)
 		return inc
 	}
-	ofNewCheck := func(inc kur8iov1alpha1.Incident) kur8iov1alpha1.Incident {
+	ofNewCheck := func(inc kur8iov1alpha1.KuratioIncident) kur8iov1alpha1.KuratioIncident {
 		inc.Spec.CheckRef = newCheck
 		return inc
 	}
-	ofGoneCheck := func(inc kur8iov1alpha1.Incident) kur8iov1alpha1.Incident {
+	ofGoneCheck := func(inc kur8iov1alpha1.KuratioIncident) kur8iov1alpha1.KuratioIncident {
 		inc.Spec.CheckRef = "gone"
 		return inc
 	}
-	chain := make([]kur8iov1alpha1.Incident, 0, 9)
+	chain := make([]kur8iov1alpha1.KuratioIncident, 0, 9)
 	for i := range cap(chain) {
 		chain = append(chain, fault(string(rune('a'+i)), time.Duration(i)*4*time.Minute))
 	}
 	for _, tt := range []struct {
 		name string
-		incs []kur8iov1alpha1.Incident
+		incs []kur8iov1alpha1.KuratioIncident
 		// want is the incidents of each group, by the first letters of
 		// their names.
 		want string
 	}{
-		{"same second", []kur8iov1alpha1.Incident{fault("a", 0), fault("b", 0)}, "ab"},
-		{"at the edge of the window", []kur8iov1alpha1.Incident{fault("a", 0), fault("b", Window)}, "ab"},
-		{"past the window", []kur8iov1alpha1.Incident{fault("a", 0), fault("b", Window+time.Second)}, "a b"},
+		{"same second", []kur8iov1alpha1.KuratioIncident{fault("a", 0), fault("b", 0)}, "ab"},
+		{"at the edge of the window", []kur8iov1alpha1.KuratioIncident{fault("a", 0), fault("b", Window)}, "ab"},
+		{"past the window", []kur8iov1alpha1.KuratioIncident{fault("a", 0), fault("b", Window+time.Second)}, "a b"},
 		{"through one in between, in any order",
-			[]kur8iov1alpha1.Incident{fault("a", 0), fault("b", 8*time.Minute), fault("c", 4*time.Minute)}, "abc"},
+			[]kur8iov1alpha1.KuratioIncident{fault("a", 0), fault("b", 8*time.Minute), fault("c", 4*time.Minute)}, "abc"},
 		{"no longer than the span", chain, "abcdefgh i"},
 		{"a new check's fault stays alone",
-			[]kur8iov1alpha1.Incident{fault("a", time.Minute), ofNewCheck(fault("b", time.Minute)), fault("c", 2*time.Minute)}, "ac b"},
+			[]kur8iov1alpha1.KuratioIncident{fault("a", time.Minute), ofNewCheck(fault("b", time.Minute)), fault("c", 2*time.Minute)}, "ac b"},
 		{"nothing joins a new check's fault",
-			[]kur8iov1alpha1.Incident{ofNewCheck(fault("a", time.Minute)), ofNewCheck(fault("b", 2*time.Minute)), fault("c", 3*time.Minute)}, "a b c"},
-		{"a check is not new for long", []kur8iov1alpha1.Incident{ofNewCheck(fault("a", NewCheck)), fault("b", NewCheck)}, "ab"},
-		{"a check that is gone", []kur8iov1alpha1.Incident{ofGoneCheck(fault("a", 0)), fault("b", 0)}, "ab"},
+			[]kur8iov1alpha1.KuratioIncident{ofNewCheck(fault("a", time.Minute)), ofNewCheck(fault("b", 2*time.Minute)), fault("c", 3*time.Minute)}, "a b c"},
+		{"a check is not new for long", []kur8iov1alpha1.KuratioIncident{ofNewCheck(fault("a", NewCheck)), fault("b", NewCheck)}, "ab"},
+		{"a check that is gone", []kur8iov1alpha1.KuratioIncident{ofGoneCheck(fault("a", 0)), fault("b", 0)}, "ab"},
 		{"by when the agent saw it, not when the API took it",
-			[]kur8iov1alpha1.Incident{fault("a", 0), late(fault("b", time.Hour), time.Minute), fault("c", time.Hour)}, "ab c"},
+			[]kur8iov1alpha1.KuratioIncident{fault("a", 0), late(fault("b", time.Hour), time.Minute), fault("c", time.Hour)}, "ab c"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			assign(tt.incs, nil, checks())
@@ -139,7 +139,7 @@ func TestAssign(t *testing.T) {
 // TestAssignLater: what came before is known only from the incidents and the
 // objects, as after a restart.
 func TestAssignLater(t *testing.T) {
-	incs := make([]kur8iov1alpha1.Incident, 0, 3)
+	incs := make([]kur8iov1alpha1.KuratioIncident, 0, 3)
 	incs = append(incs, fault("a", 0), fault("b", time.Minute))
 	assign(incs, nil, checks())
 	name := incs[0].Status.Group.Name
@@ -172,10 +172,10 @@ func TestAssignLater(t *testing.T) {
 	}
 
 	// The incidents have moved on, but the object still knows the group.
-	group := kur8iov1alpha1.IncidentGroup{Name: name,
+	group := kur8iov1alpha1.KuratioIncidentGroup{Name: name,
 		Status: kur8iov1alpha1.IncidentGroupStatus{StartTime: at(0), LastStartTime: at(time.Minute)}}
-	c := []kur8iov1alpha1.Incident{fault("c", 5*time.Minute)}
-	assign(c, []kur8iov1alpha1.IncidentGroup{group}, checks())
+	c := []kur8iov1alpha1.KuratioIncident{fault("c", 5*time.Minute)}
+	assign(c, []kur8iov1alpha1.KuratioIncidentGroup{group}, checks())
 	if g := c[0].Status.Group; g.Name != name {
 		t.Fatalf("c is in %s, want %s", g.Name, name)
 	}
@@ -183,7 +183,7 @@ func TestAssignLater(t *testing.T) {
 
 func TestStatus(t *testing.T) {
 	const minute = time.Minute
-	incs := []kur8iov1alpha1.Incident{fault("b", minute), fault("a", 0), fault("other", time.Hour)}
+	incs := []kur8iov1alpha1.KuratioIncident{fault("b", minute), fault("a", 0), fault("other", time.Hour)}
 	incs[0].Status.Severity = kur8iov1alpha1.SeverityCritical
 	assign(incs[1:2], nil, checks())
 	name := incs[1].Status.Group.Name
@@ -214,7 +214,7 @@ func TestStatus(t *testing.T) {
 
 	// a comes back in the group: it is open again.
 	incs[1].Status.FaultPresent, incs[1].Status.FaultSince = true, at(5*minute)
-	assign(incs, []kur8iov1alpha1.IncidentGroup{{Name: name, Status: *st}}, checks())
+	assign(incs, []kur8iov1alpha1.KuratioIncidentGroup{{Name: name, Status: *st}}, checks())
 	back := Status(name, st, incs, t0.Add(5*minute))
 	if back.EndTime != nil || back.Incidents[0].EndTime != nil || !back.Incidents[0].StartTime.Equal(at(0)) ||
 		!back.LastStartTime.Equal(at(5*minute)) || back.IncidentCount != 2 {
@@ -232,7 +232,7 @@ func TestStatus(t *testing.T) {
 }
 
 func TestStatusManyIncidents(t *testing.T) {
-	incs := make([]kur8iov1alpha1.Incident, 0, MaxListed+20)
+	incs := make([]kur8iov1alpha1.KuratioIncident, 0, MaxListed+20)
 	for i := range cap(incs) {
 		incs = append(incs, fault(fmt.Sprintf("inc-%03d", i), time.Duration(i)*time.Second))
 	}
@@ -266,10 +266,10 @@ func TestRealFaults(t *testing.T) {
 	}
 	defer func() { _ = f.Close() }()
 
-	var incs []kur8iov1alpha1.Incident
+	var incs []kur8iov1alpha1.KuratioIncident
 	groups := map[string]*kur8iov1alpha1.IncidentGroupStatus{}
 	single := map[string]bool{}
-	chks := map[string]*kur8iov1alpha1.Check{}
+	chks := map[string]*kur8iov1alpha1.KuratioCheck{}
 	for sc := bufio.NewScanner(f); sc.Scan(); {
 		if strings.HasPrefix(sc.Text(), "#") {
 			continue
@@ -281,7 +281,7 @@ func TestRealFaults(t *testing.T) {
 		}
 		d := time.Duration(secs) * time.Second
 		if chks[chk] == nil {
-			chks[chk] = &kur8iov1alpha1.Check{}
+			chks[chk] = &kur8iov1alpha1.KuratioCheck{}
 			chks[chk].CreationTimestamp = *at(d - time.Duration(age)*time.Second)
 		}
 		// The fault of the last one is over, or this is a new incident.
@@ -298,9 +298,9 @@ func TestRealFaults(t *testing.T) {
 		} else {
 			incs = append(incs, inc)
 		}
-		objs := make([]kur8iov1alpha1.IncidentGroup, 0, len(groups))
+		objs := make([]kur8iov1alpha1.KuratioIncidentGroup, 0, len(groups))
 		for n, st := range groups {
-			objs = append(objs, kur8iov1alpha1.IncidentGroup{Name: n, Status: *st})
+			objs = append(objs, kur8iov1alpha1.KuratioIncidentGroup{Name: n, Status: *st})
 		}
 		assign(incs, objs, chks)
 		g := incs[i].Status.Group.Name

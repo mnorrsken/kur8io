@@ -189,7 +189,7 @@ func TestEtcdMemberHung(t *testing.T) {
 
 	nodeExec(t, cp, "pkill", "-STOP", "-x", "etcd")
 	stopped := time.Now()
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, etcdCheck, cp) },
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, etcdCheck, cp) },
 		stopped, 7*time.Minute)
 	if rem.Spec.RunbookRef != "etcd-restart-member" {
 		t.Fatalf("runbook %s ran; want etcd-restart-member", rem.Spec.RunbookRef)
@@ -233,7 +233,7 @@ func TestEtcdDefragment(t *testing.T) {
 
 	start := time.Now()
 	fragmentedOn(t, cp)
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, quotaCheck, cp) },
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, quotaCheck, cp) },
 		start, 5*time.Minute)
 	if rem.Spec.RunbookRef != "etcd-defragment" {
 		t.Fatalf("runbook %s ran; want etcd-defragment", rem.Spec.RunbookRef)
@@ -365,7 +365,7 @@ func heldFor(ctx context.Context, t *testing.T, check, node, runbook string, tim
 		if inc == nil || inc.Status.RemediationRef == "" {
 			return false, "no remediation yet"
 		}
-		var rem kur8iov1alpha1.Remediation
+		var rem kur8iov1alpha1.KuratioRemediation
 		if err := env.Client.Get(ctx, client.ObjectKey{Name: inc.Status.RemediationRef}, &rem); err != nil {
 			return false, err.Error()
 		}

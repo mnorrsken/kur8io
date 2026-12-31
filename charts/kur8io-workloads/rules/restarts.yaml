@@ -25,7 +25,7 @@
 #
 # Fault tests: test/fault/workloads_test.go (kind, make test-fault-workloads).
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioAppCheck
 metadata:
   name: workload-probe-restarts
 spec:
@@ -118,7 +118,7 @@ spec:
       expression: "has(variables.pod[0].spec.nodeName) ? variables.pod[0].spec.nodeName : ''"
 ---
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioAppCheck
 metadata:
   name: workload-restarts-often
 spec:

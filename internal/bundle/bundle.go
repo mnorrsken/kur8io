@@ -93,7 +93,7 @@ type Collector struct {
 
 // Collect builds the bundle for inc. It never fails: what cannot be read is
 // listed in Errors.
-func (c *Collector) Collect(ctx context.Context, inc *kur8iov1alpha1.Incident, now time.Time) *kur8iov1alpha1.EvidenceBundle {
+func (c *Collector) Collect(ctx context.Context, inc *kur8iov1alpha1.KuratioIncident, now time.Time) *kur8iov1alpha1.EvidenceBundle {
 	b := &kur8iov1alpha1.EvidenceBundle{CollectedTime: metav1.NewTime(now)}
 	fail := func(format string, args ...any) {
 		if len(b.Errors) < MaxErrors {
@@ -116,7 +116,7 @@ func (c *Collector) Collect(ctx context.Context, inc *kur8iov1alpha1.Incident, n
 		b.Events = evs
 	}
 
-	var rbs kur8iov1alpha1.RunbookList
+	var rbs kur8iov1alpha1.KuratioRunbookList
 	if err := c.Reader.List(ctx, &rbs, client.InNamespace(c.Rules)); err != nil {
 		fail("runbooks: %v", err)
 	}
@@ -135,9 +135,9 @@ func (c *Collector) Collect(ctx context.Context, inc *kur8iov1alpha1.Incident, n
 // targetKind finds the group and version of the target's kind: from the check
 // if its source names the kind, or else from the kinds known here. It is empty
 // for a target that is not an API object.
-func (c *Collector) targetKind(ctx context.Context, inc *kur8iov1alpha1.Incident) (schema.GroupVersionKind, error) {
+func (c *Collector) targetKind(ctx context.Context, inc *kur8iov1alpha1.KuratioIncident) (schema.GroupVersionKind, error) {
 	kind := inc.Spec.Target.Kind
-	var chk kur8iov1alpha1.Check
+	var chk kur8iov1alpha1.KuratioCheck
 	readErr := c.Reader.Get(ctx, client.ObjectKey{Namespace: c.Rules, Name: inc.Spec.CheckRef}, &chk)
 	if src := chk.Spec.Source.Kubernetes; readErr == nil && src != nil {
 		apiVersion := ""

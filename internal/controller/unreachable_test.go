@@ -62,7 +62,7 @@ var _ = Describe("The rules for unreachable nodes", func() {
 			leases[i] = u
 		}
 		checks, _ := loadRules()
-		c := checks[slices.IndexFunc(checks, func(c *kur8iov1alpha1.Check) bool { return c.Name == unreachable })]
+		c := checks[slices.IndexFunc(checks, func(c *kur8iov1alpha1.KuratioCheck) bool { return c.Name == unreachable })]
 		i := slices.IndexFunc(c.Spec.Evidence, func(e kur8iov1alpha1.EvidenceRule) bool { return e.Name == "watchdog" })
 		got, err := newEngine().EvalEvidence(ctx, engine.KindCheckKubernetes, string(c.Spec.Evidence[i].Expression),
 			map[string]any{keyObject: node, keyRelated: map[string]any{"leases": leases}, keyNow: testT0,
@@ -88,7 +88,7 @@ var _ = Describe("The rules for unreachable nodes", func() {
 			vars := map[string]any{keyObject: node, keyRelated: map[string]any{"leases": leases}, keyNow: testT0,
 				keyNodeNames: []string{"n1"}, keyCordoned: []string{}, keyInfra: []string{metav1.NamespaceSystem}, keyInvolved: map[string]any{}}
 			checks, _ := loadRules()
-			c := checks[slices.IndexFunc(checks, func(c *kur8iov1alpha1.Check) bool { return c.Name == check })]
+			c := checks[slices.IndexFunc(checks, func(c *kur8iov1alpha1.KuratioCheck) bool { return c.Name == check })]
 			fault, err := newEngine().EvalBool(ctx, engine.KindCheckKubernetes, string(c.Spec.FaultWhen), vars)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(fault).To(Equal(want != ""))
@@ -111,7 +111,7 @@ var _ = Describe("The rules for unreachable nodes", func() {
 			for name, v := range evidence {
 				inc.Status.Evidence = append(inc.Status.Evidence, kur8iov1alpha1.EvidenceEntry{Name: kur8iov1alpha1.RuleName(name), Value: v})
 			}
-			var all []kur8iov1alpha1.Runbook
+			var all []kur8iov1alpha1.KuratioRunbook
 			for _, rb := range runbooks {
 				rb.Status.Conditions = []metav1.Condition{{Type: kur8iov1alpha1.ConditionReady, Status: metav1.ConditionTrue}}
 				all = append(all, *rb)
@@ -165,7 +165,7 @@ var _ = Describe("The rules for unreachable nodes", func() {
 		Expect(k8sClient.Status().Update(ctx, n)).To(Succeed())
 
 		_, runbooks := loadRules()
-		rb := runbooks[slices.IndexFunc(runbooks, func(rb *kur8iov1alpha1.Runbook) bool { return rb.Name == "node-mark-out-of-service" })]
+		rb := runbooks[slices.IndexFunc(runbooks, func(rb *kur8iov1alpha1.KuratioRunbook) bool { return rb.Name == "node-mark-out-of-service" })]
 		create(ctx, rb)
 		rr := &RunbookReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Engine: newEngine()}
 		_, err := rr.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(rb)})
@@ -173,7 +173,7 @@ var _ = Describe("The rules for unreachable nodes", func() {
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rb), rb)).To(Succeed())
 
 		inc := faultyIncidentIn(ctx, testDomain, "off", unreachable, testT0)
-		rem := &kur8iov1alpha1.Remediation{Name: "off", Spec: kur8iov1alpha1.RemediationSpec{IncidentRef: inc.Name,
+		rem := &kur8iov1alpha1.KuratioRemediation{Name: "off", Spec: kur8iov1alpha1.RemediationSpec{IncidentRef: inc.Name,
 			RunbookRef: rb.Name, RunbookGeneration: rb.Generation, Risk: rb.Spec.Risk,
 			Target: kur8iov1alpha1.Target{Kind: nodeKind, Name: name}, NodeName: name}}
 		create(ctx, rem)

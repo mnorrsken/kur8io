@@ -103,10 +103,10 @@ type RemediationReconciler struct {
 	Tenancy Tenancy
 }
 
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=remediations,verbs=get;list;watch;delete
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=remediations/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=runbooks/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=checks,verbs=get;list;watch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratioremediations,verbs=get;list;watch;delete
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratioremediations/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratiorunbooks/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratiochecks,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=nodes,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;delete
 // +kubebuilder:rbac:groups="",resources=pods/eviction,verbs=create
@@ -119,7 +119,7 @@ type RemediationReconciler struct {
 
 // Reconcile advances one Remediation.
 func (r *RemediationReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	var rem kur8iov1alpha1.Remediation
+	var rem kur8iov1alpha1.KuratioRemediation
 	if err := r.Get(ctx, req.NamespacedName, &rem); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
@@ -156,8 +156,8 @@ const maxIncidents = 32
 // noteIncidents lists the incidents that wait for the remediation, so that
 // whoever approves it sees them all. Before the start one whose fault cleared
 // leaves the list; afterwards the list only grows.
-func (r *RemediationReconciler) noteIncidents(ctx context.Context, rem *kur8iov1alpha1.Remediation) error {
-	var list kur8iov1alpha1.IncidentList
+func (r *RemediationReconciler) noteIncidents(ctx context.Context, rem *kur8iov1alpha1.KuratioRemediation) error {
+	var list kur8iov1alpha1.KuratioIncidentList
 	if err := r.List(ctx, &list, client.InNamespace(rem.Namespace)); err != nil {
 		return fmt.Errorf("listing incidents: %w", err)
 	}
@@ -180,7 +180,7 @@ func (r *RemediationReconciler) noteIncidents(ctx context.Context, rem *kur8iov1
 
 // finished records a finished remediation for the circuit breaker and prunes
 // the incident's old ones. Both are safe to repeat.
-func (r *RemediationReconciler) finished(ctx context.Context, rem *kur8iov1alpha1.Remediation) error {
+func (r *RemediationReconciler) finished(ctx context.Context, rem *kur8iov1alpha1.KuratioRemediation) error {
 	if r.Tenancy.on() {
 		// The Runbook is shared, so its status must not name a team's objects.
 		// See withBreaker.
@@ -202,16 +202,16 @@ const (
 
 // prune deletes the incident's finished Remediations beyond the newest
 // keepRemediations, if they finished more than pruneAge ago.
-func (r *RemediationReconciler) prune(ctx context.Context, rem *kur8iov1alpha1.Remediation) error {
+func (r *RemediationReconciler) prune(ctx context.Context, rem *kur8iov1alpha1.KuratioRemediation) error {
 	inc := rem.Labels[LabelIncident]
 	if inc == "" {
 		return nil
 	}
-	var list kur8iov1alpha1.RemediationList
+	var list kur8iov1alpha1.KuratioRemediationList
 	if err := r.List(ctx, &list, client.InNamespace(rem.Namespace), client.MatchingLabels{LabelIncident: inc}); err != nil {
 		return fmt.Errorf("listing remediations of incident %s: %w", inc, err)
 	}
-	var done []*kur8iov1alpha1.Remediation
+	var done []*kur8iov1alpha1.KuratioRemediation
 	for i := range list.Items {
 		if o := &list.Items[i]; terminal(o.Status.Phase) && o.Status.CompletionTime != nil {
 			done = append(done, o)
@@ -220,7 +220,7 @@ func (r *RemediationReconciler) prune(ctx context.Context, rem *kur8iov1alpha1.R
 	if len(done) <= keepRemediations {
 		return nil
 	}
-	slices.SortFunc(done, func(a, b *kur8iov1alpha1.Remediation) int {
+	slices.SortFunc(done, func(a, b *kur8iov1alpha1.KuratioRemediation) int {
 		return b.Status.CompletionTime.Compare(a.Status.CompletionTime.Time)
 	})
 	cutoff := r.Clock.Now().Add(-pruneAge)
@@ -246,14 +246,14 @@ func terminal(p kur8iov1alpha1.RemediationPhase) bool {
 
 // run holds what one reconcile reads.
 type run struct {
-	rem    *kur8iov1alpha1.Remediation
-	inc    *kur8iov1alpha1.Incident
-	rb     *kur8iov1alpha1.Runbook
-	policy *kur8iov1alpha1.Policy
+	rem    *kur8iov1alpha1.KuratioRemediation
+	inc    *kur8iov1alpha1.KuratioIncident
+	rb     *kur8iov1alpha1.KuratioRunbook
+	policy *kur8iov1alpha1.KuratioPolicy
 	now    time.Time
 }
 
-func (r *RemediationReconciler) step(ctx context.Context, rem *kur8iov1alpha1.Remediation, now time.Time) (ctrl.Result, error) {
+func (r *RemediationReconciler) step(ctx context.Context, rem *kur8iov1alpha1.KuratioRemediation, now time.Time) (ctrl.Result, error) {
 	st := &rem.Status
 	if st.Phase == "" {
 		st.Phase = kur8iov1alpha1.RemediationPending
@@ -266,7 +266,7 @@ func (r *RemediationReconciler) step(ctx context.Context, rem *kur8iov1alpha1.Re
 		return ctrl.Result{}, nil
 	}
 
-	var inc kur8iov1alpha1.Incident
+	var inc kur8iov1alpha1.KuratioIncident
 	if err := r.Get(ctx, client.ObjectKey{Namespace: rem.Namespace, Name: rem.Spec.IncidentRef}, &inc); err != nil {
 		if apierrors.IsNotFound(err) {
 			finish(rem, now, kur8iov1alpha1.RemediationSkipped, ReasonSkipped, "incident "+rem.Spec.IncidentRef+" does not exist")
@@ -275,7 +275,7 @@ func (r *RemediationReconciler) step(ctx context.Context, rem *kur8iov1alpha1.Re
 		return ctrl.Result{}, fmt.Errorf("reading incident: %w", err)
 	}
 	ru.inc = &inc
-	var rb kur8iov1alpha1.Runbook
+	var rb kur8iov1alpha1.KuratioRunbook
 	if err := r.Get(ctx, r.Tenancy.rule(rem.Spec.RunbookRef), &rb); err != nil {
 		if apierrors.IsNotFound(err) {
 			finish(rem, now, kur8iov1alpha1.RemediationSkipped, ReasonSkipped, "runbook "+rem.Spec.RunbookRef+" does not exist")
@@ -498,12 +498,12 @@ func (r *RemediationReconciler) targetObject(ctx context.Context, t kur8iov1alph
 
 // nodeIncidents lists the other incidents on inc's node whose fault is
 // present, for preconditions such as "the node's CNI is healthy".
-func (r *RemediationReconciler) nodeIncidents(ctx context.Context, inc *kur8iov1alpha1.Incident) ([]any, error) {
+func (r *RemediationReconciler) nodeIncidents(ctx context.Context, inc *kur8iov1alpha1.KuratioIncident) ([]any, error) {
 	out := []any{}
 	if inc.Spec.NodeName == "" {
 		return out, nil
 	}
-	var list kur8iov1alpha1.IncidentList
+	var list kur8iov1alpha1.KuratioIncidentList
 	if err := r.List(ctx, &list, client.MatchingLabels{incident.LabelNode: inc.Spec.NodeName}); err != nil {
 		return nil, fmt.Errorf("listing the incidents of node %s: %w", inc.Spec.NodeName, err)
 	}
@@ -578,7 +578,7 @@ func (r *RemediationReconciler) continueStep(ctx context.Context, ru *run, s *ku
 // clusterPluginStep runs a cluster plugin's action on this controller's
 // node, once: a plugin action answers when it is done. It runs only if the
 // Policy, read right now, lists it.
-func (r *RemediationReconciler) clusterPluginStep(ctx context.Context, rem *kur8iov1alpha1.Remediation,
+func (r *RemediationReconciler) clusterPluginStep(ctx context.Context, rem *kur8iov1alpha1.KuratioRemediation,
 	s *kur8iov1alpha1.StepStatus, spec *kur8iov1alpha1.Step, timeout time.Duration) (string, error) {
 	if r.Plugins == nil || spec.Action.Plugin == nil {
 		return "", errors.New("this controller calls no cluster plugins")
@@ -648,7 +648,7 @@ func (r *RemediationReconciler) verify(ctx context.Context, ru *run) (ctrl.Resul
 
 // checkInterval is how often a check runs, or the default when it is gone.
 func checkInterval(ctx context.Context, cl client.Reader, key client.ObjectKey) (time.Duration, error) {
-	var c kur8iov1alpha1.Check
+	var c kur8iov1alpha1.KuratioCheck
 	if err := cl.Get(ctx, key, &c); err != nil {
 		if apierrors.IsNotFound(err) {
 			return defaultCheckInterval, nil
@@ -741,7 +741,7 @@ func (r *RemediationReconciler) quorum(ctx context.Context, self string) (*safet
 	if err := r.List(ctx, &nodes); err != nil {
 		return nil, fmt.Errorf("listing nodes: %w", err)
 	}
-	var incs kur8iov1alpha1.IncidentList
+	var incs kur8iov1alpha1.KuratioIncidentList
 	if err := r.List(ctx, &incs); err != nil {
 		return nil, fmt.Errorf("listing incidents: %w", err)
 	}
@@ -776,7 +776,7 @@ func nodeReady(n *corev1.Node) bool {
 
 // controlPlanePod reports whether a pod action may hit a control-plane
 // component. It answers true when it cannot tell, so the quorum rule applies.
-func (r *RemediationReconciler) controlPlanePod(ctx context.Context, rem *kur8iov1alpha1.Remediation,
+func (r *RemediationReconciler) controlPlanePod(ctx context.Context, rem *kur8iov1alpha1.KuratioRemediation,
 	a kur8iov1alpha1.Action, obj *metav1.ObjectMeta) bool {
 	switch a.Type {
 	case kur8iov1alpha1.ActionRestartPod:
@@ -844,13 +844,13 @@ func (r *RemediationReconciler) stepObject(ctx context.Context, a kur8iov1alpha1
 
 // history gathers the other remediations' record for the gate. Dry runs do
 // not count.
-func (r *RemediationReconciler) history(ctx context.Context, self *kur8iov1alpha1.Remediation, rb *kur8iov1alpha1.Runbook,
+func (r *RemediationReconciler) history(ctx context.Context, self *kur8iov1alpha1.KuratioRemediation, rb *kur8iov1alpha1.KuratioRunbook,
 	now time.Time) (safety.History, error) {
-	var list kur8iov1alpha1.RemediationList
+	var list kur8iov1alpha1.KuratioRemediationList
 	if err := r.APIReader.List(ctx, &list, client.InNamespace(self.Namespace)); err != nil {
 		return safety.History{}, fmt.Errorf("listing remediations: %w", err)
 	}
-	var rbs kur8iov1alpha1.RunbookList
+	var rbs kur8iov1alpha1.KuratioRunbookList
 	if err := r.List(ctx, &rbs, r.Tenancy.rules()); err != nil {
 		return safety.History{}, fmt.Errorf("listing runbooks: %w", err)
 	}
@@ -862,7 +862,7 @@ func (r *RemediationReconciler) history(ctx context.Context, self *kur8iov1alpha
 	}
 	var h safety.History
 	key := safety.TargetKey(self.Spec.Target)
-	var finished []*kur8iov1alpha1.Remediation
+	var finished []*kur8iov1alpha1.KuratioRemediation
 	for i := range list.Items {
 		o := &list.Items[i]
 		if o.Name == self.Name || o.Spec.DryRun {
@@ -889,7 +889,7 @@ func (r *RemediationReconciler) history(ctx context.Context, self *kur8iov1alpha
 		}
 	}
 	// Failures in a row: newest first, until a success.
-	slices.SortFunc(finished, func(a, b *kur8iov1alpha1.Remediation) int {
+	slices.SortFunc(finished, func(a, b *kur8iov1alpha1.KuratioRemediation) int {
 		return b.Status.CompletionTime.Compare(a.Status.CompletionTime.Time)
 	})
 	for _, o := range finished {
@@ -916,7 +916,7 @@ func (r *RemediationReconciler) history(ctx context.Context, self *kur8iov1alpha
 // recordBreaker updates the runbook's circuit breaker for a finished
 // remediation. It is safe to call again: a failure is counted once, by its
 // completion time, and a success only clears failures older than itself.
-func (r *RemediationReconciler) recordBreaker(ctx context.Context, rem *kur8iov1alpha1.Remediation) error {
+func (r *RemediationReconciler) recordBreaker(ctx context.Context, rem *kur8iov1alpha1.KuratioRemediation) error {
 	done := rem.Status.CompletionTime
 	failed := rem.Status.Phase == kur8iov1alpha1.RemediationFailed
 	if rem.Spec.DryRun || done == nil || (!failed && rem.Status.Phase != kur8iov1alpha1.RemediationSucceeded) {
@@ -925,7 +925,7 @@ func (r *RemediationReconciler) recordBreaker(ctx context.Context, rem *kur8iov1
 	key := safety.TargetKey(rem.Spec.Target)
 	opened := false
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		var rb kur8iov1alpha1.Runbook
+		var rb kur8iov1alpha1.KuratioRunbook
 		if err := r.APIReader.Get(ctx, r.Tenancy.rule(rem.Spec.RunbookRef), &rb); err != nil {
 			return client.IgnoreNotFound(err)
 		}
@@ -1005,7 +1005,7 @@ func countStep(spec *kur8iov1alpha1.Step, s *kur8iov1alpha1.StepStatus, dryRun b
 	metrics.Steps.WithLabelValues(string(spec.Action.Type), string(s.Phase), metrics.Bool(dryRun)).Inc()
 }
 
-func findStep(rb *kur8iov1alpha1.Runbook, name kur8iov1alpha1.RuleName) *kur8iov1alpha1.Step {
+func findStep(rb *kur8iov1alpha1.KuratioRunbook, name kur8iov1alpha1.RuleName) *kur8iov1alpha1.Step {
 	for i := range rb.Spec.Steps {
 		if rb.Spec.Steps[i].Name == name {
 			return &rb.Spec.Steps[i]
@@ -1028,7 +1028,7 @@ func stepsDone(st *kur8iov1alpha1.RemediationStatus) time.Time {
 	return t
 }
 
-func finish(rem *kur8iov1alpha1.Remediation, now time.Time, phase kur8iov1alpha1.RemediationPhase, reason, msg string) {
+func finish(rem *kur8iov1alpha1.KuratioRemediation, now time.Time, phase kur8iov1alpha1.RemediationPhase, reason, msg string) {
 	t := metav1.NewTime(now)
 	rem.Status.Phase = phase
 	rem.Status.CompletionTime = &t
@@ -1081,7 +1081,7 @@ func retryAfter(v safety.Verdict, now time.Time) time.Duration {
 }
 
 // recordPhase counts a phase change and emits an Event for it.
-func (r *RemediationReconciler) recordPhase(before, after *kur8iov1alpha1.Remediation) {
+func (r *RemediationReconciler) recordPhase(before, after *kur8iov1alpha1.KuratioRemediation) {
 	if before.Status.Phase == after.Status.Phase {
 		return
 	}
@@ -1103,10 +1103,10 @@ func (r *RemediationReconciler) recordPhase(before, after *kur8iov1alpha1.Remedi
 // incident's observations requeues its remediation, for verification.
 func (r *RemediationReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&kur8iov1alpha1.Remediation{}).
-		Watches(&kur8iov1alpha1.Incident{}, handler.EnqueueRequestsFromMapFunc(
+		For(&kur8iov1alpha1.KuratioRemediation{}).
+		Watches(&kur8iov1alpha1.KuratioIncident{}, handler.EnqueueRequestsFromMapFunc(
 			func(_ context.Context, o client.Object) []reconcile.Request {
-				inc, ok := o.(*kur8iov1alpha1.Incident)
+				inc, ok := o.(*kur8iov1alpha1.KuratioIncident)
 				if !ok || inc.Status.RemediationRef == "" {
 					return nil
 				}

@@ -6,8 +6,11 @@ other Kubernetes. It is one of the two applications in this repository. The othe
 share the image and the version number. One works without the other, and neither touches the
 objects of the other.
 
-- Everything is in the namespace where it happens: `Policy`, `Incident` and `Remediation`
-  (API group `workloads.kur8io.nlforge.se`).
+- Everything is in the namespace where it happens: `KuratioAppPolicy`, `KuratioAppIncident` and
+  `KuratioAppRemediation` (API group `workloads.kur8io.nlforge.se`). This page says Policy, incident and
+  remediation for short. The rules are `KuratioAppCheck` and `KuratioAppRunbook`.
+- The kinds have short names for the command line: `wlpolicy`, `wlincident`, `wlremediation`, `wlcheck`
+  and `wlrunbook`.
 - Kubernetes RBAC decides who sees and repairs what. The usual roles `view`, `edit` and `admin`
   in a namespace are enough.
 - It runs as one Deployment. No node agent, no plugins, no host network, no special rights on
@@ -55,7 +58,7 @@ An `admin` of the namespace makes the Policy, always with the name `default`:
 
 ```yaml
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Policy
+kind: KuratioAppPolicy
 metadata:
   name: default
   namespace: shop
@@ -79,7 +82,7 @@ namespace can never join.
 
 `enforce` starts after 7 days in `suggest` without a failed or rejected repair (`soakPeriod`).
 The other fields are limits, windows, `paused` and `incidentRetention`: see
-`oc explain policies.workloads.kur8io.nlforge.se.spec`.
+`oc explain kuratioapppolicies.workloads.kur8io.nlforge.se.spec`.
 
 ## Who may do what
 

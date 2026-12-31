@@ -20,7 +20,7 @@
 # Fault test: test/fault/crash_loop_test.go (kind: the scheduler's
 # manifest gets a flag it does not know).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: control-plane-crash-loop
 spec:

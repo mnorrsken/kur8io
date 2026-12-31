@@ -135,7 +135,7 @@ func TestApproveRefuses(t *testing.T) {
 }
 
 func TestApproveErrors(t *testing.T) {
-	gr := schema.GroupResource{Group: "kur8io.nlforge.se", Resource: "remediations"}
+	gr := schema.GroupResource{Group: "kur8io.nlforge.se", Resource: "kuratioremediations"}
 	tests := []struct {
 		err  error
 		want int
@@ -144,7 +144,7 @@ func TestApproveErrors(t *testing.T) {
 		{apierrors.NewUnauthorized("no"), 403},
 		{apierrors.NewNotFound(gr, "x"), 404},
 		{apierrors.NewConflict(gr, "x", errors.New("uid")), 409},
-		{apierrors.NewInvalid(schema.GroupKind{Kind: "Remediation"}, "x", nil), 409},
+		{apierrors.NewInvalid(schema.GroupKind{Kind: "KuratioRemediation"}, "x", nil), 409},
 		{errors.New("connection refused"), 502},
 	}
 	for _, tt := range tests {

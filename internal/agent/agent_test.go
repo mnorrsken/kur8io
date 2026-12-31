@@ -82,7 +82,7 @@ func newClient(t *testing.T, objs ...client.Object) client.Client {
 		t.Fatal(err)
 	}
 	return fake.NewClientBuilder().WithScheme(s).
-		WithStatusSubresource(&kur8iov1alpha1.Incident{}, &kur8iov1alpha1.Remediation{}, &kur8iov1alpha1.NodeCheckReport{}).
+		WithStatusSubresource(&kur8iov1alpha1.KuratioIncident{}, &kur8iov1alpha1.KuratioRemediation{}, &kur8iov1alpha1.KuratioNodeCheckReport{}).
 		WithObjects(objs...).Build()
 }
 
@@ -97,8 +97,8 @@ func openJournal(t *testing.T) (*journal.Journal, string) {
 	return j, dir
 }
 
-func healthCheck(selector *metav1.LabelSelector) kur8iov1alpha1.Check {
-	return kur8iov1alpha1.Check{
+func healthCheck(selector *metav1.LabelSelector) kur8iov1alpha1.KuratioCheck {
+	return kur8iov1alpha1.KuratioCheck{
 		Name: checkName,
 		Spec: kur8iov1alpha1.CheckSpec{
 			Domain: nodeDomain,
@@ -110,8 +110,8 @@ func healthCheck(selector *metav1.LabelSelector) kur8iov1alpha1.Check {
 	}
 }
 
-func pluginCheck(plugin kur8iov1alpha1.PluginName) kur8iov1alpha1.Check {
-	return kur8iov1alpha1.Check{Name: "plugin-" + string(plugin), Spec: kur8iov1alpha1.CheckSpec{Domain: nodeDomain,
+func pluginCheck(plugin kur8iov1alpha1.PluginName) kur8iov1alpha1.KuratioCheck {
+	return kur8iov1alpha1.KuratioCheck{Name: "plugin-" + string(plugin), Spec: kur8iov1alpha1.CheckSpec{Domain: nodeDomain,
 		Source: kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourcePlugin,
 			Plugin: &kur8iov1alpha1.PluginSource{Plugin: plugin, Probe: "AgentHealth"}},
 		FaultWhen: "!result.ok"}}
@@ -125,7 +125,7 @@ func TestApplies(t *testing.T) {
 	invalid.Status.Conditions = []metav1.Condition{{Type: kur8iov1alpha1.ConditionReady, Status: metav1.ConditionFalse}}
 	tests := []struct {
 		name  string
-		check kur8iov1alpha1.Check
+		check kur8iov1alpha1.KuratioCheck
 		node  *corev1.Node
 		want  bool
 	}{
@@ -138,7 +138,7 @@ func TestApplies(t *testing.T) {
 		{"plugin listed in the Policy", pluginCheck("cilium"), node, true},
 		{"plugin the Policy does not list", pluginCheck("flannel"), node, false},
 	}
-	pol := &kur8iov1alpha1.Policy{Name: kur8iov1alpha1.PolicyName,
+	pol := &kur8iov1alpha1.KuratioPolicy{Name: kur8iov1alpha1.PolicyName,
 		Spec: kur8iov1alpha1.PolicySpec{Plugins: []kur8iov1alpha1.PluginPolicy{{Name: "cilium"}}}}
 	for _, tt := range tests {
 		if got := applies(&tt.check, tt.node, pol); got != tt.want {
@@ -184,7 +184,7 @@ func TestRunCheck(t *testing.T) {
 	c := newClient(t)
 	r.SetClient(c)
 	r.RunCheck(ctx, &chk, nil)
-	var list kur8iov1alpha1.IncidentList
+	var list kur8iov1alpha1.KuratioIncidentList
 	if err := c.List(ctx, &list); err != nil || len(list.Items) != 1 {
 		t.Fatalf("incidents = %v, %v", list.Items, err)
 	}
@@ -294,7 +294,7 @@ func TestTickRunsDueChecksOnce(t *testing.T) {
 	st, _ := store.Open(t.TempDir())
 	chk := healthCheck(nil)
 	chk.Spec.Interval = metav1.Duration{Duration: time.Minute}
-	if err := st.SetChecks([]kur8iov1alpha1.Check{chk}); err != nil {
+	if err := st.SetChecks([]kur8iov1alpha1.KuratioCheck{chk}); err != nil {
 		t.Fatal(err)
 	}
 	clk := clocktesting.NewFakePassiveClock(t0)
@@ -392,7 +392,7 @@ func TestExecutor(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
-			rb := &kur8iov1alpha1.Runbook{
+			rb := &kur8iov1alpha1.KuratioRunbook{
 				Name: "restart-k3s", Generation: 1,
 				Spec: kur8iov1alpha1.RunbookSpec{Steps: []kur8iov1alpha1.Step{{Name: stepName,
 					Action: kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRestartSystemdUnit,
@@ -403,7 +403,7 @@ func TestExecutor(t *testing.T) {
 				node = tt.node
 			}
 			start := metav1.NewTime(t0)
-			rem := &kur8iov1alpha1.Remediation{
+			rem := &kur8iov1alpha1.KuratioRemediation{
 				Name: "rem", UID: remUID,
 				Spec: kur8iov1alpha1.RemediationSpec{RunbookRef: rb.Name, RunbookGeneration: 1, NodeName: node,
 					DryRun: tt.dryRun},
@@ -458,7 +458,7 @@ func TestExecutorRestartError(t *testing.T) {
 	x := &Executor{NodeName: nodeName, Ops: &nodeops.Ops{Distro: k3s, Units: units}, Journal: j,
 		Clock: clocktesting.NewFakePassiveClock(t0)}
 	start := metav1.NewTime(t0)
-	rem := &kur8iov1alpha1.Remediation{UID: "u"}
+	rem := &kur8iov1alpha1.KuratioRemediation{UID: "u"}
 	s := &kur8iov1alpha1.StepStatus{Name: stepName, Phase: kur8iov1alpha1.StepRunning, StartTime: &start}
 	spec := &kur8iov1alpha1.Step{Action: kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRestartSystemdUnit,
 		RestartSystemdUnit: &kur8iov1alpha1.RestartSystemdUnitAction{Unit: unitName}}}
@@ -530,28 +530,28 @@ func TestOffline(t *testing.T) {
 	kubeadm, _ := distro.Get(distro.Kubeadm)
 	tests := []struct {
 		name     string
-		change   func(rb *kur8iov1alpha1.Runbook, p *kur8iov1alpha1.Policy, n *corev1.Node)
+		change   func(rb *kur8iov1alpha1.KuratioRunbook, p *kur8iov1alpha1.KuratioPolicy, n *corev1.Node)
 		restarts int
 		noted    string
 	}{
 		{name: "runs the offline runbook", restarts: 1, noted: "ran runbook restart-kubelet without the API"},
-		{name: "not a runbook marked offline", change: func(rb *kur8iov1alpha1.Runbook, _ *kur8iov1alpha1.Policy, _ *corev1.Node) {
+		{name: "not a runbook marked offline", change: func(rb *kur8iov1alpha1.KuratioRunbook, _ *kur8iov1alpha1.KuratioPolicy, _ *corev1.Node) {
 			rb.Spec.Offline = false
 		}, noted: "no offline runbook matches"},
-		{name: "domain in suggest", change: func(_ *kur8iov1alpha1.Runbook, p *kur8iov1alpha1.Policy, _ *corev1.Node) {
+		{name: "domain in suggest", change: func(_ *kur8iov1alpha1.KuratioRunbook, p *kur8iov1alpha1.KuratioPolicy, _ *corev1.Node) {
 			p.Spec.Domains[0].Mode = kur8iov1alpha1.ModeSuggest
 		}, noted: "held: AwaitingApproval"},
-		{name: "domain still soaking", change: func(_ *kur8iov1alpha1.Runbook, p *kur8iov1alpha1.Policy, _ *corev1.Node) {
+		{name: "domain still soaking", change: func(_ *kur8iov1alpha1.KuratioRunbook, p *kur8iov1alpha1.KuratioPolicy, _ *corev1.Node) {
 			p.Spec.SoakPeriod = nil
 		}, noted: "held: AwaitingApproval"},
-		{name: "control-plane node: acts on its own node", change: func(_ *kur8iov1alpha1.Runbook, _ *kur8iov1alpha1.Policy,
+		{name: "control-plane node: acts on its own node", change: func(_ *kur8iov1alpha1.KuratioRunbook, _ *kur8iov1alpha1.KuratioPolicy,
 			n *corev1.Node) {
 			n.Labels = map[string]string{"node-role.kubernetes.io/control-plane": ""}
 		}, restarts: 1, noted: "ran runbook restart-kubelet without the API"},
-		{name: "only a last resort matches", change: func(rb *kur8iov1alpha1.Runbook, _ *kur8iov1alpha1.Policy, _ *corev1.Node) {
+		{name: "only a last resort matches", change: func(rb *kur8iov1alpha1.KuratioRunbook, _ *kur8iov1alpha1.KuratioPolicy, _ *corev1.Node) {
 			rb.Spec.LastResort = true
 		}, noted: "only a last-resort runbook matches"},
-		{name: "paused node", change: func(_ *kur8iov1alpha1.Runbook, _ *kur8iov1alpha1.Policy, n *corev1.Node) {
+		{name: "paused node", change: func(_ *kur8iov1alpha1.KuratioRunbook, _ *kur8iov1alpha1.KuratioPolicy, n *corev1.Node) {
 			n.Annotations = map[string]string{"kur8io.nlforge.se/pause": "true"}
 		}, noted: "held: Paused"},
 	}
@@ -566,7 +566,7 @@ func TestOffline(t *testing.T) {
 			if tt.change != nil {
 				tt.change(&rb, pol, node)
 			}
-			if err := errors.Join(st.SetRunbooks([]kur8iov1alpha1.Runbook{rb}), st.SetPolicy(pol), st.SetNode(node)); err != nil {
+			if err := errors.Join(st.SetRunbooks([]kur8iov1alpha1.KuratioRunbook{rb}), st.SetPolicy(pol), st.SetNode(node)); err != nil {
 				t.Fatal(err)
 			}
 			units := &fakeUnits{state: loadedUnit}
@@ -710,7 +710,7 @@ func TestOfflineSameAction(t *testing.T) {
 				second.Spec.Steps[0].Action.RestartSystemdUnit = &kur8iov1alpha1.RestartSystemdUnitAction{Unit: "containerd.service"}
 				want = 2
 			}
-			if err := errors.Join(st.SetRunbooks([]kur8iov1alpha1.Runbook{offlineRunbook(), second}), st.SetPolicy(enforcePolicy()),
+			if err := errors.Join(st.SetRunbooks([]kur8iov1alpha1.KuratioRunbook{offlineRunbook(), second}), st.SetPolicy(enforcePolicy()),
 				st.SetNode(&corev1.Node{Name: nodeName})); err != nil {
 				t.Fatal(err)
 			}
@@ -773,7 +773,7 @@ func TestOfflineAPIUnanswered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := errors.Join(st.SetRunbooks([]kur8iov1alpha1.Runbook{offlineRunbook()}), st.SetPolicy(enforcePolicy()),
+	if err := errors.Join(st.SetRunbooks([]kur8iov1alpha1.KuratioRunbook{offlineRunbook()}), st.SetPolicy(enforcePolicy()),
 		st.SetNode(&corev1.Node{Name: nodeName})); err != nil {
 		t.Fatal(err)
 	}
@@ -807,8 +807,8 @@ func TestOfflineAPIUnanswered(t *testing.T) {
 }
 
 // offlineRunbook restarts the kubelet and may run without the API.
-func offlineRunbook() kur8iov1alpha1.Runbook {
-	return kur8iov1alpha1.Runbook{Name: "restart-kubelet", Spec: kur8iov1alpha1.RunbookSpec{
+func offlineRunbook() kur8iov1alpha1.KuratioRunbook {
+	return kur8iov1alpha1.KuratioRunbook{Name: "restart-kubelet", Spec: kur8iov1alpha1.RunbookSpec{
 		Domain:    nodeDomain,
 		Diagnosis: kur8iov1alpha1.Diagnosis{Name: "kubelet-down", Checks: []string{checkName}},
 		Risk:      kur8iov1alpha1.RiskLow,
@@ -826,7 +826,7 @@ var loadedUnit = systemd.State{LoadState: "loaded", ActiveState: "active", SubSt
 const rebootName = "reboot"
 
 // rebootRunbook is a last resort after offlineRunbook.
-func rebootRunbook() kur8iov1alpha1.Runbook {
+func rebootRunbook() kur8iov1alpha1.KuratioRunbook {
 	rb := offlineRunbook()
 	rb.Name, rb.Spec.Risk, rb.Spec.LastResort = rebootName, kur8iov1alpha1.RiskHigh, true
 	rb.Spec.Steps = []kur8iov1alpha1.Step{{Name: rebootName, Action: kur8iov1alpha1.Action{
@@ -836,8 +836,8 @@ func rebootRunbook() kur8iov1alpha1.Runbook {
 }
 
 // enforcePolicy puts the node domain in enforce, with no soak.
-func enforcePolicy() *kur8iov1alpha1.Policy {
-	return &kur8iov1alpha1.Policy{Name: kur8iov1alpha1.PolicyName, Spec: kur8iov1alpha1.PolicySpec{
+func enforcePolicy() *kur8iov1alpha1.KuratioPolicy {
+	return &kur8iov1alpha1.KuratioPolicy{Name: kur8iov1alpha1.PolicyName, Spec: kur8iov1alpha1.PolicySpec{
 		Domains:    []kur8iov1alpha1.DomainPolicy{{Name: nodeDomain, Mode: kur8iov1alpha1.ModeEnforce}},
 		SoakPeriod: &metav1.Duration{}}}
 }
@@ -864,7 +864,7 @@ func TestOfflineLastResort(t *testing.T) {
 			// The first choice runs in enforce; suggest is set before the
 			// last resort is due.
 			pol := enforcePolicy()
-			if err := errors.Join(st.SetRunbooks([]kur8iov1alpha1.Runbook{rebootRunbook(), offlineRunbook()}), st.SetPolicy(pol),
+			if err := errors.Join(st.SetRunbooks([]kur8iov1alpha1.KuratioRunbook{rebootRunbook(), offlineRunbook()}), st.SetPolicy(pol),
 				st.SetNode(&corev1.Node{Name: nodeName})); err != nil {
 				t.Fatal(err)
 			}
@@ -1002,7 +1002,7 @@ func TestRunPluginCheck(t *testing.T) {
 		Plugins: reg}
 	c := newClient(t)
 	r.SetClient(c)
-	chk := kur8iov1alpha1.Check{Name: "plugin-check", Spec: kur8iov1alpha1.CheckSpec{Domain: nodeDomain,
+	chk := kur8iov1alpha1.KuratioCheck{Name: "plugin-check", Spec: kur8iov1alpha1.CheckSpec{Domain: nodeDomain,
 		Source: kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourcePlugin,
 			Plugin: &kur8iov1alpha1.PluginSource{Plugin: pluginCNI, Probe: "Health"}},
 		Variables: []kur8iov1alpha1.CheckVariable{{Name: "why", Expression: "result.error"}},
@@ -1010,11 +1010,11 @@ func TestRunPluginCheck(t *testing.T) {
 		Evidence:  []kur8iov1alpha1.EvidenceRule{{Name: "error", Expression: "variables.why"}}}}
 
 	// not listed in the Policy: an error, no incident
-	if err := st.SetPolicy(&kur8iov1alpha1.Policy{Name: kur8iov1alpha1.PolicyName}); err != nil {
+	if err := st.SetPolicy(&kur8iov1alpha1.KuratioPolicy{Name: kur8iov1alpha1.PolicyName}); err != nil {
 		t.Fatal(err)
 	}
 	r.RunCheck(ctx, &chk, nil)
-	var list kur8iov1alpha1.IncidentList
+	var list kur8iov1alpha1.KuratioIncidentList
 	if err := c.List(ctx, &list); err != nil || len(list.Items) != 0 {
 		t.Fatalf("incidents = %v, %v", list.Items, err)
 	}
@@ -1023,7 +1023,7 @@ func TestRunPluginCheck(t *testing.T) {
 	}
 
 	// listed: the plugin's fault is an incident on this node
-	if err := st.SetPolicy(&kur8iov1alpha1.Policy{Name: kur8iov1alpha1.PolicyName, Spec: kur8iov1alpha1.PolicySpec{
+	if err := st.SetPolicy(&kur8iov1alpha1.KuratioPolicy{Name: kur8iov1alpha1.PolicyName, Spec: kur8iov1alpha1.PolicySpec{
 		Plugins: []kur8iov1alpha1.PluginPolicy{{Name: pluginCNI}}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -1078,7 +1078,7 @@ func TestUnanswered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetPolicy(&kur8iov1alpha1.Policy{Name: kur8iov1alpha1.PolicyName, Spec: kur8iov1alpha1.PolicySpec{
+	if err := st.SetPolicy(&kur8iov1alpha1.KuratioPolicy{Name: kur8iov1alpha1.PolicyName, Spec: kur8iov1alpha1.PolicySpec{
 		Plugins: []kur8iov1alpha1.PluginPolicy{{Name: pluginCNI}, {Name: "gone"}}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -1090,11 +1090,11 @@ func TestUnanswered(t *testing.T) {
 	r.Env.Unanswered = r.Unanswered
 	c := newClient(t)
 	r.SetClient(c)
-	units := kur8iov1alpha1.Check{Name: "units", Spec: kur8iov1alpha1.CheckSpec{Domain: nodeDomain,
+	units := kur8iov1alpha1.KuratioCheck{Name: "units", Spec: kur8iov1alpha1.CheckSpec{Domain: nodeDomain,
 		Source: kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourcePlugin,
 			Plugin: &kur8iov1alpha1.PluginSource{Plugin: pluginCNI, Probe: "Units"}},
 		FaultWhen: "!result.up"}}
-	run := func(chk *kur8iov1alpha1.Check, after time.Duration) {
+	run := func(chk *kur8iov1alpha1.KuratioCheck, after time.Duration) {
 		clk.SetTime(t0.Add(after))
 		r.RunCheck(ctx, chk, nil)
 	}
@@ -1104,7 +1104,7 @@ func TestUnanswered(t *testing.T) {
 	// present are the incidents' targets, those without the fault with a -.
 	present := func() string {
 		t.Helper()
-		var list kur8iov1alpha1.IncidentList
+		var list kur8iov1alpha1.KuratioIncidentList
 		if err := c.List(ctx, &list); err != nil {
 			t.Fatal(err)
 		}

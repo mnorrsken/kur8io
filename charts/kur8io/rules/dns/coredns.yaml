@@ -15,7 +15,7 @@
 # Fault test: test/fault/coredns_test.go (kind and the k3s lab: the pod's
 # readiness port is blocked inside its network namespace).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: dns-coredns-not-ready
 spec:
@@ -53,7 +53,7 @@ spec:
       expression: "has(object.status.conditions) ? object.status.conditions.filter(c, c.type == 'Ready').map(c, has(c.message) ? c.message : '').join('; ') : ''"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: dns-restart-coredns-pod
 spec:

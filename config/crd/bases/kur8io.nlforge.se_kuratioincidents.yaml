@@ -4,14 +4,14 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.22.0
-  name: incidents.kur8io.nlforge.se
+  name: kuratioincidents.kur8io.nlforge.se
 spec:
   group: kur8io.nlforge.se
   names:
-    kind: Incident
-    listKind: IncidentList
-    plural: incidents
-    singular: incident
+    kind: KuratioIncident
+    listKind: KuratioIncidentList
+    plural: kuratioincidents
+    singular: kuratioincident
   scope: Cluster
   versions:
   - additionalPrinterColumns:
@@ -49,8 +49,8 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: 'Incident is one detected fault: evidence, diagnosis and state
-          history.'
+        description: 'KuratioIncident is one detected fault: evidence, diagnosis and
+          state history.'
         properties:
           apiVersion:
             description: |-

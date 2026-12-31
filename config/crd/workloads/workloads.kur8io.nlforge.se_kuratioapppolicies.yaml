@@ -4,16 +4,16 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.22.0
-  name: policies.workloads.kur8io.nlforge.se
+  name: kuratioapppolicies.workloads.kur8io.nlforge.se
 spec:
   group: workloads.kur8io.nlforge.se
   names:
-    kind: Policy
-    listKind: PolicyList
-    plural: policies
+    kind: KuratioAppPolicy
+    listKind: KuratioAppPolicyList
+    plural: kuratioapppolicies
     shortNames:
     - wlpolicy
-    singular: policy
+    singular: kuratioapppolicy
   scope: Namespaced
   versions:
   - additionalPrinterColumns:

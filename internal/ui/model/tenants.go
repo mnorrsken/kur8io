@@ -63,24 +63,24 @@ func BuildTenants(src Source, own string) *Tenants {
 	now := clock(src)
 	shared := byNamespace[own]
 	rules := EmptySnapshot("")
-	rules.now, rules.Checks, rules.Runbooks = now, load[kv1.Check](shared, Checks), load[kv1.Runbook](shared, Runbooks)
-	var platform *kv1.Policy
-	if p, ok := load[kv1.Policy](shared, Policies)[workloadsv1alpha1.PlatformPolicyName]; ok {
+	rules.now, rules.Checks, rules.Runbooks = now, load[kv1.KuratioCheck](shared, Checks), load[kv1.KuratioRunbook](shared, Runbooks)
+	var platform *kv1.KuratioPolicy
+	if p, ok := load[kv1.KuratioPolicy](shared, Policies)[workloadsv1alpha1.PlatformPolicyName]; ok {
 		platform = &p.Typed
 	}
 
 	t := &Tenants{Rules: rules, Teams: map[string]*Snapshot{}}
 	for ns, objs := range byNamespace {
-		policies := load[kv1.Policy](objs, Policies)
+		policies := load[kv1.KuratioPolicy](objs, Policies)
 		team, ok := policies[workloadsv1alpha1.TeamPolicyName]
 		if !ok || !tenancy.Joined(&team.Typed, own) {
 			continue
 		}
 		s := EmptySnapshot(ns)
 		s.now, s.Checks, s.Runbooks = now, rules.Checks, rules.Runbooks
-		s.Incidents, s.Remediations = load[kv1.Incident](objs, Incidents), load[kv1.Remediation](objs, Remediations)
+		s.Incidents, s.Remediations = load[kv1.KuratioIncident](objs, Incidents), load[kv1.KuratioRemediation](objs, Remediations)
 		s.Policies = policies
-		s.policy = &Object[kv1.Policy]{Raw: team.Raw, Typed: *tenancy.Effective(platform, &team.Typed)}
+		s.policy = &Object[kv1.KuratioPolicy]{Raw: team.Raw, Typed: *tenancy.Effective(platform, &team.Typed)}
 		t.Teams[ns] = s
 	}
 	return t
@@ -251,7 +251,7 @@ func JoinOverviews(rules *Snapshot, teams []*Snapshot) *Overview {
 
 // JoinCheck builds the row of a shared check for several namespaces. The mode is
 // empty when it differs.
-func JoinCheck(rules *Snapshot, teams []*Snapshot, o *Object[kv1.Check]) CheckRow {
+func JoinCheck(rules *Snapshot, teams []*Snapshot, o *Object[kv1.KuratioCheck]) CheckRow {
 	r := rules.CheckRow(o)
 	var modes []string
 	for _, s := range teams {
@@ -269,7 +269,7 @@ const NextVaries = "Varies"
 
 // JoinRunbook builds the row of a shared runbook for several namespaces. The mode
 // is empty, and Next is NextVaries, when they differ.
-func JoinRunbook(rules *Snapshot, teams []*Snapshot, o *Object[kv1.Runbook]) RunbookRow {
+func JoinRunbook(rules *Snapshot, teams []*Snapshot, o *Object[kv1.KuratioRunbook]) RunbookRow {
 	r := rules.RunbookRow(o)
 	var modes []string
 	varies := Next{Next: NextVaries, Message: "it depends on the Policy of each namespace", Risk: r.Risk}
@@ -298,7 +298,7 @@ type RuleInNamespace struct {
 
 // RuleInNamespaces says for several namespaces what a rule of this domain does
 // there. rb is nil for a check.
-func RuleInNamespaces(teams []*Snapshot, domain string, rb *kv1.Runbook) []RuleInNamespace {
+func RuleInNamespaces(teams []*Snapshot, domain string, rb *kv1.KuratioRunbook) []RuleInNamespace {
 	out := []RuleInNamespace{}
 	for _, s := range teams {
 		r := RuleInNamespace{Namespace: s.Namespace, Paused: s.Paused()}

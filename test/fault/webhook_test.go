@@ -234,7 +234,7 @@ func TestWebhookFailingClosed(t *testing.T) {
 
 	frozen := freezeServer(ctx, t)
 	stopped := time.Now()
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident {
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident {
 		return incidentForTarget(ctx, webhookCheck, serverName)
 	}, stopped, 10*time.Minute)
 	if rem.Spec.RunbookRef != "api-machinery-restart-webhook-pods" {
@@ -288,7 +288,7 @@ func TestAPIServiceUnavailable(t *testing.T) {
 
 	frozen := freezeServer(ctx, t)
 	stopped := time.Now()
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident {
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident {
 		return incidentForTarget(ctx, "api-machinery-apiservice-unavailable", apiServiceName)
 	}, stopped, 10*time.Minute)
 	if rem.Spec.RunbookRef != "api-machinery-restart-apiservice-pods" {

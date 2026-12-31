@@ -84,8 +84,8 @@ var _ = Describe("Check Controller", func() {
 		Expect(err).NotTo(HaveOccurred())
 		return res
 	}
-	getCheck := func(name string) *kur8iov1alpha1.Check {
-		var c kur8iov1alpha1.Check
+	getCheck := func(name string) *kur8iov1alpha1.KuratioCheck {
+		var c kur8iov1alpha1.KuratioCheck
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, &c)).To(Succeed())
 		return &c
 	}
@@ -140,7 +140,7 @@ var _ = Describe("Check Controller", func() {
 		Expect(k8sClient.Create(ctx, bad)).To(Succeed())
 		Expect(k8sClient.Create(ctx, good)).To(Succeed())
 
-		c := &kur8iov1alpha1.Check{
+		c := &kur8iov1alpha1.KuratioCheck{
 			Name: "configmap-state",
 			Spec: kur8iov1alpha1.CheckSpec{
 				Domain: testDomain,
@@ -164,7 +164,7 @@ var _ = Describe("Check Controller", func() {
 		Expect(got.Status.LastResult).To(Equal(kur8iov1alpha1.CheckFault))
 		Expect(got.Status.LastRunTime.Time).To(BeTemporally("==", clk.Now()))
 
-		var list kur8iov1alpha1.IncidentList
+		var list kur8iov1alpha1.KuratioIncidentList
 		Eventually(func() int {
 			Expect(k8sClient.List(ctx, &list, client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
 			return len(list.Items)
@@ -236,7 +236,7 @@ var _ = Describe("Check Controller", func() {
 				"lookups": []any{map[string]any{"answered": answered}}}
 		}
 
-		c := &kur8iov1alpha1.Check{
+		c := &kur8iov1alpha1.KuratioCheck{
 			Name: "coredns-answers",
 			Spec: kur8iov1alpha1.CheckSpec{
 				Domain: testDomain,
@@ -262,7 +262,7 @@ var _ = Describe("Check Controller", func() {
 		Expect(getCheck(c.Name).Status.LastResult).To(Equal(kur8iov1alpha1.CheckFault))
 		Expect(probed).To(ConsistOf("10.0.0.1:53", "10.0.0.2:53"))
 
-		var list kur8iov1alpha1.IncidentList
+		var list kur8iov1alpha1.KuratioIncidentList
 		Eventually(func() int {
 			Expect(k8sClient.List(ctx, &list, client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
 			return len(list.Items)
@@ -299,7 +299,7 @@ var _ = Describe("Check Controller", func() {
 		Expect(k8sClient.Create(ctx, &coordinationv1.Lease{Name: "kube-controller-manager", Namespace: ns.Name,
 			Spec: coordinationv1.LeaseSpec{HolderIdentity: &holder, RenewTime: &fresh}})).To(Succeed())
 
-		c := &kur8iov1alpha1.Check{
+		c := &kur8iov1alpha1.KuratioCheck{
 			Name: "lease-stale",
 			Spec: kur8iov1alpha1.CheckSpec{
 				Domain: testDomain,
@@ -316,7 +316,7 @@ var _ = Describe("Check Controller", func() {
 
 		reconcileCheck(c.Name)
 		Expect(getCheck(c.Name).Status.LastResult).To(Equal(kur8iov1alpha1.CheckFault))
-		var list kur8iov1alpha1.IncidentList
+		var list kur8iov1alpha1.KuratioIncidentList
 		Eventually(func() int {
 			Expect(k8sClient.List(ctx, &list, client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
 			return len(list.Items)
@@ -342,7 +342,7 @@ var _ = Describe("Check Controller", func() {
 		event("web-1.b", "web-1", time.Minute)
 		event("web-2.a", "web-2", 20*time.Minute)
 
-		c := &kur8iov1alpha1.Check{
+		c := &kur8iov1alpha1.KuratioCheck{
 			Name: "sandbox-events",
 			Spec: kur8iov1alpha1.CheckSpec{
 				Domain: testDomain,
@@ -359,7 +359,7 @@ var _ = Describe("Check Controller", func() {
 
 		reconcileCheck(c.Name)
 		Expect(getCheck(c.Name).Status.LastResult).To(Equal(kur8iov1alpha1.CheckFault))
-		var list kur8iov1alpha1.IncidentList
+		var list kur8iov1alpha1.KuratioIncidentList
 		Eventually(func() int {
 			Expect(k8sClient.List(ctx, &list, client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
 			return len(list.Items)
@@ -394,7 +394,7 @@ var _ = Describe("Check Controller", func() {
 		event("db-1.a", "db-1", "old-uid")
 		event("db-2.a", "db-2", "gone-uid")
 
-		c := &kur8iov1alpha1.Check{
+		c := &kur8iov1alpha1.KuratioCheck{
 			Name: "involved-events",
 			Spec: kur8iov1alpha1.CheckSpec{
 				Domain: testDomain,
@@ -412,7 +412,7 @@ var _ = Describe("Check Controller", func() {
 
 		reconcileCheck(c.Name)
 		Expect(getCheck(c.Name).Status.LastResult).To(Equal(kur8iov1alpha1.CheckFault))
-		var list kur8iov1alpha1.IncidentList
+		var list kur8iov1alpha1.KuratioIncidentList
 		Eventually(func() int {
 			Expect(k8sClient.List(ctx, &list, client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
 			return len(list.Items)
@@ -423,7 +423,7 @@ var _ = Describe("Check Controller", func() {
 	})
 
 	It("says whether a node agent found a check's plugin probe", func() {
-		c := &kur8iov1alpha1.Check{
+		c := &kur8iov1alpha1.KuratioCheck{
 			Name: "plugin-probe",
 			Spec: kur8iov1alpha1.CheckSpec{
 				Domain: testDomain,
@@ -439,7 +439,7 @@ var _ = Describe("Check Controller", func() {
 			return meta.FindStatusCondition(getCheck(c.Name).Status.Conditions, kur8iov1alpha1.ConditionPlugins)
 		}
 
-		pol := &kur8iov1alpha1.Policy{Name: kur8iov1alpha1.PolicyName}
+		pol := &kur8iov1alpha1.KuratioPolicy{Name: kur8iov1alpha1.PolicyName}
 		Expect(k8sClient.Create(ctx, pol)).To(Succeed())
 		DeferCleanup(k8sClient.Delete, ctx, pol)
 		cond := pluginsCond()
@@ -467,7 +467,7 @@ var _ = Describe("Check Controller", func() {
 				Data: map[string]string{stateKey: cm.state}})).To(Succeed())
 		}
 		target := kur8iov1alpha1.Target{Kind: "Lease", Namespace: ns.Name, Name: "owner"}
-		c := &kur8iov1alpha1.Check{
+		c := &kur8iov1alpha1.KuratioCheck{
 			Name: "configmaps-aggregate",
 			Spec: kur8iov1alpha1.CheckSpec{
 				Domain: testDomain,
@@ -489,7 +489,7 @@ var _ = Describe("Check Controller", func() {
 		got := getCheck(c.Name)
 		Expect(ready(got.Status.Conditions).Status).To(Equal(metav1.ConditionTrue))
 		Expect(got.Status.LastResult).To(Equal(kur8iov1alpha1.CheckFault))
-		var list kur8iov1alpha1.IncidentList
+		var list kur8iov1alpha1.KuratioIncidentList
 		Eventually(func() int {
 			Expect(k8sClient.List(ctx, &list, client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
 			return len(list.Items)
@@ -523,7 +523,7 @@ var _ = Describe("Check Controller", func() {
 			Expect(k8sClient.Create(ctx, &corev1.ConfigMap{Name: name, Namespace: ns.Name,
 				Data: map[string]string{stateKey: state}})).To(Succeed())
 		}
-		c := &kur8iov1alpha1.Check{
+		c := &kur8iov1alpha1.KuratioCheck{
 			Name: "with-variables",
 			Spec: kur8iov1alpha1.CheckSpec{
 				Domain: testDomain,
@@ -541,12 +541,12 @@ var _ = Describe("Check Controller", func() {
 		Expect(k8sClient.Create(ctx, c)).To(Succeed())
 		DeferCleanup(k8sClient.Delete, ctx, c)
 		DeferCleanup(func() {
-			Expect(k8sClient.DeleteAllOf(ctx, &kur8iov1alpha1.Incident{},
+			Expect(k8sClient.DeleteAllOf(ctx, &kur8iov1alpha1.KuratioIncident{},
 				client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
 		})
 		reconcileCheck(c.Name)
 		Expect(getCheck(c.Name).Status.LastResult).To(Equal(kur8iov1alpha1.CheckFault))
-		var list kur8iov1alpha1.IncidentList
+		var list kur8iov1alpha1.KuratioIncidentList
 		Eventually(func() map[string]string {
 			Expect(k8sClient.List(ctx, &list, client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
 			got := map[string]string{}
@@ -586,7 +586,7 @@ var _ = Describe("Check Controller", func() {
 		}
 		agg := &kur8iov1alpha1.AggregateTarget{APIVersion: "v1", Kind: "Namespace", Name: ns.Name,
 			Where: "object.metadata.name != 'b' && now > timestamp('2020-01-01T00:00:00Z')"}
-		c := &kur8iov1alpha1.Check{
+		c := &kur8iov1alpha1.KuratioCheck{
 			Name: "aggregate-where",
 			Spec: kur8iov1alpha1.CheckSpec{
 				Domain: testDomain,
@@ -599,7 +599,7 @@ var _ = Describe("Check Controller", func() {
 		Expect(k8sClient.Create(ctx, c)).To(Succeed())
 		DeferCleanup(k8sClient.Delete, ctx, c)
 		DeferCleanup(func() {
-			Expect(k8sClient.DeleteAllOf(ctx, &kur8iov1alpha1.Incident{},
+			Expect(k8sClient.DeleteAllOf(ctx, &kur8iov1alpha1.KuratioIncident{},
 				client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
 		})
 		reconcileCheck(c.Name)
@@ -622,7 +622,7 @@ var _ = Describe("Check Controller", func() {
 	})
 
 	It("reports a field selector that does not parse, and object in an aggregate", func() {
-		c := &kur8iov1alpha1.Check{
+		c := &kur8iov1alpha1.KuratioCheck{
 			Name: "bad-aggregate",
 			Spec: kur8iov1alpha1.CheckSpec{
 				Domain: testDomain,
@@ -644,7 +644,7 @@ var _ = Describe("Check Controller", func() {
 	})
 
 	It("reports a nodeName expression that does not compile", func() {
-		c := &kur8iov1alpha1.Check{
+		c := &kur8iov1alpha1.KuratioCheck{
 			Name: "bad-node-name",
 			Spec: kur8iov1alpha1.CheckSpec{
 				Domain: testDomain,
@@ -668,7 +668,7 @@ var _ = Describe("Check Controller", func() {
 		Expect(k8sClient.Create(ctx, &corev1.ConfigMap{
 			Name: "no-data", Namespace: ns.Name})).To(Succeed())
 
-		c := &kur8iov1alpha1.Check{
+		c := &kur8iov1alpha1.KuratioCheck{
 			Name: "missing-field",
 			Spec: kur8iov1alpha1.CheckSpec{
 				Domain: testDomain,
@@ -685,7 +685,7 @@ var _ = Describe("Check Controller", func() {
 		reconcileCheck(c.Name)
 		Expect(getCheck(c.Name).Status.LastResult).To(Equal(kur8iov1alpha1.CheckError))
 		Expect(testutil.ToFloat64(metrics.CheckEvaluationErrors.WithLabelValues(c.Name))).To(Equal(1.0))
-		var list kur8iov1alpha1.IncidentList
+		var list kur8iov1alpha1.KuratioIncidentList
 		Expect(k8sClient.List(ctx, &list, client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
 		Expect(list.Items).To(BeEmpty())
 	})

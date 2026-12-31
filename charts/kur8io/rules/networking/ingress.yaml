@@ -18,7 +18,7 @@
 # cert-manager, make test-fault-networking) and openshift_test.go (OKD lab,
 # make test-fault-okd).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-ingress-controller-not-ready
 spec:
@@ -51,7 +51,7 @@ spec:
       expression: object.status.containerStatuses.map(c, c.restartCount).sum()
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: networking-restart-ingress-controller
 spec:
@@ -73,7 +73,7 @@ spec:
   cooldown: 30m
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-openshift-router-not-ready
 spec:
@@ -107,7 +107,7 @@ spec:
       expression: object.status.containerStatuses.map(c, c.restartCount).sum()
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-openshift-route-not-admitted
 spec:
@@ -138,7 +138,7 @@ spec:
         .filter(s, s != '').join('; ')
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-gateway-not-programmed
 spec:
@@ -178,7 +178,7 @@ spec:
         .map(c, l.name + ' ' + c.type + ' ' + c.reason + ': ' + c.message).join('; ')).filter(s, s != '').join('; ') : ''
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-route-not-programmed
 spec:
@@ -207,7 +207,7 @@ spec:
         .join('; ') : '').filter(s, s != '').join('; ')
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-certificate-not-renewed
 spec:

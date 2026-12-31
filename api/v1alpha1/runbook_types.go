@@ -568,9 +568,9 @@ type RunbookStatus struct {
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// Runbook maps a diagnosis to ordered actions with preconditions, risk level,
+// KuratioRunbook maps a diagnosis to ordered actions with preconditions, risk level,
 // verification and cooldown.
-type Runbook struct {
+type KuratioRunbook struct {
 	metav1.TypeMeta `json:",inline"`
 
 	// metadata is a standard object metadata
@@ -588,16 +588,16 @@ type Runbook struct {
 
 // +kubebuilder:object:root=true
 
-// RunbookList contains a list of Runbook
-type RunbookList struct {
+// KuratioRunbookList contains a list of KuratioRunbook
+type KuratioRunbookList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitzero"`
-	Items           []Runbook `json:"items"`
+	Items           []KuratioRunbook `json:"items"`
 }
 
 func init() {
 	SchemeBuilder.Register(func(s *runtime.Scheme) error {
-		s.AddKnownTypes(SchemeGroupVersion, &Runbook{}, &RunbookList{})
+		s.AddKnownTypes(SchemeGroupVersion, &KuratioRunbook{}, &KuratioRunbookList{})
 		return nil
 	})
 }

@@ -54,22 +54,22 @@ var _ = Describe("Incidents with the same repair", func() {
 			Engine: newEngine(), Clock: clk}
 	})
 
-	reconcileIncident := func(inc *kur8iov1alpha1.Incident) time.Duration {
+	reconcileIncident := func(inc *kur8iov1alpha1.KuratioIncident) time.Duration {
 		GinkgoHelper()
 		res, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(inc)})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(inc), inc)).To(Succeed())
 		return res.RequeueAfter
 	}
-	reconcileRem := func(rem *kur8iov1alpha1.Remediation) {
+	reconcileRem := func(rem *kur8iov1alpha1.KuratioRemediation) {
 		GinkgoHelper()
 		_, err := rr.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(rem)})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rem), rem)).To(Succeed())
 	}
-	remediationOf := func(inc *kur8iov1alpha1.Incident) *kur8iov1alpha1.Remediation {
+	remediationOf := func(inc *kur8iov1alpha1.KuratioIncident) *kur8iov1alpha1.KuratioRemediation {
 		GinkgoHelper()
-		var rem kur8iov1alpha1.Remediation
+		var rem kur8iov1alpha1.KuratioRemediation
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: inc.Status.RemediationRef}, &rem)).To(Succeed())
 		DeferCleanup(func() { _ = k8sClient.Delete(ctx, &rem) })
 		return &rem
@@ -81,11 +81,11 @@ var _ = Describe("Incidents with the same repair", func() {
 		p.Spec.Domains = []kur8iov1alpha1.DomainPolicy{{Name: testDomain, Mode: first}, {Name: secondDomain, Mode: second}}
 		create(ctx, p)
 	}
-	inSecondDomain := func(rb *kur8iov1alpha1.Runbook) { rb.Spec.Domain = secondDomain }
-	runbooks := func(change func(rb *kur8iov1alpha1.Runbook)) {
+	inSecondDomain := func(rb *kur8iov1alpha1.KuratioRunbook) { rb.Spec.Domain = secondDomain }
+	runbooks := func(change func(rb *kur8iov1alpha1.KuratioRunbook)) {
 		GinkgoHelper()
 		readyRunbook(ctx, firstRb, firstCheck, nil)
-		readyRunbook(ctx, secondRb, secondCheck, func(rb *kur8iov1alpha1.Runbook) {
+		readyRunbook(ctx, secondRb, secondCheck, func(rb *kur8iov1alpha1.KuratioRunbook) {
 			inSecondDomain(rb)
 			// Neither makes it another repair.
 			rb.Spec.Risk = kur8iov1alpha1.RiskHigh
@@ -96,13 +96,13 @@ var _ = Describe("Incidents with the same repair", func() {
 			}
 		})
 	}
-	first := func() *kur8iov1alpha1.Incident {
+	first := func() *kur8iov1alpha1.KuratioIncident {
 		GinkgoHelper()
 		inc := faultyIncident(ctx, "join-first", firstCheck, testT0)
 		reconcileIncident(inc)
 		return inc
 	}
-	second := func(change func(inc *kur8iov1alpha1.Incident)) *kur8iov1alpha1.Incident {
+	second := func(change func(inc *kur8iov1alpha1.KuratioIncident)) *kur8iov1alpha1.KuratioIncident {
 		GinkgoHelper()
 		inc := faultyIncidentIn(ctx, secondDomain, "join-second", secondCheck, testT0)
 		if change != nil {
@@ -113,7 +113,7 @@ var _ = Describe("Incidents with the same repair", func() {
 		return inc
 	}
 	// end puts the remediation in a phase, its step done at.
-	end := func(rem *kur8iov1alpha1.Remediation, phase kur8iov1alpha1.RemediationPhase, step kur8iov1alpha1.StepPhase, at time.Time) {
+	end := func(rem *kur8iov1alpha1.KuratioRemediation, phase kur8iov1alpha1.RemediationPhase, step kur8iov1alpha1.StepPhase, at time.Time) {
 		GinkgoHelper()
 		t := metav1.NewTime(at)
 		rem.Status.Phase, rem.Status.StartTime = phase, &t
@@ -126,7 +126,7 @@ var _ = Describe("Incidents with the same repair", func() {
 	// noRemediationLeft: specs share the target, so one left over would be joined.
 	noRemediationLeft := func() {
 		GinkgoHelper()
-		var list kur8iov1alpha1.RemediationList
+		var list kur8iov1alpha1.KuratioRemediationList
 		Expect(k8sClient.List(ctx, &list)).To(Succeed())
 		Expect(list.Items).To(BeEmpty())
 	}
@@ -140,7 +140,7 @@ var _ = Describe("Incidents with the same repair", func() {
 		b := second(nil)
 		Expect(b.Status.RemediationRef).To(Equal(rem.Name))
 		Expect(b.Status.Diagnosis.RunbookRef).To(Equal(secondRb), "it keeps its own diagnosis")
-		var list kur8iov1alpha1.RemediationList
+		var list kur8iov1alpha1.KuratioRemediationList
 		Expect(k8sClient.List(ctx, &list)).To(Succeed())
 		Expect(list.Items).To(HaveLen(1))
 
@@ -235,7 +235,7 @@ var _ = Describe("Incidents with the same repair", func() {
 	It("goes on to its own last resort when the shared repair fails", func() {
 		policy(kur8iov1alpha1.ModeSuggest, kur8iov1alpha1.ModeSuggest)
 		runbooks(nil)
-		readyRunbook(ctx, "join-rb-last", secondCheck, func(rb *kur8iov1alpha1.Runbook) {
+		readyRunbook(ctx, "join-rb-last", secondCheck, func(rb *kur8iov1alpha1.KuratioRunbook) {
 			inSecondDomain(rb)
 			rb.Spec.LastResort, rb.Spec.Risk = true, kur8iov1alpha1.RiskHigh
 			rb.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRebootNode}
@@ -288,8 +288,8 @@ var _ = Describe("Incidents with the same repair", func() {
 		Expect(b.Status.RemediationRef).To(Equal(rem.Name))
 	})
 
-	DescribeTable("make their own remediation", func(firstMode, secondMode kur8iov1alpha1.Mode, change func(*kur8iov1alpha1.Runbook),
-		changeRem func(*kur8iov1alpha1.Remediation), changeInc func(*kur8iov1alpha1.Incident)) {
+	DescribeTable("make their own remediation", func(firstMode, secondMode kur8iov1alpha1.Mode, change func(*kur8iov1alpha1.KuratioRunbook),
+		changeRem func(*kur8iov1alpha1.KuratioRemediation), changeInc func(*kur8iov1alpha1.KuratioIncident)) {
 		policy(firstMode, secondMode)
 		runbooks(change)
 		rem := remediationOf(first())
@@ -301,39 +301,39 @@ var _ = Describe("Incidents with the same repair", func() {
 		Expect(own.Name).NotTo(Equal(rem.Name))
 		Expect(own.Spec.IncidentRef).To(Equal(b.Name))
 	},
-		Entry("for another unit", kur8iov1alpha1.ModeSuggest, kur8iov1alpha1.ModeSuggest, func(rb *kur8iov1alpha1.Runbook) {
+		Entry("for another unit", kur8iov1alpha1.ModeSuggest, kur8iov1alpha1.ModeSuggest, func(rb *kur8iov1alpha1.KuratioRunbook) {
 			rb.Spec.Steps[0].Action.RestartSystemdUnit.Unit = "containerd.service"
 		}, nil, nil),
-		Entry("with one more step", kur8iov1alpha1.ModeSuggest, kur8iov1alpha1.ModeSuggest, func(rb *kur8iov1alpha1.Runbook) {
+		Entry("with one more step", kur8iov1alpha1.ModeSuggest, kur8iov1alpha1.ModeSuggest, func(rb *kur8iov1alpha1.KuratioRunbook) {
 			s := *rb.Spec.Steps[0].DeepCopy()
 			s.Name, s.Action.RestartSystemdUnit.Unit = "more", "containerd.service"
 			rb.Spec.Steps = append(rb.Spec.Steps, s)
 		}, nil, nil),
-		Entry("with preconditions", kur8iov1alpha1.ModeSuggest, kur8iov1alpha1.ModeSuggest, func(rb *kur8iov1alpha1.Runbook) {
+		Entry("with preconditions", kur8iov1alpha1.ModeSuggest, kur8iov1alpha1.ModeSuggest, func(rb *kur8iov1alpha1.KuratioRunbook) {
 			rb.Spec.Steps[0].Preconditions = []kur8iov1alpha1.CELExpression{"target.name != ''"}
 		}, nil, nil),
 		Entry("when it runs by itself and the other waits for approval", kur8iov1alpha1.ModeSuggest, kur8iov1alpha1.ModeEnforce,
-			func(rb *kur8iov1alpha1.Runbook) { rb.Spec.Risk = kur8iov1alpha1.RiskLow }, nil, nil),
+			func(rb *kur8iov1alpha1.KuratioRunbook) { rb.Spec.Risk = kur8iov1alpha1.RiskLow }, nil, nil),
 		Entry("when a human rejected the other", kur8iov1alpha1.ModeSuggest, kur8iov1alpha1.ModeSuggest, nil,
-			func(rem *kur8iov1alpha1.Remediation) {
+			func(rem *kur8iov1alpha1.KuratioRemediation) {
 				rem.Spec.Approval = kur8iov1alpha1.ApprovalRejected
 				Expect(k8sClient.Update(ctx, rem)).To(Succeed())
 			}, nil),
 		Entry("when the other has ended", kur8iov1alpha1.ModeSuggest, kur8iov1alpha1.ModeSuggest, nil,
-			func(rem *kur8iov1alpha1.Remediation) {
+			func(rem *kur8iov1alpha1.KuratioRemediation) {
 				end(rem, kur8iov1alpha1.RemediationSucceeded, kur8iov1alpha1.StepSucceeded, testT0)
 			}, nil),
 		Entry("when the fault began after the other's steps", kur8iov1alpha1.ModeSuggest, kur8iov1alpha1.ModeSuggest, nil,
-			func(rem *kur8iov1alpha1.Remediation) {
+			func(rem *kur8iov1alpha1.KuratioRemediation) {
 				end(rem, kur8iov1alpha1.RemediationVerifying, kur8iov1alpha1.StepSucceeded, testT0)
-			}, func(inc *kur8iov1alpha1.Incident) {
+			}, func(inc *kur8iov1alpha1.KuratioIncident) {
 				inc.Status.FaultSince = &metav1.Time{Time: testT0.Add(time.Second)}
 			}),
 	)
 
 	It("join a repair that runs already, and one that a human approved", func() {
 		policy(kur8iov1alpha1.ModeSuggest, kur8iov1alpha1.ModeEnforce)
-		runbooks(func(rb *kur8iov1alpha1.Runbook) { rb.Spec.Risk = kur8iov1alpha1.RiskLow })
+		runbooks(func(rb *kur8iov1alpha1.KuratioRunbook) { rb.Spec.Risk = kur8iov1alpha1.RiskLow })
 		rem := remediationOf(first())
 		rem.Spec.Approval = kur8iov1alpha1.ApprovalApproved
 		Expect(k8sClient.Update(ctx, rem)).To(Succeed())

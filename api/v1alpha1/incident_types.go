@@ -369,8 +369,8 @@ type IncidentStatus struct {
 // +kubebuilder:printcolumn:name="Group",type=string,JSONPath=`.status.group.name`,priority=1
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// Incident is one detected fault: evidence, diagnosis and state history.
-type Incident struct {
+// KuratioIncident is one detected fault: evidence, diagnosis and state history.
+type KuratioIncident struct {
 	metav1.TypeMeta `json:",inline"`
 
 	// metadata is a standard object metadata
@@ -388,16 +388,16 @@ type Incident struct {
 
 // +kubebuilder:object:root=true
 
-// IncidentList contains a list of Incident
-type IncidentList struct {
+// KuratioIncidentList contains a list of KuratioIncident
+type KuratioIncidentList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitzero"`
-	Items           []Incident `json:"items"`
+	Items           []KuratioIncident `json:"items"`
 }
 
 func init() {
 	SchemeBuilder.Register(func(s *runtime.Scheme) error {
-		s.AddKnownTypes(SchemeGroupVersion, &Incident{}, &IncidentList{})
+		s.AddKnownTypes(SchemeGroupVersion, &KuratioIncident{}, &KuratioIncidentList{})
 		return nil
 	})
 }

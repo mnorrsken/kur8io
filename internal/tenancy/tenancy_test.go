@@ -28,8 +28,8 @@ import (
 
 const own = "kur8io-workloads"
 
-func policy(namespace, name string, def kur8iov1alpha1.Mode, domains ...kur8iov1alpha1.DomainPolicy) *kur8iov1alpha1.Policy {
-	return &kur8iov1alpha1.Policy{Name: name, Namespace: namespace,
+func policy(namespace, name string, def kur8iov1alpha1.Mode, domains ...kur8iov1alpha1.DomainPolicy) *kur8iov1alpha1.KuratioPolicy {
+	return &kur8iov1alpha1.KuratioPolicy{Name: name, Namespace: namespace,
 		Spec: kur8iov1alpha1.PolicySpec{DefaultMode: def, Domains: domains}}
 }
 
@@ -38,7 +38,7 @@ func TestJoined(t *testing.T) {
 	deleted := policy("shop", "default", "")
 	deleted.DeletionTimestamp = &now
 	for name, c := range map[string]struct {
-		p    *kur8iov1alpha1.Policy
+		p    *kur8iov1alpha1.KuratioPolicy
 		want bool
 	}{
 		"a team's":                 {policy("shop", "default", ""), true},

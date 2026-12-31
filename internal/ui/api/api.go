@@ -151,7 +151,7 @@ func (s *Server) incidents(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	objects := func(s *model.Snapshot) map[string]*model.Object[kv1.Incident] { return s.Incidents }
+	objects := func(s *model.Snapshot) map[string]*model.Object[kv1.KuratioIncident] { return s.Incidents }
 	writeJSON(w, rows(snaps, objects, (*model.Snapshot).IncidentRow, func(a, b model.IncidentRow) int {
 		// Open first, the most severe on top; the resolved ones newest first.
 		ao, bo := a.Phase != string(kv1.IncidentResolved), b.Phase != string(kv1.IncidentResolved)
@@ -202,7 +202,7 @@ func (s *Server) node(w http.ResponseWriter, r *http.Request) {
 	d := s.detail(r, snap, o.Raw, string(o.Typed.UID), "")
 	row := snap.NodeRow(o)
 	d.Node, d.Results, d.Maintenance = &row, snap.NodeResults(name, ""), snap.Maintenance(name)
-	for _, inc := range snap.IncidentsWhere(func(i *kv1.Incident) bool { return i.Spec.NodeName == name && model.Open(i) }) {
+	for _, inc := range snap.IncidentsWhere(func(i *kv1.KuratioIncident) bool { return i.Spec.NodeName == name && model.Open(i) }) {
 		d.Incidents = append(d.Incidents, snap.IncidentRow(inc))
 	}
 	writeJSON(w, d)
@@ -213,7 +213,7 @@ func (s *Server) remediations(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	objects := func(s *model.Snapshot) map[string]*model.Object[kv1.Remediation] { return s.Remediations }
+	objects := func(s *model.Snapshot) map[string]*model.Object[kv1.KuratioRemediation] { return s.Remediations }
 	writeJSON(w, rows(snaps, objects, (*model.Snapshot).RemediationRow, model.CompareNewest))
 }
 
@@ -225,7 +225,7 @@ func (s *Server) checks(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		row = func(o *model.Object[kv1.Check]) model.CheckRow { return model.JoinCheck(snap, teams, o) }
+		row = func(o *model.Object[kv1.KuratioCheck]) model.CheckRow { return model.JoinCheck(snap, teams, o) }
 	}
 	writeJSON(w, model.Rows(snap.Checks, row, func(a, b model.CheckRow) int {
 		return cmp.Or(cmp.Compare(a.Domain, b.Domain), cmp.Compare(a.Name, b.Name))
@@ -240,7 +240,7 @@ func (s *Server) runbooks(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		row = func(o *model.Object[kv1.Runbook]) model.RunbookRow { return model.JoinRunbook(snap, teams, o) }
+		row = func(o *model.Object[kv1.KuratioRunbook]) model.RunbookRow { return model.JoinRunbook(snap, teams, o) }
 	}
 	writeJSON(w, model.Rows(snap.Runbooks, row, func(a, b model.RunbookRow) int {
 		return cmp.Or(cmp.Compare(a.Domain, b.Domain), cmp.Compare(a.Name, b.Name))
@@ -432,7 +432,7 @@ func (s *Server) check(w http.ResponseWriter, r *http.Request) {
 	for _, rb := range snap.RunbooksFor(c.Name) {
 		d.Runbooks = append(d.Runbooks, snap.RunbookRow(rb))
 	}
-	for _, inc := range snap.IncidentsWhere(func(i *kv1.Incident) bool { return i.Spec.CheckRef == c.Name }) {
+	for _, inc := range snap.IncidentsWhere(func(i *kv1.KuratioIncident) bool { return i.Spec.CheckRef == c.Name }) {
 		d.Incidents = append(d.Incidents, snap.IncidentRow(inc))
 	}
 	writeJSON(w, d)
@@ -458,7 +458,7 @@ func (s *Server) runbook(w http.ResponseWriter, r *http.Request) {
 			d.Checks = append(d.Checks, snap.CheckRow(c))
 		}
 	}
-	for _, inc := range snap.IncidentsWhere(func(i *kv1.Incident) bool {
+	for _, inc := range snap.IncidentsWhere(func(i *kv1.KuratioIncident) bool {
 		return i.Status.Diagnosis != nil && i.Status.Diagnosis.RunbookRef == rb.Name
 	}) {
 		d.Incidents = append(d.Incidents, snap.IncidentRow(inc))

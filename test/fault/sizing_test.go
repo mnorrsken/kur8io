@@ -55,7 +55,7 @@ func infraNamespace(t *testing.T, name string) {
 	}
 	t.Cleanup(func() { _ = env.Client.Delete(ctx, ns) })
 	setInfra := func(namespaces []string) error {
-		var p kur8iov1alpha1.Policy
+		var p kur8iov1alpha1.KuratioPolicy
 		if err := env.Client.Get(ctx, client.ObjectKey{Name: kur8iov1alpha1.PolicyName}, &p); err != nil {
 			return err
 		}
@@ -104,9 +104,9 @@ func reported(t *testing.T, check, ns, prefix, want string, timeout time.Duratio
 	})
 }
 
-func incidentIn(t *testing.T, check, ns, prefix string) *kur8iov1alpha1.Incident {
+func incidentIn(t *testing.T, check, ns, prefix string) *kur8iov1alpha1.KuratioIncident {
 	t.Helper()
-	var list kur8iov1alpha1.IncidentList
+	var list kur8iov1alpha1.KuratioIncidentList
 	if err := env.Client.List(context.Background(), &list); err != nil {
 		t.Fatal(err)
 	}

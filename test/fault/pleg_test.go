@@ -65,7 +65,7 @@ func TestPLEGUnhealthy(t *testing.T) {
 	t.Cleanup(func() { _, _ = onNode(node, "pkill", "-CONT", "-x", "containerd") })
 	stopped := time.Now()
 
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, plegCheck, node) },
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, plegCheck, node) },
 		stopped, 15*time.Minute)
 	if rem.Spec.RunbookRef != runbook {
 		t.Fatalf("runbook %s ran; want %s", rem.Spec.RunbookRef, runbook)

@@ -18,7 +18,7 @@
 # Fault test: test/fault/cni_plugins_test.go (kind: fake allocation files
 # in kindnet's /run/cni-ipam-state).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: cni-host-local-stale
 spec:
@@ -43,7 +43,7 @@ spec:
       expression: result.maxUsedPercent
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: cni-release-stale-ips
 spec:
@@ -66,7 +66,7 @@ spec:
   cooldown: 1h
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: cni-host-local-exhausted
 spec:

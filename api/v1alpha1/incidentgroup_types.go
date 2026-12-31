@@ -105,10 +105,10 @@ type IncidentGroupStatus struct {
 // +kubebuilder:printcolumn:name="Start",type=string,JSONPath=`.status.startTime`
 // +kubebuilder:printcolumn:name="End",type=string,JSONPath=`.status.endTime`
 
-// IncidentGroup lists incidents whose faults began at about the same time,
+// KuratioIncidentGroup lists incidents whose faults began at about the same time,
 // so they may have one cause. It is a record for humans, written by the
 // controller: nothing Kuratio does depends on it.
-type IncidentGroup struct {
+type KuratioIncidentGroup struct {
 	metav1.TypeMeta `json:",inline"`
 
 	// metadata is a standard object metadata
@@ -122,16 +122,16 @@ type IncidentGroup struct {
 
 // +kubebuilder:object:root=true
 
-// IncidentGroupList contains a list of IncidentGroup
-type IncidentGroupList struct {
+// KuratioIncidentGroupList contains a list of KuratioIncidentGroup
+type KuratioIncidentGroupList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitzero"`
-	Items           []IncidentGroup `json:"items"`
+	Items           []KuratioIncidentGroup `json:"items"`
 }
 
 func init() {
 	SchemeBuilder.Register(func(s *runtime.Scheme) error {
-		s.AddKnownTypes(SchemeGroupVersion, &IncidentGroup{}, &IncidentGroupList{})
+		s.AddKnownTypes(SchemeGroupVersion, &KuratioIncidentGroup{}, &KuratioIncidentGroupList{})
 		return nil
 	})
 }

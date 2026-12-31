@@ -86,10 +86,10 @@ type CheckReconciler struct {
 	Plugins *pluginclient.Registry
 }
 
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=checks,verbs=get;list;watch
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=checks/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=incidents,verbs=get;list;watch;create
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=incidents/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratiochecks,verbs=get;list;watch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratiochecks/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratioincidents,verbs=get;list;watch;create
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratioincidents/status,verbs=get;update;patch
 
 // Read access for the objects that milestone 1 checks observe. Secrets and
 // ConfigMaps are deliberately not here.
@@ -119,7 +119,7 @@ type CheckReconciler struct {
 
 // Reconcile validates a Check and, when it is due, runs it.
 func (r *CheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	var chk kur8iov1alpha1.Check
+	var chk kur8iov1alpha1.KuratioCheck
 	if err := r.Get(ctx, req.NamespacedName, &chk); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
@@ -197,7 +197,7 @@ func (r *CheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 
 // runSource runs a check that is due. gvk is the kind a Kubernetes source
 // names.
-func (r *CheckReconciler) runSource(ctx context.Context, chk *kur8iov1alpha1.Check, gvk schema.GroupVersionKind,
+func (r *CheckReconciler) runSource(ctx context.Context, chk *kur8iov1alpha1.KuratioCheck, gvk schema.GroupVersionKind,
 	now time.Time) (outcome, error) {
 	switch chk.Spec.Source.Type {
 	case kur8iov1alpha1.SourceKubernetes:
@@ -404,7 +404,7 @@ func (r *CheckReconciler) related(ctx context.Context, src *kur8iov1alpha1.Kuber
 // run evaluates a Kubernetes-source check on every matching object and
 // writes the observations to incidents. gvk is empty when the check's kind is
 // optional and not served: then there are no objects.
-func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gvk schema.GroupVersionKind,
+func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.KuratioCheck, gvk schema.GroupVersionKind,
 	now time.Time) (outcome, error) {
 	log := logf.FromContext(ctx)
 	src := chk.Spec.Source.Kubernetes
@@ -475,7 +475,7 @@ func (r *CheckReconciler) run(ctx context.Context, chk *kur8iov1alpha1.Check, gv
 // evaluateAll evaluates a check that does not aggregate on each object. vars
 // are the variables that are the same for all of them. all is false when the
 // objects are Events about more objects than one run reads.
-func (r *CheckReconciler) evaluateAll(ctx context.Context, chk *kur8iov1alpha1.Check, kind engine.Kind,
+func (r *CheckReconciler) evaluateAll(ctx context.Context, chk *kur8iov1alpha1.KuratioCheck, kind engine.Kind,
 	items []unstructured.Unstructured, now time.Time, vars map[string]any) (obs []incident.Observation, all bool) {
 	src := chk.Spec.Source.Kubernetes
 	obs, all = make([]incident.Observation, 0, len(items)), true
@@ -603,7 +603,7 @@ func (r *CheckReconciler) involvedObjects(ctx context.Context,
 // evaluate runs faultWhen, and the evidence rules if there is a fault, on one
 // object. cluster holds the variables about the cluster; involved is the live object an
 // Event is about, for getInvolvedObject.
-func evaluate(ctx context.Context, e *engine.Engine, chk *kur8iov1alpha1.Check, kind engine.Kind,
+func evaluate(ctx context.Context, e *engine.Engine, chk *kur8iov1alpha1.KuratioCheck, kind engine.Kind,
 	obj *unstructured.Unstructured, now time.Time, cluster, involved map[string]any) incident.Observation {
 	o := incident.Observation{
 		Target: kur8iov1alpha1.Target{Kind: obj.GetKind(), Namespace: obj.GetNamespace(), Name: obj.GetName()},
@@ -654,7 +654,7 @@ func mergeByTarget(obs []incident.Observation) []incident.Observation {
 
 // judge runs faultWhen on vars and, if there is a fault, nodeName and the
 // evidence rules, into o.
-func judge(ctx context.Context, e *engine.Engine, chk *kur8iov1alpha1.Check, kind engine.Kind,
+func judge(ctx context.Context, e *engine.Engine, chk *kur8iov1alpha1.KuratioCheck, kind engine.Kind,
 	vars map[string]any, o *incident.Observation) {
 	scope := e.Scope(ctx, kind, chk.Spec.Variables, vars)
 	o.Fault, o.Err = scope.EvalBool(ctx, string(chk.Spec.FaultWhen))
@@ -727,10 +727,10 @@ func summarize(obs []incident.Observation) outcome {
 // trigger a reconcile; the run schedule comes from RequeueAfter.
 func (r *CheckReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&kur8iov1alpha1.Check{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
-		Watches(&kur8iov1alpha1.Policy{}, handler.EnqueueRequestsFromMapFunc(onPolicy(mgr.GetClient(),
-			func() *kur8iov1alpha1.CheckList { return &kur8iov1alpha1.CheckList{} },
-			func(l *kur8iov1alpha1.CheckList) []string {
+		For(&kur8iov1alpha1.KuratioCheck{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		Watches(&kur8iov1alpha1.KuratioPolicy{}, handler.EnqueueRequestsFromMapFunc(onPolicy(mgr.GetClient(),
+			func() *kur8iov1alpha1.KuratioCheckList { return &kur8iov1alpha1.KuratioCheckList{} },
+			func(l *kur8iov1alpha1.KuratioCheckList) []string {
 				var out []string
 				for _, c := range l.Items {
 					if len(checkPluginCalls(&c.Spec)) > 0 {

@@ -110,8 +110,8 @@ func TestNodeOutOfService(t *testing.T) {
 	stopped := time.Now()
 	t.Cleanup(func() { _, _ = run("docker", "start", node) })
 
-	find := func() *kur8iov1alpha1.Incident { return incidentFor(ctx, nodeUnreachableCheck, node) }
-	var rem kur8iov1alpha1.Remediation
+	find := func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, nodeUnreachableCheck, node) }
+	var rem kur8iov1alpha1.KuratioRemediation
 	eventually(t, "a remediation waits for approval", 10*time.Minute, func() (bool, string) {
 		inc := find()
 		if inc == nil || inc.Status.RemediationRef == "" {
@@ -211,6 +211,6 @@ func TestK3sFencing(t *testing.T) {
 		id := bootID(node)
 		return id != "" && id != boot, "boot id " + id + " after " + time.Since(cut).Round(time.Second).String()
 	})
-	waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, nodeUnreachableCheck, node) }, cut, 15*time.Minute)
+	waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, nodeUnreachableCheck, node) }, cut, 15*time.Minute)
 	waitMoved(ctx, t, func(n string) bool { return n != node }, 3*time.Minute)
 }

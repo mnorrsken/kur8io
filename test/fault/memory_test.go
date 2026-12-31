@@ -124,7 +124,7 @@ func TestMemoryHogKilled(t *testing.T) {
 	faultBelow(t, node, (before+held)/2)
 	start := time.Now()
 
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, memoryCheck, node) },
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, memoryCheck, node) },
 		start, 6*time.Minute)
 	if rem.Spec.RunbookRef != "node-free-memory" {
 		t.Fatalf("runbook %s ran; want node-free-memory", rem.Spec.RunbookRef)
@@ -243,7 +243,7 @@ func TestK3sNodeRecoveryPack(t *testing.T) {
 		if inc == nil || inc.Status.RemediationRef == "" {
 			return false, "no remediation"
 		}
-		var rem kur8iov1alpha1.Remediation
+		var rem kur8iov1alpha1.KuratioRemediation
 		if err := env.Client.Get(ctx, client.ObjectKey{Name: inc.Status.RemediationRef}, &rem); err != nil {
 			return false, err.Error()
 		}
@@ -268,7 +268,7 @@ func usePolicyPack(t *testing.T, pack string) {
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	var want, pol kur8iov1alpha1.Policy
+	var want, pol kur8iov1alpha1.KuratioPolicy
 	if err := yaml.UnmarshalStrict([]byte(out), &want); err != nil {
 		t.Fatal(err)
 	}

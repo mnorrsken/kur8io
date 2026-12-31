@@ -112,7 +112,7 @@ func TestIncidentDetail(t *testing.T) {
 	if len(d.Events) != 2 || d.EventsError != "" {
 		t.Errorf("events = %+v, %q", d.Events, d.EventsError)
 	}
-	if !strings.Contains(d.YAML, "kind: Incident") {
+	if !strings.Contains(d.YAML, "kind: KuratioIncident") {
 		t.Errorf("yaml = %q", d.YAML)
 	}
 	if !strings.HasPrefix(d.CheckDescription, "The kubelet on this node") {
@@ -129,7 +129,7 @@ func TestGroups(t *testing.T) {
 	}
 	var g, in, alone Detail
 	get(t, srv, "/api/v1/groups/20260101-115500-a91c03f2", &g)
-	if g.Group == nil || g.Group.Count != 3 || len(g.Members) != 3 || !strings.Contains(g.YAML, "kind: IncidentGroup") {
+	if g.Group == nil || g.Group.Count != 3 || len(g.Members) != 3 || !strings.Contains(g.YAML, "kind: KuratioIncidentGroup") {
 		t.Errorf("group = %+v, members = %+v", g.Group, g.Members)
 	}
 	get(t, srv, "/api/v1/incidents/kubelet-worker-2-a91", &in)
@@ -152,7 +152,7 @@ func TestNodes(t *testing.T) {
 	var n, c Detail
 	get(t, srv, "/api/v1/nodes/worker-2", &n)
 	if n.Node == nil || n.Node.Faults != 1 || len(n.Results) != 2 || n.Results[0].Check != "kubelet-healthz" ||
-		len(n.Incidents) != 1 || !strings.Contains(n.YAML, "kind: NodeCheckReport") {
+		len(n.Incidents) != 1 || !strings.Contains(n.YAML, "kind: KuratioNodeCheckReport") {
 		t.Errorf("node = %+v, results = %+v, incidents = %+v", n.Node, n.Results, n.Incidents)
 	}
 	get(t, srv, "/api/v1/checks/kubelet-healthz", &c)

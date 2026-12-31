@@ -22,7 +22,7 @@
 # Fault test: test/fault/storage_test.go (kind with the CSI hostpath
 # driver: a VolumeAttachment for a node that does not exist).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: storage-attach-failing
 spec:
@@ -48,7 +48,7 @@ spec:
       expression: object.message
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: storage-volumeattachment-node-gone
 spec:
@@ -76,7 +76,7 @@ spec:
         has(object.spec.source.persistentVolumeName) ? object.spec.source.persistentVolumeName : 'inline'
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: storage-delete-stale-volumeattachment
 spec:
@@ -99,7 +99,7 @@ spec:
   cooldown: 30m
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: storage-volumeattachment-detach-stuck
 spec:

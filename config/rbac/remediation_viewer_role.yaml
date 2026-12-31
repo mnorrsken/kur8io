@@ -16,7 +16,7 @@ rules:
 - apiGroups:
   - kur8io.nlforge.se
   resources:
-  - remediations
+  - kuratioremediations
   verbs:
   - get
   - list
@@ -24,6 +24,6 @@ rules:
 - apiGroups:
   - kur8io.nlforge.se
   resources:
-  - remediations/status
+  - kuratioremediations/status
   verbs:
   - get

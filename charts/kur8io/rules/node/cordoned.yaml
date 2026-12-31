@@ -25,7 +25,7 @@
 # taint is dated 3 hours back) and test/fault/drain_test.go (kind: pods that
 # an eviction does not get off a cordoned worker).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: node-cordoned-too-long
 spec:
@@ -51,7 +51,7 @@ spec:
         object.spec.taints.filter(t, t.key == 'node.kubernetes.io/unschedulable').map(t, has(t.timeAdded) ? t.timeAdded : '').join('')
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: node-drain-blocked
 spec:

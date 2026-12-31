@@ -373,7 +373,7 @@ var _ = Describe("CRD validation", func() {
 			DeferCleanup(k8sClient.Delete, ctx, o)
 		}
 
-		var list kur8iov1alpha1.RemediationList
+		var list kur8iov1alpha1.KuratioRemediationList
 		Expect(k8sClient.List(ctx, &list, client.MatchingFields{"spec.nodeName": testNode})).To(Succeed())
 		Expect(list.Items).To(HaveLen(1))
 		Expect(list.Items[0].Name).To(Equal("on-worker-1"))

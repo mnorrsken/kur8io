@@ -1,7 +1,7 @@
 # Write your own checks and runbooks
 
-A `Check` says what to look at and when it is a fault. A `Runbook` says what to do about
-it. Both are normal Kubernetes objects: apply yours next to the built-in ones. A check
+A `KuratioCheck` says what to look at and when it is a fault. A `KuratioRunbook` says what to
+do about it. Both are normal Kubernetes objects: apply yours next to the built-in ones. A check
 without a runbook is fine too: it then only reports.
 
 This is for Kuratio, which looks after the cluster. In [Kuratio Workloads](workloads.md) teams
@@ -26,7 +26,7 @@ fails.
 
 ```yaml
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: monitoring-node-exporter-down
 spec:
@@ -47,7 +47,7 @@ spec:
       expression: result.error
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: monitoring-restart-node-exporter
 spec:
@@ -86,8 +86,8 @@ spec:
 Then look at what it does:
 
 ```sh
-kubectl get incidents.kur8io.nlforge.se
-kubectl get remediations.kur8io.nlforge.se
+kubectl get kuratioincidents.kur8io.nlforge.se
+kubectl get kuratioremediations.kur8io.nlforge.se
 ```
 
 ## Write a check
@@ -193,7 +193,7 @@ subjects:
 
 ```yaml
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: storage-longhorn-volume-faulted
 spec:
@@ -236,7 +236,7 @@ can read it.
 - **`when` reads `evidence`, not `result`**, and every value there is text:
   `'state' in evidence && evidence['state'] == 'detached'`.
 - **Runbooks with the same actions share one repair.** Incidents on the same target whose runbooks
-  have the same `action`s in the same order wait for one `Remediation`, and need one approval. Each is
+  have the same `action`s in the same order wait for one `KuratioRemediation`, and need one approval. Each is
   then verified by its own check. A runbook with `preconditions` never shares.
 - **Risk `low`** is for what can be undone and stops little, such as the restart of one pod. It
   runs by itself in `enforce`. **Risk `high`** waits for approval. Some
@@ -257,14 +257,14 @@ no changes to objects that GitOps or an operator manages.
    an expression is in the condition:
 
    ```sh
-   kubectl get checks.kur8io.nlforge.se,runbooks.kur8io.nlforge.se
-   kubectl describe check.kur8io.nlforge.se <name>
+   kubectl get kuratiochecks.kur8io.nlforge.se,kuratiorunbooks.kur8io.nlforge.se
+   kubectl describe kuratiocheck.kur8io.nlforge.se <name>
    ```
 
 2. **See that it is quiet.** Leave the domain in `observe` for a while. A check that opens
    incidents in a healthy cluster is too strict. `RESULT` shows the last run. For a check that
    the agents run (source `Node`, and `Plugin` with scope `Node`) it is the worst of all nodes,
-   a minute or two late; `kubectl get nodecheckreport.kur8io.nlforge.se <node> -o yaml` has the
+   a minute or two late; `kubectl get kurationodecheckreport.kur8io.nlforge.se <node> -o yaml` has the
    result on one node.
 3. **Break something on purpose**, in a cluster where that does no harm. Look at the incident:
    is the target the right one, does the evidence say enough?
@@ -276,7 +276,7 @@ no changes to objects that GitOps or an operator manages.
 | What you see | Look at |
 | --- | --- |
 | `READY` is `False` | The condition's message: a mistake in an expression, or a kind that the cluster does not have |
-| `RESULT` is `Error` | An expression that reads a field that is not there, or a missing right to read. The condition `Answering` of the check says which, or `message` in the `NodeCheckReport` of the node |
+| `RESULT` is `Error` | An expression that reads a field that is not there, or a missing right to read. The condition `Answering` of the check says which, or `message` in the `KuratioNodeCheckReport` of the node |
 | A check of source `Node` finds nothing | The incident `kuratio-agent-no-answer`, and the agent's log on that node. `agent.enabled` must not be `false` |
 | An incident, but no remediation | The domain's mode, the runbook's `when`, or two runbooks that fit |
 

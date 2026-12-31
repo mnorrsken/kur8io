@@ -29,7 +29,7 @@ const LastApplied = "kubectl.kubernetes.io/last-applied-configuration"
 
 // Kinds are the resources that can be edited. Incidents and remediations are
 // not: Kuratio writes them, and a remediation's approval has its own way.
-var Kinds = map[string]string{model.Checks: "Check", model.Runbooks: "Runbook", model.Policies: "Policy"}
+var Kinds = map[string]string{model.Checks: "KuratioCheck", model.Runbooks: "KuratioRunbook", model.Policies: "KuratioPolicy"}
 
 // InputError is something the user must fix in the YAML.
 type InputError struct{ msg string }

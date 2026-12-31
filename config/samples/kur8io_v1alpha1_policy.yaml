@@ -1,5 +1,5 @@
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Policy
+kind: KuratioPolicy
 metadata:
   labels:
     app.kubernetes.io/name: kur8io

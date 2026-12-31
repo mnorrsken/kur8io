@@ -94,10 +94,10 @@ func requestServingCert(ctx context.Context, t *testing.T, node, name string, ex
 
 // awaitingApproval waits for the remediation of the incident find returns to
 // wait for approval, checks that runbook made it, and returns it.
-func awaitingApproval(ctx context.Context, t *testing.T, find func() *kur8iov1alpha1.Incident, runbook string,
-	since time.Time, timeout time.Duration) *kur8iov1alpha1.Remediation {
+func awaitingApproval(ctx context.Context, t *testing.T, find func() *kur8iov1alpha1.KuratioIncident, runbook string,
+	since time.Time, timeout time.Duration) *kur8iov1alpha1.KuratioRemediation {
 	t.Helper()
-	var rem kur8iov1alpha1.Remediation
+	var rem kur8iov1alpha1.KuratioRemediation
 	eventually(t, "remediation awaits approval", timeout, func() (bool, string) {
 		inc := find()
 		if inc == nil {
@@ -121,14 +121,14 @@ func awaitingApproval(ctx context.Context, t *testing.T, find func() *kur8iov1al
 }
 
 // csrAwaitingApproval is awaitingApproval for a CSR's incident.
-func csrAwaitingApproval(ctx context.Context, t *testing.T, csr string, since time.Time) *kur8iov1alpha1.Remediation {
+func csrAwaitingApproval(ctx context.Context, t *testing.T, csr string, since time.Time) *kur8iov1alpha1.KuratioRemediation {
 	t.Helper()
-	return awaitingApproval(ctx, t, func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, csrCheck, csr) },
+	return awaitingApproval(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentForTarget(ctx, csrCheck, csr) },
 		"node-approve-kubelet-serving-csr", since, 9*time.Minute)
 }
 
 // approve approves a remediation, as a human does.
-func approve(ctx context.Context, t *testing.T, rem *kur8iov1alpha1.Remediation) {
+func approve(ctx context.Context, t *testing.T, rem *kur8iov1alpha1.KuratioRemediation) {
 	t.Helper()
 	if err := env.Client.Get(ctx, client.ObjectKeyFromObject(rem), rem); err != nil {
 		t.Fatal(err)
@@ -140,7 +140,7 @@ func approve(ctx context.Context, t *testing.T, rem *kur8iov1alpha1.Remediation)
 }
 
 // remediationEnds waits for a remediation to reach a final phase.
-func remediationEnds(ctx context.Context, t *testing.T, rem *kur8iov1alpha1.Remediation) kur8iov1alpha1.RemediationPhase {
+func remediationEnds(ctx context.Context, t *testing.T, rem *kur8iov1alpha1.KuratioRemediation) kur8iov1alpha1.RemediationPhase {
 	t.Helper()
 	eventually(t, rem.Name+" ends", 15*time.Minute, func() (bool, string) {
 		if err := env.Client.Get(ctx, client.ObjectKeyFromObject(rem), rem); err != nil {

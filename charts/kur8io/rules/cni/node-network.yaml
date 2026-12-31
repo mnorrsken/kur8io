@@ -30,7 +30,7 @@
 # is removed; k3s lab: k3s's Flannel configuration is removed) and
 # k3s_server_test.go (three k3s servers).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: node-network-not-ready
 spec:
@@ -68,7 +68,7 @@ spec:
 # kind: kindnet writes the CNI configuration when it starts. kind nodes have
 # a providerID of kind://.
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: cni-restart-kindnet
 spec:
@@ -99,7 +99,7 @@ spec:
 # A Flannel DaemonSet (kube-flannel) writes the configuration when its pod
 # starts. On k3s Flannel is built in (runbooks below).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: cni-restart-flannel-pod
 spec:
@@ -130,7 +130,7 @@ spec:
 # k3s agents: Flannel runs inside k3s-agent, which writes the configuration
 # when it starts.
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: cni-restart-k3s-agent
 spec:
@@ -158,7 +158,7 @@ spec:
 # k3s servers: the restart takes the node's control plane down for a while.
 # High risk: always approved by a human.
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: cni-restart-k3s-server
 spec:
@@ -186,7 +186,7 @@ spec:
 # Last resort: the restart did not bring the network back. A reboot takes
 # every pod on the node down; a human approves it.
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: cni-reboot-node
 spec:

@@ -16,7 +16,7 @@
 #
 # Fault tests: test/fault/openshift_test.go (OKD lab, make test-fault-okd).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-admin-policy-not-applied
 spec:
@@ -43,7 +43,7 @@ spec:
         .map(c, c.type.replace('Ready-In-Zone-', '') + ': ' + c.message).join('; ')
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-baseline-policy-not-applied
 spec:
@@ -70,7 +70,7 @@ spec:
         .map(c, c.type.replace('Ready-In-Zone-', '') + ': ' + c.message).join('; ')
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-egress-firewall-not-applied
 spec:
@@ -96,7 +96,7 @@ spec:
       expression: "has(object.status.messages) ? object.status.messages.join('; ') : ''"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-egress-qos-not-applied
 spec:
@@ -122,7 +122,7 @@ spec:
         .map(c, c.type.replace('Ready-In-Zone-', '') + ': ' + c.message).join('; ')
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-external-route-not-applied
 spec:
@@ -148,7 +148,7 @@ spec:
       expression: "has(object.status.messages) ? object.status.messages.join('; ') : ''"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-user-network-not-created
 spec:
@@ -175,7 +175,7 @@ spec:
         .map(c, c.reason + ': ' + c.message).join('; ')
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-cluster-user-network-not-created
 spec:

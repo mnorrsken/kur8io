@@ -21,7 +21,7 @@
 # Fault tests: test/fault/services_test.go (kind: entries made by hand while
 # kube-proxy is frozen; the EndpointSlice controller turned off).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-conntrack-stale
 spec:
@@ -43,7 +43,7 @@ spec:
       expression: "result.entries.join('; ')"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: networking-flush-stale-conntrack
 spec:
@@ -66,7 +66,7 @@ spec:
   cooldown: 30m
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-endpoints-missing
 spec:
@@ -106,7 +106,7 @@ spec:
       expression: "'the kube-controller-manager, which writes the EndpointSlices'"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-endpoints-stale
 spec:

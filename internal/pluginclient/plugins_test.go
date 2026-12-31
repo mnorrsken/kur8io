@@ -53,8 +53,8 @@ func demoPlugin() *sdk.Plugin {
 	}
 }
 
-func policy(actions ...kur8iov1alpha1.PluginCall) *kur8iov1alpha1.Policy {
-	return &kur8iov1alpha1.Policy{Spec: kur8iov1alpha1.PolicySpec{
+func policy(actions ...kur8iov1alpha1.PluginCall) *kur8iov1alpha1.KuratioPolicy {
+	return &kur8iov1alpha1.KuratioPolicy{Spec: kur8iov1alpha1.PolicySpec{
 		Plugins: []kur8iov1alpha1.PluginPolicy{{Name: demo, Actions: actions}}}}
 }
 

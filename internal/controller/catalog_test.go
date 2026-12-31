@@ -58,7 +58,7 @@ var _ = Describe("Catalog", func() {
 			RESTMapper: k8sClient.RESTMapper(), Engine: newEngine(), Clock: clocktesting.NewFakePassiveClock(testT0),
 			Namespace: metav1.NamespaceDefault}
 		for i, ex := range checks {
-			chk := &kur8iov1alpha1.Check{}
+			chk := &kur8iov1alpha1.KuratioCheck{}
 			Expect(yaml.UnmarshalStrict([]byte(ex), &chk.Spec)).To(Succeed(), ex)
 			chk.Name, chk.Spec.Domain = fmt.Sprintf("catalog-%d", i), "catalog"
 			create(ctx, chk)
@@ -71,7 +71,7 @@ var _ = Describe("Catalog", func() {
 			ex := a.Example
 			step := kur8iov1alpha1.Step{Name: "it"}
 			Expect(yaml.UnmarshalStrict([]byte(ex), &step)).To(Succeed(), ex)
-			rb := &kur8iov1alpha1.Runbook{Spec: kur8iov1alpha1.RunbookSpec{Domain: "catalog", Risk: a.Risk,
+			rb := &kur8iov1alpha1.KuratioRunbook{Spec: kur8iov1alpha1.RunbookSpec{Domain: "catalog", Risk: a.Risk,
 				Diagnosis: kur8iov1alpha1.Diagnosis{Name: "it", Checks: []string{"it"}},
 				Steps:     []kur8iov1alpha1.Step{step}}}
 			rb.Name = fmt.Sprintf("catalog-%d", i)
@@ -93,18 +93,18 @@ var _ = Describe("Catalog", func() {
 				var meta metav1.TypeMeta
 				Expect(yaml.Unmarshal(doc, &meta)).To(Succeed(), string(doc))
 				switch meta.Kind {
-				case "Check":
+				case "KuratioCheck":
 					checks++
-					chk := &kur8iov1alpha1.Check{}
+					chk := &kur8iov1alpha1.KuratioCheck{}
 					Expect(yaml.UnmarshalStrict(doc, chk)).To(Succeed(), string(doc))
 					create(ctx, chk)
 					_, err := cr.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(chk)})
 					Expect(err).NotTo(HaveOccurred())
 					Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(chk), chk)).To(Succeed())
 					Expect(isReady(chk.Status.Conditions, chk.Generation)).To(BeTrue(), "%s: %v", chk.Name, chk.Status.Conditions)
-				case "Runbook":
+				case "KuratioRunbook":
 					runbooks++
-					rb := &kur8iov1alpha1.Runbook{}
+					rb := &kur8iov1alpha1.KuratioRunbook{}
 					Expect(yaml.UnmarshalStrict(doc, rb)).To(Succeed(), string(doc))
 					create(ctx, rb)
 					_, err := rr.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(rb)})

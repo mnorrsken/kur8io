@@ -165,7 +165,9 @@ var _ = Describe("Agent admission policy", func() {
 		Expect(ac.Delete(ctx, mine)).To(Succeed())
 
 		By("it writes the report of its own node only")
-		report := func(name string) *kur8iov1alpha1.NodeCheckReport { return &kur8iov1alpha1.NodeCheckReport{Name: name} }
+		report := func(name string) *kur8iov1alpha1.KuratioNodeCheckReport {
+			return &kur8iov1alpha1.KuratioNodeCheckReport{Name: name}
+		}
 		Eventually(func() error {
 			return ac.Create(ctx, report("worker-9"), client.DryRunAll)
 		}).WithTimeout(30 * time.Second).Should(MatchError(ContainSubstring("may only write the report of its own node")))

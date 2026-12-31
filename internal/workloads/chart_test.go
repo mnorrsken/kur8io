@@ -92,8 +92,8 @@ func TestControllerRights(t *testing.T) {
 func TestUIRights(t *testing.T) {
 	r := roles(t, "--set", "ui.enabled=true,ui.route.host=ui.example.com")
 	for role, want := range map[string][]string{
-		"ClusterRole/-ui": {"incidents", "remediations", "policies"},
-		"Role/-ui":        {"checks", "runbooks"},
+		"ClusterRole/-ui": {"kuratioappincidents", "kuratioappremediations", "kuratioapppolicies"},
+		"Role/-ui":        {"kuratioappchecks", "kuratioapprunbooks"},
 	} {
 		if got := r[role]; len(got) != 1 || !slices.Equal(got[0].APIGroups, []string{group}) || !slices.Equal(got[0].Resources, want) ||
 			!slices.Equal(got[0].Verbs, []string{"get", "list", "watch"}) {
@@ -232,7 +232,7 @@ func TestTeamRights(t *testing.T) {
 				}
 				// Who can make a Remediation or an Incident can have Kuratio
 				// restart any pod in the namespace, or hide what it found.
-				if slices.Contains(rule.Verbs, "create") && res != "policies" {
+				if slices.Contains(rule.Verbs, "create") && res != "kuratioapppolicies" {
 					t.Errorf("%s may create %s", role, res)
 				}
 			}

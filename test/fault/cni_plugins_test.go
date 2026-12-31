@@ -91,7 +91,7 @@ func TestCiliumAgentHung(t *testing.T) {
 	frozen := time.Now()
 	deploy := stuckDeployment(ctx, t, "kur8io-fault-sandbox", node)
 
-	find := func() *kur8iov1alpha1.Incident { return incidentFor(ctx, ciliumHealthCheck, node) }
+	find := func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, ciliumHealthCheck, node) }
 	rem := waitRemediated(ctx, t, find, frozen, 8*time.Minute)
 	if rem.Spec.RunbookRef != "cni-restart-cilium-agent" {
 		t.Fatalf("runbook %s ran; want cni-restart-cilium-agent", rem.Spec.RunbookRef)
@@ -113,9 +113,9 @@ func TestCiliumAgentHung(t *testing.T) {
 		podName = pods.Items[0].Name
 		return pods.Items[0].Status.Phase == corev1.PodRunning, string(pods.Items[0].Status.Phase)
 	})
-	var stuck *kur8iov1alpha1.Incident
+	var stuck *kur8iov1alpha1.KuratioIncident
 	eventually(t, "sandbox incident", 2*time.Minute, func() (bool, string) {
-		var list kur8iov1alpha1.IncidentList
+		var list kur8iov1alpha1.KuratioIncidentList
 		if err := env.Client.List(ctx, &list); err != nil {
 			return false, err.Error()
 		}
@@ -135,7 +135,7 @@ func TestCiliumAgentHung(t *testing.T) {
 	// A recreation, if one was tried, did not delete the pod while the
 	// agent was down: it was skipped by its precondition.
 	if ref := stuck.Status.RemediationRef; ref != "" {
-		var r kur8iov1alpha1.Remediation
+		var r kur8iov1alpha1.KuratioRemediation
 		if err := env.Client.Get(ctx, client.ObjectKey{Name: ref}, &r); err != nil {
 			t.Fatal(err)
 		}
@@ -241,7 +241,7 @@ func TestCiliumAgentNotReady(t *testing.T) {
 	blocked := time.Now()
 	podGone(ctx, t, agent, 9*time.Minute)
 	unblock()
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident {
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident {
 		return incidentForTarget(ctx, "cni-cilium-not-ready", agent.Name)
 	}, blocked, 8*time.Minute)
 	if rem.Spec.RunbookRef != "cni-restart-cilium-not-ready" {
@@ -265,7 +265,7 @@ func TestCiliumOperatorNotReady(t *testing.T) {
 
 	unblock := blockHealthPort(t, operator.Spec.NodeName, "9234")
 	blocked := time.Now()
-	rem := awaitingApproval(ctx, t, func() *kur8iov1alpha1.Incident {
+	rem := awaitingApproval(ctx, t, func() *kur8iov1alpha1.KuratioIncident {
 		return incidentForTarget(ctx, "cni-cilium-operator-not-ready", operator.Name)
 	}, "cni-restart-cilium-operator", blocked, 9*time.Minute)
 	// Long enough for the controller to act, if it wrongly would.
@@ -341,8 +341,8 @@ func TestCiliumNodeUnreachable(t *testing.T) {
 	}
 	dropped := time.Now()
 	// The other nodes see this one unreachable.
-	waitUndiagnosed(t, func() *kur8iov1alpha1.Incident {
-		var list kur8iov1alpha1.IncidentList
+	waitUndiagnosed(t, func() *kur8iov1alpha1.KuratioIncident {
+		var list kur8iov1alpha1.KuratioIncidentList
 		if err := env.Client.List(ctx, &list); err != nil {
 			return nil
 		}
@@ -400,7 +400,7 @@ func TestCiliumIPAMExhausted(t *testing.T) {
 		_ = env.Client.Delete(context.Background(), d, client.PropagationPolicy(metav1.DeletePropagationForeground))
 	})
 	filled := time.Now()
-	waitUndiagnosed(t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, "cni-cilium-ipam-exhausted", node) },
+	waitUndiagnosed(t, func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, "cni-cilium-ipam-exhausted", node) },
 		filled, 10*time.Minute)
 }
 
@@ -480,7 +480,7 @@ func TestFlannelInterfaceDown(t *testing.T) {
 	nodeExec(t, agent, "ip", "link", "set", "flannel.1", "down")
 	t.Cleanup(func() { _, _ = onNode(agent, "ip", "link", "set", "flannel.1", "up") })
 	down := time.Now()
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, "cni-flannel-backend", agent) },
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, "cni-flannel-backend", agent) },
 		down, 8*time.Minute)
 	if rem.Spec.RunbookRef != "cni-restart-k3s-agent" {
 		t.Fatalf("runbook %s ran; want cni-restart-k3s-agent", rem.Spec.RunbookRef)
@@ -528,7 +528,7 @@ func TestNetworkUnavailable(t *testing.T) {
 	if err := set(corev1.ConditionFalse); err != nil {
 		t.Fatal(err)
 	}
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident {
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident {
 		return incidentFor(ctx, "node-network-unavailable", agent)
 	}, made, 4*time.Minute)
 	if rem.Spec.RunbookRef != "cni-restart-k3s-agent" {
@@ -571,7 +571,7 @@ func TestHostLocalStaleIPs(t *testing.T) {
 	t.Cleanup(func() { _, _ = onNode(node, "rm", "-f", stale) })
 	made := time.Now()
 
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, staleCheck, node) },
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, staleCheck, node) },
 		made, 6*time.Minute)
 	if rem.Spec.RunbookRef != "cni-release-stale-ips" {
 		t.Fatalf("runbook %s ran; want cni-release-stale-ips", rem.Spec.RunbookRef)

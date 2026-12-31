@@ -74,7 +74,7 @@ func k3sPID(t *testing.T, node string) string {
 func k3sRestarted(ctx context.Context, t *testing.T, node, check, runbook string, since time.Time) {
 	t.Helper()
 	pid := k3sPID(t, node)
-	rem := awaitingApproval(ctx, t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, check, node) },
+	rem := awaitingApproval(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, check, node) },
 		runbook, since, 6*time.Minute)
 	time.Sleep(20 * time.Second)
 	if got := k3sPID(t, node); got != pid {
@@ -109,14 +109,14 @@ func TestK3sServerStopped(t *testing.T) {
 	began := time.Now()
 	nodeExec(t, node, "systemctl", "stop", "k3s")
 	t.Cleanup(func() { _, _ = onNode(node, "systemctl", "start", "k3s") })
-	chk := &kur8iov1alpha1.Check{Name: stays, Spec: kur8iov1alpha1.CheckSpec{
+	chk := &kur8iov1alpha1.KuratioCheck{Name: stays, Spec: kur8iov1alpha1.CheckSpec{
 		Domain: "node", Interval: metav1.Duration{Duration: 10 * time.Second},
 		Source: kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourceNode, Node: &kur8iov1alpha1.NodeSource{
 			Probe:        kur8iov1alpha1.ProbeKubeletHealthz,
 			NodeSelector: &metav1.LabelSelector{MatchLabels: map[string]string{corev1.LabelHostname: node}}}},
 		FaultWhen: "true",
 	}}
-	rb := &kur8iov1alpha1.Runbook{Name: stays, Spec: kur8iov1alpha1.RunbookSpec{
+	rb := &kur8iov1alpha1.KuratioRunbook{Name: stays, Spec: kur8iov1alpha1.RunbookSpec{
 		Domain:    "node",
 		Diagnosis: kur8iov1alpha1.Diagnosis{Name: "stays", Checks: []string{stays}},
 		Risk:      kur8iov1alpha1.RiskHigh,
@@ -140,7 +140,7 @@ func TestK3sServerStopped(t *testing.T) {
 		t.Cleanup(func() { _ = env.Client.Delete(ctx, o) })
 	}
 
-	var rem kur8iov1alpha1.Remediation
+	var rem kur8iov1alpha1.KuratioRemediation
 	var names []string
 	eventually(t, "one remediation for all", 6*time.Minute, func() (bool, string) {
 		names = nil
@@ -192,7 +192,7 @@ func TestK3sServerStopped(t *testing.T) {
 	if got := k3sPID(t, node); got != pid {
 		t.Errorf("k3s was restarted again: PID %s, was %s", got, pid)
 	}
-	var list kur8iov1alpha1.RemediationList
+	var list kur8iov1alpha1.KuratioRemediationList
 	if err := env.Client.List(ctx, &list); err != nil {
 		t.Fatal(err)
 	}

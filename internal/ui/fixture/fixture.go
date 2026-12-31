@@ -79,7 +79,7 @@ func load(docs string, now time.Time) (*Source, error) {
 			s.events[uid] = append(s.events[uid], kube.ToEvent(&e))
 			continue
 		}
-		res, ok := resources[kind]
+		res, ok := resources[strings.TrimPrefix(strings.TrimPrefix(kind, "Kuratio"), "App")]
 		if !ok {
 			return nil, fmt.Errorf("fixture document %d: unknown kind %q", i, kind)
 		}

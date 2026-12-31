@@ -44,7 +44,7 @@ var _ = Describe("Policy packs", func() {
 	ctx := context.Background()
 
 	// render returns the Policy the chart makes, nil if none.
-	render := func(args ...string) (*kur8iov1alpha1.Policy, error) {
+	render := func(args ...string) (*kur8iov1alpha1.KuratioPolicy, error) {
 		GinkgoHelper()
 		helm, err := exec.LookPath("helm")
 		if err != nil {
@@ -55,7 +55,7 @@ var _ = Describe("Policy packs", func() {
 		if err != nil {
 			return nil, err
 		}
-		var pol *kur8iov1alpha1.Policy
+		var pol *kur8iov1alpha1.KuratioPolicy
 		dec := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(out), 4096)
 		for {
 			var raw map[string]any
@@ -64,17 +64,17 @@ var _ = Describe("Policy packs", func() {
 			} else if err != nil {
 				return nil, err
 			}
-			if raw["kind"] != "Policy" {
+			if raw["kind"] != "KuratioPolicy" {
 				continue
 			}
 			Expect(pol).To(BeNil(), "two Policies")
 			b, err := yaml.Marshal(raw)
 			Expect(err).NotTo(HaveOccurred())
-			pol = &kur8iov1alpha1.Policy{}
+			pol = &kur8iov1alpha1.KuratioPolicy{}
 			Expect(yaml.UnmarshalStrict(b, pol)).To(Succeed())
 		}
 	}
-	pack := func(name string) *kur8iov1alpha1.Policy {
+	pack := func(name string) *kur8iov1alpha1.KuratioPolicy {
 		GinkgoHelper()
 		pol, err := render("--set", "policyPack="+name, "--set", "plugins.flannel.enabled=true",
 			"--set", "plugins.cilium.enabled=true", "--set", "plugins.ovn.enabled=true",
@@ -99,7 +99,7 @@ var _ = Describe("Policy packs", func() {
 	}
 	// verdicts are the built-in runbooks that would run, and those that would
 	// wait for approval. The rest is refused.
-	verdicts := func(pol *kur8iov1alpha1.Policy) (run, wait, refused []string) {
+	verdicts := func(pol *kur8iov1alpha1.KuratioPolicy) (run, wait, refused []string) {
 		GinkgoHelper()
 		_, runbooks := loadRules()
 		for _, rb := range runbooks {

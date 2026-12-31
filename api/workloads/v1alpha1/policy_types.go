@@ -152,7 +152,7 @@ type PolicyStatus struct {
 // The Policy named platform, in Kuratio's own namespace, is the most that the
 // others may: the lower mode of the two counts. Without it every namespace is
 // in observe mode.
-type Policy struct {
+type KuratioAppPolicy struct {
 	metav1.TypeMeta `json:",inline"`
 
 	// metadata is a standard object metadata

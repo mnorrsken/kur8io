@@ -45,21 +45,21 @@ var _ = Describe("Incident Controller", func() {
 	})
 
 	// reconcileIncident runs the reconciler and returns the incident as stored.
-	reconcileIncident := func(inc *kur8iov1alpha1.Incident) *kur8iov1alpha1.Incident {
+	reconcileIncident := func(inc *kur8iov1alpha1.KuratioIncident) *kur8iov1alpha1.KuratioIncident {
 		GinkgoHelper()
 		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(inc)})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(inc), inc)).To(Succeed())
 		return inc
 	}
-	remediationOf := func(inc *kur8iov1alpha1.Incident) *kur8iov1alpha1.Remediation {
+	remediationOf := func(inc *kur8iov1alpha1.KuratioIncident) *kur8iov1alpha1.KuratioRemediation {
 		GinkgoHelper()
-		var rem kur8iov1alpha1.Remediation
+		var rem kur8iov1alpha1.KuratioRemediation
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: inc.Status.RemediationRef}, &rem)).To(Succeed())
 		DeferCleanup(k8sClient.Delete, ctx, &rem)
 		return &rem
 	}
-	setRemediationPhase := func(rem *kur8iov1alpha1.Remediation, phase kur8iov1alpha1.RemediationPhase) {
+	setRemediationPhase := func(rem *kur8iov1alpha1.KuratioRemediation, phase kur8iov1alpha1.RemediationPhase) {
 		GinkgoHelper()
 		rem.Status.Phase = phase
 		Expect(k8sClient.Status().Update(ctx, rem)).To(Succeed())
@@ -75,7 +75,7 @@ var _ = Describe("Incident Controller", func() {
 	})
 
 	It("ignores runbooks whose diagnosis.when is false, or which are not Ready", func() {
-		readyRunbook(ctx, "rb-when-false", "when-check", func(rb *kur8iov1alpha1.Runbook) {
+		readyRunbook(ctx, "rb-when-false", "when-check", func(rb *kur8iov1alpha1.KuratioRunbook) {
 			rb.Spec.Diagnosis.When = "evidence['error'] == 'timeout'"
 		})
 		notReady := validRunbook("rb-not-ready")
@@ -95,7 +95,7 @@ var _ = Describe("Incident Controller", func() {
 	})
 
 	It("only records a diagnosis in observe mode", func() {
-		readyRunbook(ctx, "rb-observe", "observe-check", func(rb *kur8iov1alpha1.Runbook) {
+		readyRunbook(ctx, "rb-observe", "observe-check", func(rb *kur8iov1alpha1.KuratioRunbook) {
 			rb.Spec.Diagnosis.When = "evidence['error'].contains('refused') && incident.spec.target.kind == 'Node'"
 		})
 		inc := reconcileIncident(faultyIncident(ctx, "inc-observe", "observe-check", testT0))
@@ -127,7 +127,7 @@ var _ = Describe("Incident Controller", func() {
 		By("a second reconcile does not create another")
 		name := inc.Status.RemediationRef
 		Expect(reconcileIncident(inc).Status.RemediationRef).To(Equal(name))
-		var list kur8iov1alpha1.RemediationList
+		var list kur8iov1alpha1.KuratioRemediationList
 		Expect(k8sClient.List(ctx, &list, client.MatchingLabels{LabelIncident: inc.Name})).To(Succeed())
 		Expect(list.Items).To(HaveLen(1))
 
@@ -156,7 +156,7 @@ var _ = Describe("Incident Controller", func() {
 	It("escalates a failed remediation to the one last-resort runbook, and only once", func() {
 		withPolicy(ctx, kur8iov1alpha1.ModeSuggest)
 		readyRunbook(ctx, "rb-first", "esc-check", nil)
-		readyRunbook(ctx, "rb-last", "esc-check", func(rb *kur8iov1alpha1.Runbook) {
+		readyRunbook(ctx, "rb-last", "esc-check", func(rb *kur8iov1alpha1.KuratioRunbook) {
 			rb.Spec.LastResort, rb.Spec.Risk = true, kur8iov1alpha1.RiskHigh
 		})
 
@@ -184,7 +184,7 @@ var _ = Describe("Incident Controller", func() {
 
 	It("does not choose a last-resort runbook first", func() {
 		withPolicy(ctx, kur8iov1alpha1.ModeSuggest)
-		readyRunbook(ctx, "rb-only-last", "only-last-check", func(rb *kur8iov1alpha1.Runbook) {
+		readyRunbook(ctx, "rb-only-last", "only-last-check", func(rb *kur8iov1alpha1.KuratioRunbook) {
 			rb.Spec.LastResort, rb.Spec.Risk = true, kur8iov1alpha1.RiskHigh
 		})
 		inc := reconcileIncident(faultyIncident(ctx, "inc-only-last", "only-last-check", testT0))
@@ -281,7 +281,7 @@ var _ = Describe("Incident Controller", func() {
 	Context("with old resolved incidents", func() {
 		const day = 24 * time.Hour
 		// resolvedIncident is an incident that was resolved at testT0.
-		resolvedIncident := func(name string) *kur8iov1alpha1.Incident {
+		resolvedIncident := func(name string) *kur8iov1alpha1.KuratioIncident {
 			GinkgoHelper()
 			inc := faultyIncident(ctx, name, "old-check", testT0)
 			observe(ctx, inc, false, testT0)
@@ -290,7 +290,7 @@ var _ = Describe("Incident Controller", func() {
 		}
 		// at reconciles the incident that long after testT0. It returns when
 		// the incident comes back and whether it is still there.
-		at := func(inc *kur8iov1alpha1.Incident, d time.Duration) (time.Duration, bool) {
+		at := func(inc *kur8iov1alpha1.KuratioIncident, d time.Duration) (time.Duration, bool) {
 			GinkgoHelper()
 			clk.SetTime(testT0.Add(d))
 			res, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(inc)})
@@ -378,7 +378,7 @@ var _ = Describe("Incident Controller", func() {
 
 	Context("without the node agent", func() {
 		BeforeEach(func() { r.NoAgent = true })
-		restartPod := func(rb *kur8iov1alpha1.Runbook) {
+		restartPod := func(rb *kur8iov1alpha1.KuratioRunbook) {
 			rb.Spec.Steps[0].Action = kur8iov1alpha1.Action{Type: kur8iov1alpha1.ActionRestartPod}
 		}
 
@@ -402,7 +402,7 @@ var _ = Describe("Incident Controller", func() {
 		It("proposes a repair that needs no agent, but not a last resort that does", func() {
 			withPolicy(ctx, kur8iov1alpha1.ModeSuggest)
 			readyRunbook(ctx, "rb-noagent-pod", "noagent-pod-check", restartPod)
-			readyRunbook(ctx, "rb-noagent-last", "noagent-pod-check", func(rb *kur8iov1alpha1.Runbook) {
+			readyRunbook(ctx, "rb-noagent-last", "noagent-pod-check", func(rb *kur8iov1alpha1.KuratioRunbook) {
 				rb.Spec.LastResort, rb.Spec.Risk = true, kur8iov1alpha1.RiskHigh
 			})
 			inc := reconcileIncident(faultyIncident(ctx, "inc-noagent-pod", "noagent-pod-check", testT0))

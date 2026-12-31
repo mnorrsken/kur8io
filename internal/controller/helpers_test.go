@@ -51,7 +51,7 @@ func create(ctx context.Context, obj client.Object) {
 
 // readyRunbook creates a runbook for check and runs the Runbook reconciler,
 // so it is Ready.
-func readyRunbook(ctx context.Context, name, check string, mut func(*kur8iov1alpha1.Runbook)) *kur8iov1alpha1.Runbook {
+func readyRunbook(ctx context.Context, name, check string, mut func(*kur8iov1alpha1.KuratioRunbook)) *kur8iov1alpha1.KuratioRunbook {
 	GinkgoHelper()
 	rb := validRunbook(name)
 	rb.Spec.Diagnosis.Checks = []string{check}
@@ -69,14 +69,14 @@ func readyRunbook(ctx context.Context, name, check string, mut func(*kur8iov1alp
 
 // faultyIncident creates an incident for check as the check would leave it
 // after seeing the fault: Detected, fault present.
-func faultyIncident(ctx context.Context, name, check string, at time.Time) *kur8iov1alpha1.Incident {
+func faultyIncident(ctx context.Context, name, check string, at time.Time) *kur8iov1alpha1.KuratioIncident {
 	GinkgoHelper()
 	return faultyIncidentIn(ctx, testDomain, name, check, at)
 }
 
 // faultyIncidentIn is faultyIncident in another domain.
 func faultyIncidentIn(ctx context.Context, domain kur8iov1alpha1.Domain, name, check string,
-	at time.Time) *kur8iov1alpha1.Incident {
+	at time.Time) *kur8iov1alpha1.KuratioIncident {
 	GinkgoHelper()
 	inc := validIncident(name)
 	inc.Spec.CheckRef = check
@@ -98,7 +98,7 @@ func faultyIncidentIn(ctx context.Context, domain kur8iov1alpha1.Domain, name, c
 }
 
 // observe records a check observation on an incident, as the check does.
-func observe(ctx context.Context, inc *kur8iov1alpha1.Incident, fault bool, at time.Time) {
+func observe(ctx context.Context, inc *kur8iov1alpha1.KuratioIncident, fault bool, at time.Time) {
 	GinkgoHelper()
 	Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(inc), inc)).To(Succeed())
 	t := metav1.NewTime(at)
@@ -116,7 +116,7 @@ func observe(ctx context.Context, inc *kur8iov1alpha1.Incident, fault bool, at t
 }
 
 // withPolicy creates the cluster Policy with a default mode.
-func withPolicy(ctx context.Context, mode kur8iov1alpha1.Mode) *kur8iov1alpha1.Policy {
+func withPolicy(ctx context.Context, mode kur8iov1alpha1.Mode) *kur8iov1alpha1.KuratioPolicy {
 	GinkgoHelper()
 	p := validPolicy()
 	p.Spec.DefaultMode = mode

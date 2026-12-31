@@ -84,7 +84,7 @@ func TestAPIServerNotReady(t *testing.T) {
 
 	nodeExec(t, cp, "pkill", "-STOP", "-x", "kube-apiserver")
 	stopped := time.Now()
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, apiCheck, cp) },
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, apiCheck, cp) },
 		stopped, 7*time.Minute)
 	if rem.Spec.RunbookRef != "control-plane-restart-apiserver" {
 		t.Fatalf("runbook %s ran; want control-plane-restart-apiserver", rem.Spec.RunbookRef)
@@ -151,7 +151,7 @@ func testNoLeader(t *testing.T, component, runbook string) {
 		nodeExec(t, cp, "pkill", "-STOP", "-f", pattern)
 	}
 	stopped := time.Now()
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident {
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident {
 		return incidentForTarget(ctx, leaderCheck, component)
 	}, stopped, 8*time.Minute)
 	if rem.Spec.RunbookRef != runbook {

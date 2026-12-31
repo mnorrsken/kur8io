@@ -55,7 +55,7 @@ type WorkloadPolicyReconciler struct {
 
 // Reconcile sets a Policy's status.
 func (r *WorkloadPolicyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	var p kur8iov1alpha1.Policy
+	var p kur8iov1alpha1.KuratioPolicy
 	if err := r.Get(ctx, req.NamespacedName, &p); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
@@ -121,8 +121,8 @@ func setCanRepair(conds *[]metav1.Condition, generation int64, can bool) {
 // Policy changes what counts for every team.
 func (r *WorkloadPolicyReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&kur8iov1alpha1.Policy{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
-		Watches(&kur8iov1alpha1.Policy{}, handler.EnqueueRequestsFromMapFunc(r.teams),
+		For(&kur8iov1alpha1.KuratioPolicy{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		Watches(&kur8iov1alpha1.KuratioPolicy{}, handler.EnqueueRequestsFromMapFunc(r.teams),
 			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Named("policy").
 		Complete(r)
@@ -133,7 +133,7 @@ func (r *WorkloadPolicyReconciler) teams(ctx context.Context, o client.Object) [
 	if o.GetNamespace() != r.Tenancy.Shared {
 		return nil
 	}
-	var list kur8iov1alpha1.PolicyList
+	var list kur8iov1alpha1.KuratioPolicyList
 	if err := r.List(ctx, &list); err != nil {
 		return nil
 	}

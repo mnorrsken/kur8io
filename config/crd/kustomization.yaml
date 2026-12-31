@@ -2,13 +2,13 @@
 # since it depends on service name and namespace that are out of this kustomize package.
 # It should be run by config/default
 resources:
-- bases/kur8io.nlforge.se_checks.yaml
-- bases/kur8io.nlforge.se_runbooks.yaml
-- bases/kur8io.nlforge.se_incidents.yaml
-- bases/kur8io.nlforge.se_incidentgroups.yaml
-- bases/kur8io.nlforge.se_nodecheckreports.yaml
-- bases/kur8io.nlforge.se_remediations.yaml
-- bases/kur8io.nlforge.se_policies.yaml
+- bases/kur8io.nlforge.se_kuratiochecks.yaml
+- bases/kur8io.nlforge.se_kuratiorunbooks.yaml
+- bases/kur8io.nlforge.se_kuratioincidents.yaml
+- bases/kur8io.nlforge.se_kuratioincidentgroups.yaml
+- bases/kur8io.nlforge.se_kurationodecheckreports.yaml
+- bases/kur8io.nlforge.se_kuratioremediations.yaml
+- bases/kur8io.nlforge.se_kuratiopolicies.yaml
 # +kubebuilder:scaffold:crdkustomizeresource
 
 patches:

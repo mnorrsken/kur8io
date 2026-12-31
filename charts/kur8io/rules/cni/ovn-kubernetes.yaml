@@ -35,7 +35,7 @@
 #
 # Fault tests: test/fault/ovn_test.go (OKD lab, make test-fault-okd).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: cni-ovn-node-health
 spec:
@@ -65,7 +65,7 @@ spec:
       expression: result.sbLagSeconds
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: cni-restart-ovnkube-node
 spec:
@@ -95,7 +95,7 @@ spec:
   cooldown: 30m
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: cni-ovn-node-not-ready
 spec:
@@ -132,7 +132,7 @@ spec:
       expression: "has(object.status.conditions) ? object.status.conditions.filter(c, c.type == 'Ready').map(c, has(c.message) ? c.message : '').join('; ') : ''"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: cni-restart-ovnkube-node-not-ready
 spec:
@@ -166,7 +166,7 @@ spec:
   cooldown: 30m
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: cni-ovn-ports-out-of-sync
 spec:
@@ -191,7 +191,7 @@ spec:
       expression: "string(result.staleCount) + (result.staleCount > 0 ? ': ' + result.stale.join(', ') : '')"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: cni-restart-ovnkube-node-ports
 spec:
@@ -221,7 +221,7 @@ spec:
   cooldown: 1h
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: cni-ovn-control-plane-no-leader
 spec:
@@ -248,7 +248,7 @@ spec:
       expression: object.spec.renewTime
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: cni-restart-ovnkube-control-plane
 spec:
@@ -280,7 +280,7 @@ spec:
 # Only on nodes that OVN-Kubernetes has set up; elsewhere the unit is not
 # loaded either.
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: cni-ovn-vswitchd-down
 spec:
@@ -305,7 +305,7 @@ spec:
       expression: result.error
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: cni-ovn-ovsdb-down
 spec:

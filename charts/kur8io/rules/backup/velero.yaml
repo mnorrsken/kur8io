@@ -18,7 +18,7 @@
 # Fault tests: test/fault/platform_test.go (kind with Velero, make
 # test-fault-platform).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: backup-velero-failing
 spec:
@@ -66,7 +66,7 @@ spec:
         has(object.status) && has(object.status.validationErrors) ? object.status.validationErrors.join(', ') : ''
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: backup-velero-missing
 spec:
@@ -119,7 +119,7 @@ spec:
         size(variables.good) > 0 ? variables.good.map(r, string(r.metadata.creationTimestamp)).max() : 'none in the history'
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: backup-velero-location-unavailable
 spec:
@@ -144,7 +144,7 @@ spec:
       expression: "has(object.status.lastSyncedTime) ? object.status.lastSyncedTime : 'never'"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: backup-velero-repository-not-ready
 spec:

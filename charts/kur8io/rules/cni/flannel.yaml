@@ -14,7 +14,7 @@
 # Fault tests: test/fault/cni_plugins_test.go (k3s lab: flannel.1 taken
 # down; kind with Flannel is not used, kind runs kindnet).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: cni-flannel-not-ready
 spec:
@@ -50,7 +50,7 @@ spec:
       expression: "has(object.status.conditions) ? object.status.conditions.filter(c, c.type == 'Ready').map(c, has(c.message) ? c.message : '').join('; ') : ''"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: cni-restart-flannel-not-ready
 spec:
@@ -78,7 +78,7 @@ spec:
   cooldown: 30m
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: cni-flannel-backend
 spec:

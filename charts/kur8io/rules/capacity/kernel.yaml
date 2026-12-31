@@ -18,7 +18,7 @@
 # Fault test: test/fault/kernel_test.go (kind: a stopped service, the limit
 # lowered; the k3s lab: a clock that is wrong).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: capacity-kernel-limit-near
 spec:
@@ -45,7 +45,7 @@ spec:
         result.limits.filter(l, l.usedPercent >= 80.0).map(l, 'sysctl ' + l.sysctl + '=' + string(l.proposed)).join(', ')
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: capacity-clock-not-synchronized
 spec:
@@ -75,7 +75,7 @@ spec:
       expression: string(result.synchronized)
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: capacity-restart-time-sync
 spec:

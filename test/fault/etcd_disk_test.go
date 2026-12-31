@@ -70,7 +70,7 @@ func TestEtcdSlowDisk(t *testing.T) {
 	t.Logf("io.max: %s", nodeExec(t, cp, "sh", "-c", limit(writes)))
 	since := time.Now()
 
-	find := func() *kur8iov1alpha1.Incident { return incidentFor(ctx, "etcd-slow-disk", cp) }
+	find := func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, "etcd-slow-disk", cp) }
 	inc := waitUndiagnosed(t, find, since, 20*time.Minute)
 	t.Logf("wal fsync p99 %s ms, backend commit p99 %s ms", evidence(inc, "wal-fsync-p99-ms"),
 		evidence(inc, "backend-commit-p99-ms"))

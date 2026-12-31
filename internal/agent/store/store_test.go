@@ -27,8 +27,8 @@ import (
 	kur8iov1alpha1 "github.com/mnorrsken/kur8io/api/v1alpha1"
 )
 
-func nodeCheck(name string) kur8iov1alpha1.Check {
-	return kur8iov1alpha1.Check{
+func nodeCheck(name string) kur8iov1alpha1.KuratioCheck {
+	return kur8iov1alpha1.KuratioCheck{
 		Name: name, Generation: 1,
 		Spec: kur8iov1alpha1.CheckSpec{
 			Domain:    "node",
@@ -48,9 +48,9 @@ func TestStore(t *testing.T) {
 		t.Fatalf("new store is not empty: %+v", snap)
 	}
 
-	kube := kur8iov1alpha1.Check{Name: "pods",
+	kube := kur8iov1alpha1.KuratioCheck{Name: "pods",
 		Spec: kur8iov1alpha1.CheckSpec{Source: kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourceKubernetes}}}
-	if err := s.SetChecks([]kur8iov1alpha1.Check{nodeCheck("b"), kube, nodeCheck("a")}); err != nil {
+	if err := s.SetChecks([]kur8iov1alpha1.KuratioCheck{nodeCheck("b"), kube, nodeCheck("a")}); err != nil {
 		t.Fatal(err)
 	}
 	node := &corev1.Node{
@@ -133,7 +133,7 @@ func TestOpenDamaged(t *testing.T) {
 	if s == nil {
 		t.Fatal("a damaged snapshot gave no store to start over with")
 	}
-	if err := s.SetChecks([]kur8iov1alpha1.Check{nodeCheck("a")}); err != nil {
+	if err := s.SetChecks([]kur8iov1alpha1.KuratioCheck{nodeCheck("a")}); err != nil {
 		t.Fatal(err)
 	}
 }

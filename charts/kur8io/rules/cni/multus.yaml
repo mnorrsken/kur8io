@@ -12,7 +12,7 @@
 #
 # Fault tests: test/fault/openshift_test.go (OKD lab, make test-fault-okd).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: cni-multus-not-answering
 spec:
@@ -34,7 +34,7 @@ spec:
       expression: result.error
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: cni-restart-multus
 spec:
@@ -62,7 +62,7 @@ spec:
   cooldown: 30m
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: cni-multus-attachment-refused
 spec:

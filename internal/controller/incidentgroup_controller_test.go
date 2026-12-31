@@ -48,9 +48,9 @@ var _ = Describe("IncidentGroup Controller", func() {
 		clk = clocktesting.NewFakePassiveClock(testT0)
 		r = &IncidentGroupReconciler{Client: k8sClient, APIReader: k8sClient, Clock: clk}
 		// A pass looks at all incidents, also those other specs left behind.
-		Expect(k8sClient.DeleteAllOf(ctx, &kur8iov1alpha1.Incident{})).To(Succeed())
+		Expect(k8sClient.DeleteAllOf(ctx, &kur8iov1alpha1.KuratioIncident{})).To(Succeed())
 		DeferCleanup(func(ctx context.Context) {
-			Expect(k8sClient.DeleteAllOf(ctx, &kur8iov1alpha1.IncidentGroup{})).To(Succeed())
+			Expect(k8sClient.DeleteAllOf(ctx, &kur8iov1alpha1.KuratioIncidentGroup{})).To(Succeed())
 		})
 	})
 
@@ -62,13 +62,13 @@ var _ = Describe("IncidentGroup Controller", func() {
 		Expect(err).NotTo(HaveOccurred())
 		return res.RequeueAfter
 	}
-	groups := func() []kur8iov1alpha1.IncidentGroup {
+	groups := func() []kur8iov1alpha1.KuratioIncidentGroup {
 		GinkgoHelper()
-		var list kur8iov1alpha1.IncidentGroupList
+		var list kur8iov1alpha1.KuratioIncidentGroupList
 		Expect(k8sClient.List(ctx, &list)).To(Succeed())
 		return list.Items
 	}
-	groupOfIncident := func(inc *kur8iov1alpha1.Incident) string {
+	groupOfIncident := func(inc *kur8iov1alpha1.KuratioIncident) string {
 		GinkgoHelper()
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(inc), inc)).To(Succeed())
 		Expect(inc.Status.Group).NotTo(BeNil())

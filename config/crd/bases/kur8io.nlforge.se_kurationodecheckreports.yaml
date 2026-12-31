@@ -4,14 +4,14 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.22.0
-  name: nodecheckreports.kur8io.nlforge.se
+  name: kurationodecheckreports.kur8io.nlforge.se
 spec:
   group: kur8io.nlforge.se
   names:
-    kind: NodeCheckReport
-    listKind: NodeCheckReportList
-    plural: nodecheckreports
-    singular: nodecheckreport
+    kind: KuratioNodeCheckReport
+    listKind: KuratioNodeCheckReportList
+    plural: kurationodecheckreports
+    singular: kurationodecheckreport
   scope: Cluster
   versions:
   - additionalPrinterColumns:
@@ -31,7 +31,7 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          NodeCheckReport says what the checks that a node agent runs last saw on its
+          KuratioNodeCheckReport says what the checks that a node agent runs last saw on its
           node. It has the name of the node and is deleted with it. It is a record
           for humans: Kuratio decides nothing by it, that is what Incidents are for.
         properties:

@@ -35,7 +35,7 @@ import (
 var _ = Describe("Policy Controller", func() {
 	ctx := context.Background()
 
-	reconcilePolicy := func(p *kur8iov1alpha1.Policy) *metav1.Condition {
+	reconcilePolicy := func(p *kur8iov1alpha1.KuratioPolicy) *metav1.Condition {
 		r := &PolicyReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(),
 			Clock: clocktesting.NewFakePassiveClock(time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC))}
 		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(p)})
@@ -48,7 +48,7 @@ var _ = Describe("Policy Controller", func() {
 		t0 := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 		clk := clocktesting.NewFakePassiveClock(t0)
 		r := &PolicyReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Clock: clk}
-		run := func(p *kur8iov1alpha1.Policy) (kur8iov1alpha1.DomainStatus, time.Duration) {
+		run := func(p *kur8iov1alpha1.KuratioPolicy) (kur8iov1alpha1.DomainStatus, time.Duration) {
 			GinkgoHelper()
 			res, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(p)})
 			Expect(err).NotTo(HaveOccurred())
@@ -74,7 +74,7 @@ var _ = Describe("Policy Controller", func() {
 		inc := validIncident("soak-inc")
 		create(ctx, inc)
 		DeferCleanup(k8sClient.Delete, ctx, inc)
-		rem := &kur8iov1alpha1.Remediation{Name: "soak-rem", Spec: kur8iov1alpha1.RemediationSpec{
+		rem := &kur8iov1alpha1.KuratioRemediation{Name: "soak-rem", Spec: kur8iov1alpha1.RemediationSpec{
 			IncidentRef: inc.Name, RunbookRef: "rb", RunbookGeneration: 1, Risk: kur8iov1alpha1.RiskLow, Target: inc.Spec.Target}}
 		create(ctx, rem)
 		DeferCleanup(k8sClient.Delete, ctx, rem)

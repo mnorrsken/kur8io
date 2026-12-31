@@ -179,9 +179,9 @@ type Input struct {
 	Now time.Time
 
 	// Policy is the cluster Policy, or nil if there is none.
-	Policy *kur8iov1alpha1.Policy
+	Policy *kur8iov1alpha1.KuratioPolicy
 	// Runbook to run. Its status carries the circuit-breaker state.
-	Runbook *kur8iov1alpha1.Runbook
+	Runbook *kur8iov1alpha1.KuratioRunbook
 	// Target of the remediation.
 	Target kur8iov1alpha1.Target
 	// Approval set on the remediation by a human, if any.
@@ -389,7 +389,7 @@ func checkCircuitBreaker(in Input) []Finding {
 // SameActions reports whether two runbooks do the same: the same actions with
 // the same parameters, in the same order. Names, timeouts, preconditions and
 // risk may differ.
-func SameActions(a, b *kur8iov1alpha1.Runbook) bool {
+func SameActions(a, b *kur8iov1alpha1.KuratioRunbook) bool {
 	return slices.EqualFunc(a.Spec.Steps, b.Spec.Steps, func(x, y kur8iov1alpha1.Step) bool {
 		return equality.Semantic.DeepEqual(x.Action, y.Action)
 	})

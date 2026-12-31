@@ -5,18 +5,18 @@ This is a pre-alpha build. WARNING: policy pack unsafe. Kuratio runs every
 repair without asking, from now on: it may reboot nodes, restart k3s servers
 and grow volumes. Stop it at any time:
 
-  kubectl annotate policy.kur8io.nlforge.se cluster kur8io.nlforge.se/pause=true
+  kubectl annotate kuratiopolicy.kur8io.nlforge.se cluster kur8io.nlforge.se/pause=true
 {{- else if eq (.Values.policyPack | default "none") "node-recovery" -}}
 This is a pre-alpha build. Policy pack node-recovery: Kuratio repairs nodes
 that stop responding by itself, and may reboot them. Other repairs it proposes,
 and they wait for your approval. Stop it at any time:
 
-  kubectl annotate policy.kur8io.nlforge.se cluster kur8io.nlforge.se/pause=true
+  kubectl annotate kuratiopolicy.kur8io.nlforge.se cluster kur8io.nlforge.se/pause=true
 {{- else if eq (.Values.policyPack | default "none") "suggest" -}}
 This is a pre-alpha build. Policy pack suggest: Kuratio proposes repairs and
 runs none of them until you approve it. See what waits:
 
-  kubectl get remediations.kur8io.nlforge.se
+  kubectl get kuratioremediations.kur8io.nlforge.se
 {{- else -}}
 This is a pre-alpha build. Every domain starts in observe: Kuratio records
 incidents and diagnoses but changes nothing until the cluster Policy sets a

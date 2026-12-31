@@ -40,8 +40,8 @@ const (
 
 func d(x time.Duration) metav1.Duration { return metav1.Duration{Duration: x} }
 
-func enforcePolicy() *kur8iov1alpha1.Policy {
-	return &kur8iov1alpha1.Policy{
+func enforcePolicy() *kur8iov1alpha1.KuratioPolicy {
+	return &kur8iov1alpha1.KuratioPolicy{
 		Name: kur8iov1alpha1.PolicyName,
 		Spec: kur8iov1alpha1.PolicySpec{
 			DefaultMode: kur8iov1alpha1.ModeObserve,
@@ -57,7 +57,7 @@ func baseInput() Input {
 	return Input{
 		Now:    now,
 		Policy: enforcePolicy(),
-		Runbook: &kur8iov1alpha1.Runbook{
+		Runbook: &kur8iov1alpha1.KuratioRunbook{
 			Name: "restart-kubelet",
 			Spec: kur8iov1alpha1.RunbookSpec{
 				Domain:   domain,
@@ -590,7 +590,7 @@ func TestSameActions(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			a, b := &kur8iov1alpha1.Runbook{}, &kur8iov1alpha1.Runbook{}
+			a, b := &kur8iov1alpha1.KuratioRunbook{}, &kur8iov1alpha1.KuratioRunbook{}
 			a.Spec.Steps, b.Spec.Steps = tt.a, tt.b
 			if got := SameActions(a, b); got != tt.want {
 				t.Errorf("SameActions = %v, want %v", got, tt.want)

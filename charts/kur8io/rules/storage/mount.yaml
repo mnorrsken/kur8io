@@ -18,7 +18,7 @@
 # Fault test: test/fault/storage_test.go (kind with the CSI hostpath
 # driver: its node pod frozen, a pod with a new volume scheduled there).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: storage-mount-failing
 spec:
@@ -45,7 +45,7 @@ spec:
       expression: object.message
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: storage-recreate-pod-mount-failed
 spec:

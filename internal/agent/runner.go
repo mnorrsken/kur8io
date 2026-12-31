@@ -149,7 +149,7 @@ func (r *Runner) tick(ctx context.Context) {
 		r.last, r.running = map[string]time.Time{}, map[string]bool{}
 		r.fault, r.failed = map[string]bool{}, map[string]noAnswer{}
 	}
-	var due []kur8iov1alpha1.Check
+	var due []kur8iov1alpha1.KuratioCheck
 	here := map[string]bool{}
 	for _, c := range snap.Checks {
 		if !applies(&c, snap.Node, snap.Policy) {
@@ -193,7 +193,7 @@ func (r *Runner) tick(ctx context.Context) {
 // calls is listed in the Policy. A plugin the admin has not listed is not
 // an error here: the cluster may run another CNI, and the check's Plugins
 // condition says why it does not run.
-func applies(c *kur8iov1alpha1.Check, node *corev1.Node, pol *kur8iov1alpha1.Policy) bool {
+func applies(c *kur8iov1alpha1.KuratioCheck, node *corev1.Node, pol *kur8iov1alpha1.KuratioPolicy) bool {
 	if cond := meta.FindStatusCondition(c.Status.Conditions, kur8iov1alpha1.ConditionReady); cond != nil &&
 		cond.Status == metav1.ConditionFalse {
 		return false
@@ -226,7 +226,7 @@ func applies(c *kur8iov1alpha1.Check, node *corev1.Node, pol *kur8iov1alpha1.Pol
 }
 
 // RunCheck probes once, evaluates the check and records the result.
-func (r *Runner) RunCheck(ctx context.Context, c *kur8iov1alpha1.Check, node *corev1.Node) {
+func (r *Runner) RunCheck(ctx context.Context, c *kur8iov1alpha1.KuratioCheck, node *corev1.Node) {
 	log := logf.FromContext(ctx).WithValues("check", c.Name)
 	// During an upgrade the new Checks reach the API before the new agents
 	// run. A probe this agent does not have says nothing about the node: it
@@ -363,7 +363,7 @@ func (r *Runner) RunCheck(ctx context.Context, c *kur8iov1alpha1.Check, node *co
 // and says whether one has the fault. unknown is why a plugin could not judge
 // one; the others count all the same. err is an expression that failed: then
 // none do.
-func (r *Runner) judge(ctx context.Context, c *kur8iov1alpha1.Check, items []incident.Item, res probe.Result,
+func (r *Runner) judge(ctx context.Context, c *kur8iov1alpha1.KuratioCheck, items []incident.Item, res probe.Result,
 	nodeVar map[string]any) (obs []incident.Observation, fault bool, unknown, err error) {
 	maint := incident.MaintenanceNames(r.Store.Get().Policy)
 	obs = make([]incident.Observation, 0, len(items))

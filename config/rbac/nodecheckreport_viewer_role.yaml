@@ -16,7 +16,7 @@ rules:
 - apiGroups:
   - kur8io.nlforge.se
   resources:
-  - nodecheckreports
+  - kurationodecheckreports
   verbs:
   - get
   - list
@@ -24,6 +24,6 @@ rules:
 - apiGroups:
   - kur8io.nlforge.se
   resources:
-  - nodecheckreports/status
+  - kurationodecheckreports/status
   verbs:
   - get

@@ -3,7 +3,7 @@
 {{- fail (printf "platform.mode is %q; use observe, suggest or enforce" $p.mode) }}
 {{- end }}
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Policy
+kind: KuratioAppPolicy
 metadata:
   name: platform
   labels:

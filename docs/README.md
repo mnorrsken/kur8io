@@ -66,6 +66,6 @@ To see the exact condition of a check, or the steps of a runbook, read the files
 in [`charts/kur8io/rules`](../charts/kur8io/rules), or ask the cluster:
 
 ```sh
-kubectl get check.kur8io.nlforge.se <name> -o yaml
-kubectl get runbook.kur8io.nlforge.se <name> -o yaml
+kubectl get kuratiocheck.kur8io.nlforge.se <name> -o yaml
+kubectl get kuratiorunbook.kur8io.nlforge.se <name> -o yaml
 ```

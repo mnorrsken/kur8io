@@ -321,7 +321,7 @@ func breakCNPG(ctx context.Context, t *testing.T) {
 		}
 	}
 	// It waits an hour, which is too long for a test.
-	var chk kur8iov1alpha1.Check
+	var chk kur8iov1alpha1.KuratioCheck
 	if err := env.Client.Get(ctx, client.ObjectKey{Name: "database-cnpg-instances-missing"}, &chk); err != nil {
 		t.Fatal(err)
 	}
@@ -372,8 +372,8 @@ func recreated(ctx context.Context, t *testing.T, primary, replica string) {
 	}
 }
 
-func replicaIncident(ctx context.Context, name string) func() *kur8iov1alpha1.Incident {
-	return func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, cnpgReplicaCheck, name) }
+func replicaIncident(ctx context.Context, name string) func() *kur8iov1alpha1.KuratioIncident {
+	return func() *kur8iov1alpha1.KuratioIncident { return incidentForTarget(ctx, cnpgReplicaCheck, name) }
 }
 
 // TestCNPGReplicaDamaged: a replica's control file is empty after a crash.
@@ -472,7 +472,7 @@ func TestCNPGNoPrimary(t *testing.T) {
 	if now := ids(ctx, name); now != cnpgBefore[name] {
 		t.Errorf("%s was replaced: %+v, before %+v", name, now, cnpgBefore[name])
 	}
-	var rems kur8iov1alpha1.RemediationList
+	var rems kur8iov1alpha1.KuratioRemediationList
 	if err := env.Client.List(ctx, &rems); err != nil {
 		t.Fatal(err)
 	}

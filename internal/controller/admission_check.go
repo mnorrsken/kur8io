@@ -81,7 +81,7 @@ func (r *CheckReconciler) admit(ctx context.Context, obj client.Object) error {
 
 // runAdmission creates one object of each kind with dry run and writes an
 // observation for each webhook that could not be called.
-func (r *CheckReconciler) runAdmission(ctx context.Context, chk *kur8iov1alpha1.Check,
+func (r *CheckReconciler) runAdmission(ctx context.Context, chk *kur8iov1alpha1.KuratioCheck,
 	now time.Time) (outcome, error) {
 	if r.Namespace == "" {
 		return outcome{}, errors.New("the controller does not know its own namespace")

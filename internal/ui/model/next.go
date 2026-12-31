@@ -20,8 +20,8 @@ type Next struct {
 
 // Next asks Kuratio's rules about a runbook. A Kuratio that does not report
 // whether its node agent is installed is taken to have it.
-func (s *Snapshot) Next(rb *kv1.Runbook) Next {
-	var policy *kv1.Policy
+func (s *Snapshot) Next(rb *kv1.KuratioRunbook) Next {
+	var policy *kv1.KuratioPolicy
 	if p := s.Policy(); p != nil {
 		policy = &p.Typed
 	}
@@ -68,7 +68,7 @@ const (
 // blocked reads from a remediation's own status whether something keeps it
 // from going on. It works out nothing itself: Kuratio sets Progressing to False
 // with every rule that holds the remediation.
-func blocked(rem *kv1.Remediation) Blocked {
+func blocked(rem *kv1.KuratioRemediation) Blocked {
 	switch rem.Status.Phase {
 	case kv1.RemediationSkipped, kv1.RemediationRejected:
 		return BlockedStopped
@@ -89,7 +89,7 @@ func blocked(rem *kv1.Remediation) Blocked {
 }
 
 // runners says who runs a runbook's steps: "controller", "agent" or both.
-func runners(rb *kv1.Runbook) []string {
+func runners(rb *kv1.KuratioRunbook) []string {
 	out := []string{}
 	controller := false
 	for _, st := range rb.Spec.Steps {

@@ -16,7 +16,7 @@
 # frozen, with the runtime and kubelet checks paused on that node so only
 # this rule acts).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: node-kubelet-pleg-unhealthy
 spec:

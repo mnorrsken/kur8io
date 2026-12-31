@@ -94,10 +94,10 @@ var _ = Describe("The networking rules", func() {
 		Expect(json.Unmarshal([]byte(doc), &out)).To(Succeed(), doc)
 		return fix(out)
 	}
-	lookup := func(name string) *kur8iov1alpha1.Check {
+	lookup := func(name string) *kur8iov1alpha1.KuratioCheck {
 		GinkgoHelper()
 		checks, _ := loadRules()
-		i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.Check) bool { return c.Name == name })
+		i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.KuratioCheck) bool { return c.Name == name })
 		Expect(i).To(BeNumerically(">=", 0))
 		return checks[i]
 	}
@@ -411,24 +411,24 @@ var _ = Describe("The networking rules", func() {
 
 var _ = Describe("Related and optional objects of a check", func() {
 	ctx := context.Background()
-	run := func(c *kur8iov1alpha1.Check, maxObjects int) (*kur8iov1alpha1.Check, []kur8iov1alpha1.Incident, error) {
+	run := func(c *kur8iov1alpha1.KuratioCheck, maxObjects int) (*kur8iov1alpha1.KuratioCheck, []kur8iov1alpha1.KuratioIncident, error) {
 		GinkgoHelper()
 		Expect(k8sClient.Create(ctx, c)).To(Succeed())
 		DeferCleanup(func() {
 			Expect(k8sClient.Delete(ctx, c)).To(Succeed())
-			Expect(k8sClient.DeleteAllOf(ctx, &kur8iov1alpha1.Incident{}, client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
+			Expect(k8sClient.DeleteAllOf(ctx, &kur8iov1alpha1.KuratioIncident{}, client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
 		})
 		r := &CheckReconciler{Client: k8sClient, APIReader: k8sClient, RESTMapper: k8sClient.RESTMapper(), Engine: newEngine(),
 			Clock: clocktesting.NewFakeClock(testT0), MaxObjects: maxObjects}
 		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(c)})
-		var got kur8iov1alpha1.Check
+		var got kur8iov1alpha1.KuratioCheck
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(c), &got)).To(Succeed())
-		var list kur8iov1alpha1.IncidentList
+		var list kur8iov1alpha1.KuratioIncidentList
 		Expect(k8sClient.List(ctx, &list, client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
 		return &got, list.Items, err
 	}
-	check := func(name string, src kur8iov1alpha1.KubernetesSource, fault string) *kur8iov1alpha1.Check {
-		c := &kur8iov1alpha1.Check{Spec: kur8iov1alpha1.CheckSpec{Domain: testDomain, FaultWhen: kur8iov1alpha1.CELExpression(fault),
+	check := func(name string, src kur8iov1alpha1.KubernetesSource, fault string) *kur8iov1alpha1.KuratioCheck {
+		c := &kur8iov1alpha1.KuratioCheck{Spec: kur8iov1alpha1.CheckSpec{Domain: testDomain, FaultWhen: kur8iov1alpha1.CELExpression(fault),
 			Source: kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourceKubernetes, Kubernetes: &src}}}
 		c.Name = name
 		return c

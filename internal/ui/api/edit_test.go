@@ -57,7 +57,7 @@ func (f *fakeEditor) Get(context.Context, string, string, string) (map[string]an
 	return o, nil
 }
 
-var gr = schema.GroupResource{Group: "kur8io.nlforge.se", Resource: "checks"}
+var gr = schema.GroupResource{Group: "kur8io.nlforge.se", Resource: "kuratiochecks"}
 
 func meta(o map[string]any) map[string]any { return o["metadata"].(map[string]any) }
 
@@ -74,7 +74,7 @@ func (f *fakeEditor) Update(_ context.Context, token, resource string, o map[str
 
 func disk() map[string]any {
 	return map[string]any{
-		"apiVersion": "kur8io.nlforge.se/v1alpha1", "kind": "Check",
+		"apiVersion": "kur8io.nlforge.se/v1alpha1", "kind": "KuratioCheck",
 		"metadata": map[string]any{"name": "disk", "uid": "u-1", "resourceVersion": "1"},
 		"spec":     map[string]any{"domain": "node", "faultWhen": "result.percent > 90"},
 	}
@@ -217,7 +217,7 @@ func TestEditErrors(t *testing.T) {
 		{apierrors.NewForbidden(gr, "disk", errors.New("no")), 403},
 		{apierrors.NewUnauthorized("no"), 403},
 		{apierrors.NewNotFound(gr, "disk"), 404},
-		{apierrors.NewInvalid(schema.GroupKind{Kind: "Check"}, "disk", nil), 422},
+		{apierrors.NewInvalid(schema.GroupKind{Kind: "KuratioCheck"}, "disk", nil), 422},
 		{apierrors.NewBadRequest(`unknown field "spec.x"`), 422},
 		{errors.New("connection refused"), 502},
 	}
@@ -230,7 +230,7 @@ func TestEditErrors(t *testing.T) {
 }
 
 func TestStatusText(t *testing.T) {
-	invalid := apierrors.NewInvalid(schema.GroupKind{Kind: "Check"}, "disk", field.ErrorList{
+	invalid := apierrors.NewInvalid(schema.GroupKind{Kind: "KuratioCheck"}, "disk", field.ErrorList{
 		field.Required(field.NewPath("spec", "domain"), ""),
 		field.Invalid(nil, nil, "some validation rules were not checked"),
 	})

@@ -20,7 +20,7 @@ var update = flag.Bool("update", false, "write schemas.json from the CRDs")
 func TestSchemas(t *testing.T) {
 	all := map[string]any{}
 	for resource := range edit.Kinds {
-		b, err := os.ReadFile(filepath.Join("../../../config/crd/bases", kube.Group+"_"+resource+".yaml"))
+		b, err := os.ReadFile(filepath.Join("../../../config/crd/bases", kube.Group+"_kuratio"+resource+".yaml"))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -18,7 +18,7 @@
 #
 # Fault test: test/fault/network_policy_test.go (kind).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-policy-blocks-dns
 spec:
@@ -43,7 +43,7 @@ spec:
       expression: result.podCount
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-policy-blocks-api
 spec:
@@ -68,7 +68,7 @@ spec:
       expression: result.podCount
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-policy-blocks-dns-server
 spec:

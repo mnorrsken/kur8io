@@ -109,7 +109,7 @@ func (w *world) allowRepair(namespace string) {
 	time.Sleep(500 * time.Millisecond)
 }
 
-func progressing(r kur8iov1alpha1.Remediation) string {
+func progressing(r kur8iov1alpha1.KuratioRemediation) string {
 	if c := meta.FindStatusCondition(r.Status.Conditions, kur8iov1alpha1.ConditionProgressing); c != nil {
 		return c.Reason + ": " + c.Message
 	}
@@ -118,7 +118,7 @@ func progressing(r kur8iov1alpha1.Remediation) string {
 
 func (w *world) canRepair(namespace string) metav1.ConditionStatus {
 	w.Helper()
-	var p kur8iov1alpha1.Policy
+	var p kur8iov1alpha1.KuratioPolicy
 	if err := admin.Get(w.ctx, client.ObjectKey{Namespace: namespace, Name: workloadsv1alpha1.TeamPolicyName}, &p); err != nil {
 		w.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestTeams(t *testing.T) {
 			t.Errorf("%s has incidents %v", ns, got)
 		}
 	}
-	var p kur8iov1alpha1.Policy
+	var p kur8iov1alpha1.KuratioPolicy
 	if err := admin.Get(w.ctx, client.ObjectKey{Namespace: platformNS, Name: workloadsv1alpha1.TeamPolicyName}, &p); err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestTeams(t *testing.T) {
 	}
 
 	// What a team has goes with its Policy.
-	var incs kur8iov1alpha1.IncidentList
+	var incs kur8iov1alpha1.KuratioIncidentList
 	if err := admin.List(w.ctx, &incs, client.InNamespace(shopNS)); err != nil || len(incs.Items) != 1 {
 		t.Fatalf("incidents %d, %v", len(incs.Items), err)
 	}
@@ -199,8 +199,8 @@ func TestTeams(t *testing.T) {
 
 func (w *world) sharedNamesNoTeam() {
 	w.Helper()
-	var checks kur8iov1alpha1.CheckList
-	var runbooks kur8iov1alpha1.RunbookList
+	var checks kur8iov1alpha1.KuratioCheckList
+	var runbooks kur8iov1alpha1.KuratioRunbookList
 	var events corev1.EventList
 	for _, l := range []client.ObjectList{&checks, &runbooks, &events} {
 		if err := admin.List(w.ctx, l, client.InNamespace(own)); err != nil {
@@ -244,7 +244,7 @@ func TestPlatformDecides(t *testing.T) {
 		t.Fatalf("a repair in observe mode: %+v", rems)
 	}
 
-	var platform kur8iov1alpha1.Policy
+	var platform kur8iov1alpha1.KuratioPolicy
 	key := client.ObjectKey{Namespace: own, Name: workloadsv1alpha1.PlatformPolicyName}
 	if err := admin.Get(w.ctx, key, &platform); err != nil {
 		t.Fatal(err)
@@ -338,11 +338,11 @@ func TestOtherNamespace(t *testing.T) {
 	w.allowRepair(shopNS)
 	w.allowRepair(bankNS)
 	w.run(9 * time.Minute)
-	var incs kur8iov1alpha1.IncidentList
+	var incs kur8iov1alpha1.KuratioIncidentList
 	if err := admin.List(w.ctx, &incs, client.InNamespace(shopNS)); err != nil || len(incs.Items) != 1 {
 		t.Fatalf("incidents for %s: %d, %v", inc.Name, len(incs.Items), err)
 	}
-	var rb kur8iov1alpha1.Runbook
+	var rb kur8iov1alpha1.KuratioRunbook
 	if err := admin.Get(w.ctx, client.ObjectKey{Namespace: own, Name: "workload-restart-not-ready-pod"}, &rb); err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +351,7 @@ func TestOtherNamespace(t *testing.T) {
 		{Kind: kindPod, Name: victim.Name},
 	} {
 		for _, dry := range []bool{false, true} {
-			w.create(&kur8iov1alpha1.Remediation{Namespace: shopNS, Name: fmt.Sprintf("forged-%d-%v", i, dry),
+			w.create(&kur8iov1alpha1.KuratioRemediation{Namespace: shopNS, Name: fmt.Sprintf("forged-%d-%v", i, dry),
 				Spec: kur8iov1alpha1.RemediationSpec{IncidentRef: incs.Items[0].Name, RunbookRef: rb.Name, RunbookGeneration: rb.Generation,
 					Risk: kur8iov1alpha1.RiskLow, Target: target, DryRun: dry, Approval: kur8iov1alpha1.ApprovalApproved}})
 		}
@@ -378,13 +378,13 @@ func TestBreaker(t *testing.T) {
 	w.allowRepair(shopNS)
 	p := w.hung(shopNS)
 	w.run(8 * time.Minute)
-	var incs kur8iov1alpha1.IncidentList
+	var incs kur8iov1alpha1.KuratioIncidentList
 	if err := admin.List(w.ctx, &incs, client.InNamespace(shopNS)); err != nil || len(incs.Items) != 1 {
 		t.Fatalf("incidents: %d, %v", len(incs.Items), err)
 	}
 	for i := range 3 {
 		at := metav1.NewTime(w.clock.Now().Add(-time.Duration(10+i) * time.Hour))
-		w.status(&kur8iov1alpha1.Remediation{Namespace: shopNS, Name: fmt.Sprintf("failed-%d", i),
+		w.status(&kur8iov1alpha1.KuratioRemediation{Namespace: shopNS, Name: fmt.Sprintf("failed-%d", i),
 			Spec: kur8iov1alpha1.RemediationSpec{IncidentRef: incs.Items[0].Name, RunbookRef: "workload-restart-not-ready-pod", RunbookGeneration: 1,
 				Risk: kur8iov1alpha1.RiskLow, Target: incs.Items[0].Spec.Target},
 			Status: kur8iov1alpha1.RemediationStatus{Phase: kur8iov1alpha1.RemediationFailed, StartTime: &at, CompletionTime: &at}})
@@ -393,7 +393,7 @@ func TestBreaker(t *testing.T) {
 	if !w.exists(p) {
 		t.Fatal("restarted after three failures in a row")
 	}
-	if !slices.ContainsFunc(w.remediations(shopNS), func(r kur8iov1alpha1.Remediation) bool {
+	if !slices.ContainsFunc(w.remediations(shopNS), func(r kur8iov1alpha1.KuratioRemediation) bool {
 		return r.Status.Phase == kur8iov1alpha1.RemediationSkipped && strings.Contains(progressing(r), string(safety.ReasonCircuitOpen))
 	}) {
 		t.Errorf("no remediation says why: %+v", w.remediations(shopNS))
@@ -422,7 +422,7 @@ func TestTooManyObjects(t *testing.T) {
 	if got := w.incidents(bankNS, "workload-job-failed"); len(got) != 1 {
 		t.Errorf("incidents of team-bank: %v", got)
 	}
-	var c kur8iov1alpha1.Check
+	var c kur8iov1alpha1.KuratioCheck
 	if err := admin.Get(w.ctx, client.ObjectKey{Namespace: own, Name: "workload-job-failed"}, &c); err != nil {
 		t.Fatal(err)
 	}
@@ -539,7 +539,7 @@ func TestRules(t *testing.T) {
 		Status: policyv1.PodDisruptionBudgetStatus{ExpectedPods: 0}})
 
 	w.run(75 * time.Minute)
-	var checks kur8iov1alpha1.CheckList
+	var checks kur8iov1alpha1.KuratioCheckList
 	if err := admin.List(w.ctx, &checks, client.InNamespace(own)); err != nil {
 		t.Fatal(err)
 	}
@@ -552,7 +552,7 @@ func TestRules(t *testing.T) {
 			t.Errorf("%s found %v, want %v", c.Name, got, want[c.Name])
 		}
 	}
-	var incs kur8iov1alpha1.IncidentList
+	var incs kur8iov1alpha1.KuratioIncidentList
 	if err := admin.List(w.ctx, &incs, client.InNamespace(ns)); err != nil {
 		t.Fatal(err)
 	}
@@ -794,7 +794,7 @@ func TestManager(t *testing.T) {
 	bad.Status = failedJob(time.Now())
 	w.status(bad)
 	// A team's own check counts for nothing, for now.
-	w.create(&kur8iov1alpha1.Check{Namespace: shopNS, Name: "own", Spec: kur8iov1alpha1.CheckSpec{Domain: "workloads",
+	w.create(&kur8iov1alpha1.KuratioCheck{Namespace: shopNS, Name: "own", Spec: kur8iov1alpha1.CheckSpec{Domain: "workloads",
 		Source: kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourceKubernetes,
 			Kubernetes: &kur8iov1alpha1.KubernetesSource{APIVersion: "v1", Kind: kindPod}}, FaultWhen: "true"}})
 
@@ -812,14 +812,14 @@ func TestManager(t *testing.T) {
 	for end := time.Now().Add(30 * time.Second); ; time.Sleep(200 * time.Millisecond) {
 		// The bundle is the last thing that is written about the incident. Other
 		// checks and runbooks may still wait for their first turn.
-		var checks kur8iov1alpha1.CheckList
-		var runbooks kur8iov1alpha1.RunbookList
-		var incs kur8iov1alpha1.IncidentList
+		var checks kur8iov1alpha1.KuratioCheckList
+		var runbooks kur8iov1alpha1.KuratioRunbookList
+		var incs kur8iov1alpha1.KuratioIncidentList
 		if err := errors.Join(admin.List(w.ctx, &checks, client.InNamespace(own)), admin.List(w.ctx, &runbooks, client.InNamespace(own))); err != nil {
 			t.Fatal(err)
 		}
-		waiting := slices.ContainsFunc(checks.Items, func(c kur8iov1alpha1.Check) bool { return len(c.Status.Conditions) == 0 }) ||
-			slices.ContainsFunc(runbooks.Items, func(r kur8iov1alpha1.Runbook) bool { return len(r.Status.Conditions) == 0 })
+		waiting := slices.ContainsFunc(checks.Items, func(c kur8iov1alpha1.KuratioCheck) bool { return len(c.Status.Conditions) == 0 }) ||
+			slices.ContainsFunc(runbooks.Items, func(r kur8iov1alpha1.KuratioRunbook) bool { return len(r.Status.Conditions) == 0 })
 		if err := admin.List(w.ctx, &incs, client.InNamespace(shopNS)); err != nil {
 			t.Fatal(err)
 		}

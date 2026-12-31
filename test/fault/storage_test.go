@@ -205,7 +205,7 @@ func TestStorageVolumeAttachmentNodeGone(t *testing.T) {
 	t.Cleanup(func() { _ = env.Client.Delete(context.Background(), va) })
 	created := time.Now()
 
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, vaGoneCheck, va.Name) },
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentForTarget(ctx, vaGoneCheck, va.Name) },
 		created, 15*time.Minute)
 	if rem.Spec.RunbookRef != "storage-delete-stale-volumeattachment" {
 		t.Fatalf("runbook %s ran", rem.Spec.RunbookRef)
@@ -236,7 +236,7 @@ func TestStorageVolumeAttachmentDetachStuck(t *testing.T) {
 		t.Fatal(err)
 	}
 	deleted := time.Now()
-	inc := waitUndiagnosed(t, func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, vaStuckCheck, va.Name) },
+	inc := waitUndiagnosed(t, func() *kur8iov1alpha1.KuratioIncident { return incidentForTarget(ctx, vaStuckCheck, va.Name) },
 		deleted, 14*time.Minute)
 	if !hasEvidence(inc, "finalizers", testFinalizer) {
 		t.Fatalf("evidence %v does not name the finalizer", inc.Status.Evidence)
@@ -282,7 +282,7 @@ func TestStorageStuckTerminating(t *testing.T) {
 	deleted := time.Now()
 	for _, c := range []struct{ check, target string }{{pvcStuckCheck, pvc.Name}, {pvStuckCheck, pv.Name}} {
 		name := quickCopy(ctx, t, c.check)
-		inc := waitUndiagnosed(t, func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, name, c.target) },
+		inc := waitUndiagnosed(t, func() *kur8iov1alpha1.KuratioIncident { return incidentForTarget(ctx, name, c.target) },
 			deleted, 5*time.Minute)
 		if !hasEvidence(inc, "finalizers", testFinalizer) {
 			t.Fatalf("evidence %v does not name the finalizer", inc.Status.Evidence)
@@ -333,7 +333,7 @@ func TestStorageVolumeDeleteFailing(t *testing.T) {
 // waits an hour, deleted with its incidents at the end of the test.
 func quickCopy(ctx context.Context, t *testing.T, check string) string {
 	t.Helper()
-	var orig kur8iov1alpha1.Check
+	var orig kur8iov1alpha1.KuratioCheck
 	if err := env.Client.Get(ctx, client.ObjectKey{Name: check}, &orig); err != nil {
 		t.Fatal(err)
 	}
@@ -341,7 +341,7 @@ func quickCopy(ctx context.Context, t *testing.T, check string) string {
 	if !strings.Contains(expr, "duration('1h')") {
 		t.Fatalf("check %s waits no hour: %s", check, expr)
 	}
-	c := &kur8iov1alpha1.Check{Name: check + "-quick", Spec: *orig.Spec.DeepCopy()}
+	c := &kur8iov1alpha1.KuratioCheck{Name: check + "-quick", Spec: *orig.Spec.DeepCopy()}
 	c.Spec.FaultWhen = kur8iov1alpha1.CELExpression(strings.ReplaceAll(expr, "duration('1h')", "duration('1m')"))
 	c.Spec.Interval = metav1.Duration{Duration: 30 * time.Second}
 	if err := env.Client.Create(ctx, c); err != nil {
@@ -350,12 +350,12 @@ func quickCopy(ctx context.Context, t *testing.T, check string) string {
 	t.Cleanup(func() {
 		ctx := context.Background()
 		_ = env.Client.Delete(ctx, c)
-		_ = env.Client.DeleteAllOf(ctx, &kur8iov1alpha1.Incident{}, client.MatchingLabels{"kur8io.nlforge.se/check": c.Name})
+		_ = env.Client.DeleteAllOf(ctx, &kur8iov1alpha1.KuratioIncident{}, client.MatchingLabels{"kur8io.nlforge.se/check": c.Name})
 	})
 	return c.Name
 }
 
-func hasEvidence(inc *kur8iov1alpha1.Incident, name, contains string) bool {
+func hasEvidence(inc *kur8iov1alpha1.KuratioIncident, name, contains string) bool {
 	for _, e := range inc.Status.Evidence {
 		if string(e.Name) == name && strings.Contains(e.Value, contains) {
 			return true
@@ -373,7 +373,7 @@ func TestStorageProvisioningFailed(t *testing.T) {
 	defer dump(t)
 	pvc := claim(ctx, t, "kur8io-fault-too-big", csiStorageClass, "2Ti")
 	created := time.Now()
-	waitUndiagnosed(t, func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, pvcFailedCheck, pvc.Name) },
+	waitUndiagnosed(t, func() *kur8iov1alpha1.KuratioIncident { return incidentForTarget(ctx, pvcFailedCheck, pvc.Name) },
 		created, 15*time.Minute)
 }
 
@@ -388,7 +388,7 @@ func TestStorageProvisionerHung(t *testing.T) {
 	frozen := time.Now()
 	pvc := claim(ctx, t, "kur8io-fault-waiting", csiStorageClass, "1Mi")
 
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, pvcWaitingCheck, pvc.Name) },
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentForTarget(ctx, pvcWaitingCheck, pvc.Name) },
 		frozen, 18*time.Minute)
 	if rem.Spec.RunbookRef != "storage-restart-provisioner" {
 		t.Fatalf("runbook %s ran", rem.Spec.RunbookRef)
@@ -422,7 +422,7 @@ func TestStorageAttachFailing(t *testing.T) {
 		pod = pods[0].Name
 		return true, pod
 	})
-	inc := waitUndiagnosed(t, func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, attachCheck, pod) },
+	inc := waitUndiagnosed(t, func() *kur8iov1alpha1.KuratioIncident { return incidentForTarget(ctx, attachCheck, pod) },
 		frozen, 16*time.Minute)
 	if !hasEvidence(inc, "message", "attach") {
 		t.Fatalf("evidence %v", inc.Status.Evidence)
@@ -457,7 +457,7 @@ func TestStorageDriverHung(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, csiDriverCheck, csiPluginPod) },
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentForTarget(ctx, csiDriverCheck, csiPluginPod) },
 		frozen, 12*time.Minute)
 	if rem.Spec.RunbookRef != "storage-restart-csi-driver-pod" {
 		t.Fatalf("runbook %s ran", rem.Spec.RunbookRef)
@@ -492,7 +492,7 @@ func TestStorageDriverHung(t *testing.T) {
 	// A recreation, if one was tried, did not delete the pod while the
 	// driver was down: its precondition skipped it.
 	if ref := mount.Status.RemediationRef; ref != "" {
-		var r kur8iov1alpha1.Remediation
+		var r kur8iov1alpha1.KuratioRemediation
 		if err := env.Client.Get(ctx, client.ObjectKey{Name: ref}, &r); err != nil {
 			t.Fatal(err)
 		}
@@ -546,7 +546,7 @@ func TestStorageDriverNotRegistered(t *testing.T) {
 		pod = pods[0]
 		return true, pod.Name
 	})
-	inc := waitUndiagnosed(t, func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, unregisteredCheck, pod.Name) },
+	inc := waitUndiagnosed(t, func() *kur8iov1alpha1.KuratioIncident { return incidentForTarget(ctx, unregisteredCheck, pod.Name) },
 		started, 12*time.Minute)
 	if inc.Spec.NodeName != node || !hasEvidence(inc, "message", driver) {
 		t.Fatalf("incident on node %q with evidence %v; want %s and the driver", inc.Spec.NodeName, inc.Status.Evidence, node)
@@ -558,7 +558,7 @@ func TestStorageDriverNotRegistered(t *testing.T) {
 	})
 	time.Sleep(2 * time.Minute)
 	if ref := incidentForTarget(ctx, mountCheck, pod.Name).Status.RemediationRef; ref != "" {
-		var r kur8iov1alpha1.Remediation
+		var r kur8iov1alpha1.KuratioRemediation
 		if err := env.Client.Get(ctx, client.ObjectKey{Name: ref}, &r); err != nil {
 			t.Fatal(err)
 		}
@@ -612,7 +612,7 @@ func TestStorageDriverCrashLooping(t *testing.T) {
 		pod = pods[0]
 		return true, pod.Name
 	})
-	inc := waitUndiagnosed(t, func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, csiCrashCheck, pod.Name) },
+	inc := waitUndiagnosed(t, func() *kur8iov1alpha1.KuratioIncident { return incidentForTarget(ctx, csiCrashCheck, pod.Name) },
 		started, 12*time.Minute)
 	if !hasEvidence(inc, "last-exit", "exit") {
 		t.Fatalf("evidence %v has no last exit", inc.Status.Evidence)
@@ -684,7 +684,7 @@ func TestStorageVolumeFilesystemError(t *testing.T) {
 	if out := nodeExec(t, node, "cat", "/sys/fs/ext4/"+strings.TrimPrefix(dev, "/dev/")+"/errors_count"); out == "0" {
 		t.Fatal("ext4 counted no error")
 	}
-	inc := waitUndiagnosed(t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, filesystemCheck, node) },
+	inc := waitUndiagnosed(t, func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, filesystemCheck, node) },
 		broken, 4*time.Minute)
 	if !hasEvidence(inc, "volumes", "pod "+string(pod.UID)+" volume "+name) {
 		t.Fatalf("evidence %v does not name pod %s and volume %s", inc.Status.Evidence, pod.UID, name)
@@ -739,7 +739,7 @@ func TestStorageVolumeNearlyFull(t *testing.T) {
 	}
 	fill("fill-1")
 	full := time.Now()
-	find := func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, capacityCheck, name) }
+	find := func() *kur8iov1alpha1.KuratioIncident { return incidentForTarget(ctx, capacityCheck, name) }
 
 	eventually(t, "claim grown to its cap", 12*time.Minute, func() (bool, string) {
 		if inc := find(); inc != nil && inc.Status.Phase == kur8iov1alpha1.IncidentUndiagnosed {
@@ -771,7 +771,7 @@ func TestStorageVolumeNearlyFull(t *testing.T) {
 		if inc == nil || inc.Status.RemediationRef == "" || inc.Status.RemediationRef == rem.Name {
 			return false, "no new remediation"
 		}
-		var r kur8iov1alpha1.Remediation
+		var r kur8iov1alpha1.KuratioRemediation
 		if err := env.Client.Get(ctx, client.ObjectKey{Name: inc.Status.RemediationRef}, &r); err != nil {
 			return false, err.Error()
 		}

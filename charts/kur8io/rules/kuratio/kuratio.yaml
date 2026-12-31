@@ -30,7 +30,7 @@
 # Fault tests: test/fault/kuratio_test.go (kind, make test-fault), and
 # TestCNPGNetworkPolicy (make test-fault-cnpg).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: kuratio-check-no-answer
 spec:
@@ -44,7 +44,7 @@ spec:
     type: Kubernetes
     kubernetes:
       apiVersion: kur8io.nlforge.se/v1alpha1
-      kind: Check
+      kind: KuratioCheck
   faultWhen: >-
     has(object.status) && has(object.status.conditions) && object.status.conditions.exists(c,
     c.type == 'Answering' && c.status == 'False' && c.reason == 'NoAnswer' &&
@@ -58,7 +58,7 @@ spec:
       expression: object.spec.domain
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: kuratio-agent-no-answer
 spec:
@@ -81,7 +81,7 @@ spec:
         result.unanswered.filter(c, c.seconds > 900).map(c, c.check + ': ' + c.message).join('; ')
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: kuratio-plugin-down
 spec:
@@ -94,10 +94,10 @@ spec:
     type: Kubernetes
     kubernetes:
       apiVersion: kur8io.nlforge.se/v1alpha1
-      kind: Check
+      kind: KuratioCheck
       aggregate:
         apiVersion: kur8io.nlforge.se/v1alpha1
-        kind: Policy
+        kind: KuratioPolicy
         name: cluster
         where: >-
           has(object.status) && has(object.status.conditions) && object.status.conditions.exists(c,
@@ -111,7 +111,7 @@ spec:
       expression: objects.map(o, o.metadata.name).join(', ')
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: kuratio-plugin-hung
 spec:
@@ -131,7 +131,7 @@ spec:
         matchExpressions:
           - {key: kur8io.nlforge.se/plugin, operator: Exists}
       related:
-        - {name: policies, apiVersion: kur8io.nlforge.se/v1alpha1, kind: Policy}
+        - {name: policies, apiVersion: kur8io.nlforge.se/v1alpha1, kind: KuratioPolicy}
   # The error is that of the call that asks a plugin who it is. A plugin that
   # speaks another version, or is not in the Policy, has another text.
   faultWhen: >-
@@ -154,7 +154,7 @@ spec:
         .map(s, s.error).join('; ')).join('; ')
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: kuratio-restart-plugin
 spec:
@@ -177,7 +177,7 @@ spec:
   cooldown: 30m
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: kuratio-pod-failing
 spec:
@@ -233,7 +233,7 @@ spec:
         c.status == 'False' && has(c.message)).map(c, c.message).join('; ') : ''
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: kuratio-pods-missing
 spec:

@@ -33,9 +33,9 @@ import (
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.nodeName)",message="an incident of a workload has no node"
 
-// Incident is one detected fault in its own namespace: evidence, diagnosis
+// KuratioAppIncident is one detected fault in its own namespace: evidence, diagnosis
 // and state history. Kuratio makes it.
-type Incident struct {
+type KuratioAppIncident struct {
 	metav1.TypeMeta `json:",inline"`
 
 	// metadata is a standard object metadata
@@ -61,10 +61,10 @@ type Incident struct {
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.nodeName)",message="a remediation of a workload has no node"
 
-// Remediation is one execution of a runbook, in the namespace of its target.
+// KuratioAppRemediation is one execution of a runbook, in the namespace of its target.
 // Kuratio makes it. It waits for approval when the policy or the runbook's
 // risk requires it: who may patch it may approve it.
-type Remediation struct {
+type KuratioAppRemediation struct {
 	metav1.TypeMeta `json:",inline"`
 
 	// metadata is a standard object metadata

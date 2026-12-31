@@ -22,7 +22,7 @@
 # Fault tests: test/fault/metallb_test.go (kind with MetalLB and a router,
 # make test-fault-networking).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-bgp-node-lost-sessions
 spec:
@@ -59,7 +59,7 @@ spec:
         has(s.status.bgpStatus) && s.status.bgpStatus == 'Established') ? 'yes' : 'no'
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: networking-restart-routing-pod
 spec:
@@ -88,7 +88,7 @@ spec:
   cooldown: 1h
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-bgp-router-down
 spec:
@@ -127,7 +127,7 @@ spec:
         variables.down.map(s, s.status.peer + ' from ' + s.status.node + ' ' + s.status.bgpStatus).join(', ')
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-frr-config-not-applied
 spec:

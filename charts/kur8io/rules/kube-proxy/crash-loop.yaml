@@ -17,7 +17,7 @@
 # Fault test: test/fault/crash_loop_test.go (kind: kube-proxy's ConfigMap
 # gets a setting it does not know, then one pod is deleted).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: kube-proxy-crash-loop
 spec:

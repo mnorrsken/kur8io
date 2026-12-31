@@ -61,7 +61,7 @@ var _ = Describe("The Answering condition", func() {
 		rec     *events.FakeRecorder
 		reader  *refusingReader
 		r       *CheckReconciler
-		pol     *kur8iov1alpha1.Policy
+		pol     *kur8iov1alpha1.KuratioPolicy
 	)
 	target := func(name string, fields ...string) any {
 		t := map[string]any{keyKind: kindDeploy, keyNamespace: storeNS, keyName: name, "up": true}
@@ -99,20 +99,20 @@ var _ = Describe("The Answering condition", func() {
 		pol.Spec.Plugins = []kur8iov1alpha1.PluginPolicy{{Name: storePlugin}}
 		create(ctx, pol)
 	})
-	pluginCheck := func(name string, plugin kur8iov1alpha1.PluginName, scope kur8iov1alpha1.PluginScope) *kur8iov1alpha1.Check {
-		chk := &kur8iov1alpha1.Check{Name: name, Spec: kur8iov1alpha1.CheckSpec{
+	pluginCheck := func(name string, plugin kur8iov1alpha1.PluginName, scope kur8iov1alpha1.PluginScope) *kur8iov1alpha1.KuratioCheck {
+		chk := &kur8iov1alpha1.KuratioCheck{Name: name, Spec: kur8iov1alpha1.CheckSpec{
 			Domain: testDomain, Interval: dur(time.Minute),
 			Source: kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourcePlugin,
 				Plugin: &kur8iov1alpha1.PluginSource{Plugin: plugin, Probe: probeName, Scope: scope}},
 			FaultWhen: "!result.up"}}
 		create(ctx, chk)
 		DeferCleanup(func() {
-			_ = k8sClient.DeleteAllOf(ctx, &kur8iov1alpha1.Incident{}, client.MatchingLabels{incident.LabelCheck: name})
+			_ = k8sClient.DeleteAllOf(ctx, &kur8iov1alpha1.KuratioIncident{}, client.MatchingLabels{incident.LabelCheck: name})
 		})
 		return chk
 	}
 	// runAt runs the check at a time after testT0 and returns its condition.
-	runAt := func(chk *kur8iov1alpha1.Check, after time.Duration) (*metav1.Condition, error) {
+	runAt := func(chk *kur8iov1alpha1.KuratioCheck, after time.Duration) (*metav1.Condition, error) {
 		GinkgoHelper()
 		clk.SetTime(testT0.Add(after))
 		_, err := r.Reconcile(ctx, reconcile.Request{Name: chk.Name})
@@ -124,9 +124,9 @@ var _ = Describe("The Answering condition", func() {
 			<-rec.Events
 		}
 	}
-	present := func(chk *kur8iov1alpha1.Check) map[string]bool {
+	present := func(chk *kur8iov1alpha1.KuratioCheck) map[string]bool {
 		GinkgoHelper()
-		var list kur8iov1alpha1.IncidentList
+		var list kur8iov1alpha1.KuratioIncidentList
 		Expect(k8sClient.List(ctx, &list, client.MatchingLabels{incident.LabelCheck: chk.Name})).To(Succeed())
 		out := map[string]bool{}
 		for _, i := range list.Items {
@@ -228,7 +228,7 @@ var _ = Describe("The Answering condition", func() {
 	})
 
 	It("says that the objects cannot be read, and tries again", func() {
-		chk := &kur8iov1alpha1.Check{Name: "answering-forbidden", Spec: kur8iov1alpha1.CheckSpec{
+		chk := &kur8iov1alpha1.KuratioCheck{Name: "answering-forbidden", Spec: kur8iov1alpha1.CheckSpec{
 			Domain: testDomain, Interval: dur(time.Minute),
 			Source: kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourceKubernetes,
 				Kubernetes: &kur8iov1alpha1.KubernetesSource{APIVersion: "v1", Kind: "ConfigMap", Namespace: storeNS}},

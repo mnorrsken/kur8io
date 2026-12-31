@@ -79,7 +79,7 @@ the meantime, add [fencing](fencing.md).
 ## After a reboot
 
 ```sh
-kubectl get incidents.kur8io.nlforge.se | grep node-memory
+kubectl get kuratioincidents.kur8io.nlforge.se | grep node-memory
 sudo grep -E 'action|offline' /var/lib/kur8io/journal.jsonl | tail
 ```
 

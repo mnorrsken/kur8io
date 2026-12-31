@@ -7,7 +7,7 @@ values (`plugins.<name>.enabled`) and listed in the Policy's `spec.plugins`, wit
 cluster runs is in the Policy's status:
 
 ```sh
-kubectl get policy.kur8io.nlforge.se cluster -o jsonpath='{.status.plugins}' | jq
+kubectl get kuratiopolicy.kur8io.nlforge.se cluster -o jsonpath='{.status.plugins}' | jq
 ```
 
 To make one, see [Build a plugin](../plugins.md).

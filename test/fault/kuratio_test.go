@@ -72,7 +72,7 @@ func TestKuratioWorks(t *testing.T) {
 	quickCheck(t, podFailingCheck)
 	quickCheck(t, podsMissingCheck)
 	eventually(t, "all checks of the controller have an answer", 6*time.Minute, func() (bool, string) {
-		var list kur8iov1alpha1.CheckList
+		var list kur8iov1alpha1.KuratioCheckList
 		if err := env.Client.List(ctx, &list); err != nil {
 			return false, err.Error()
 		}
@@ -92,7 +92,7 @@ func TestKuratioWorks(t *testing.T) {
 		return answered > 50 && len(bad) == 0, fmt.Sprintf("%d answered; %s", answered, strings.Join(bad, "; "))
 	})
 	time.Sleep(2 * time.Minute)
-	var list kur8iov1alpha1.IncidentList
+	var list kur8iov1alpha1.KuratioIncidentList
 	if err := env.Client.List(ctx, &list); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestKuratioNoAnswer(t *testing.T) {
 	const inController, onNodes = "fault-no-answer", "fault-no-answer-node"
 	apply(t, `
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata: {name: `+inController+`}
 spec:
   domain: fault-test
@@ -124,7 +124,7 @@ spec:
   faultWhen: object.metadata.nope == 'x'
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata: {name: `+onNodes+`}
 spec:
   domain: fault-test
@@ -139,7 +139,7 @@ spec:
 		reported(t, agentAnswerCheck, "", node, onNodes+": evaluating check (Node source) expression: no such key: nope", 6*time.Minute)
 	}
 	for _, name := range []string{inController, onNodes} {
-		if err := env.Client.Delete(context.Background(), &kur8iov1alpha1.Check{Name: name}); err != nil {
+		if err := env.Client.Delete(context.Background(), &kur8iov1alpha1.KuratioCheck{Name: name}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -161,7 +161,7 @@ func TestKuratioPluginDown(t *testing.T) {
 	for _, scope := range []string{"Node", "Cluster"} {
 		apply(t, `
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata: {name: fault-plugin-`+strings.ToLower(scope)+`}
 spec:
   domain: fault-test
@@ -174,7 +174,7 @@ spec:
 	}
 	setPlugins := func(change func([]kur8iov1alpha1.PluginPolicy) []kur8iov1alpha1.PluginPolicy) {
 		t.Helper()
-		var p kur8iov1alpha1.Policy
+		var p kur8iov1alpha1.KuratioPolicy
 		if err := env.Client.Get(ctx, client.ObjectKey{Name: kur8iov1alpha1.PolicyName}, &p); err != nil {
 			t.Fatal(err)
 		}
@@ -259,7 +259,7 @@ spec:
 	quiet(t, podFailingCheck, "default", "fault-elsewhere")
 	quiet(t, podsMissingCheck, namespace, "kur8io-agent")
 	// A test before this one may have stopped a pod of Kuratio for a while.
-	var list kur8iov1alpha1.IncidentList
+	var list kur8iov1alpha1.KuratioIncidentList
 	if err := env.Client.List(ctx, &list); err != nil {
 		t.Fatal(err)
 	}
@@ -280,13 +280,13 @@ func TestCNPGPluginHung(t *testing.T) {
 	node := env.ControlPlanes[0]
 	old := podOn(ctx, t, namespace, "app.kubernetes.io/component", "plugin-cnpg", node)
 	freezeAll(t, node, "plugin-cnpg")
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentIn(t, pluginHungCheck, namespace, old.Name) },
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentIn(t, pluginHungCheck, namespace, old.Name) },
 		time.Now(), 12*time.Minute)
 	if rem.Spec.RunbookRef != "kuratio-restart-plugin" || !replaced(ctx, old) {
 		t.Fatalf("runbook %s ran; the old pod is gone: %t", rem.Spec.RunbookRef, replaced(ctx, old))
 	}
 	eventually(t, "the plugin answers again", 3*time.Minute, func() (bool, string) {
-		var c kur8iov1alpha1.Check
+		var c kur8iov1alpha1.KuratioCheck
 		if err := env.Client.Get(ctx, client.ObjectKey{Name: cnpgReplicaCheck}, &c); err != nil {
 			return false, err.Error()
 		}
@@ -325,7 +325,7 @@ func TestCNPGNetworkPolicy(t *testing.T) {
 	answers := func(want string) {
 		t.Helper()
 		eventually(t, "the replica check says "+want, 5*time.Minute, func() (bool, string) {
-			var c kur8iov1alpha1.Check
+			var c kur8iov1alpha1.KuratioCheck
 			if err := env.Client.Get(ctx, client.ObjectKey{Name: cnpgReplicaCheck}, &c); err != nil {
 				return false, err.Error()
 			}
@@ -354,7 +354,7 @@ spec:
 	if err := env.Client.Get(ctx, client.ObjectKey{Namespace: walledNS, Name: "walled"}, db); err != nil {
 		t.Fatal(err)
 	}
-	var list kur8iov1alpha1.IncidentList
+	var list kur8iov1alpha1.KuratioIncidentList
 	if err := env.Client.List(ctx, &list); err != nil {
 		t.Fatal(err)
 	}

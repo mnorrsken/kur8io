@@ -162,7 +162,7 @@ func (r *CheckReconciler) readTiers(ctx context.Context) (tiers, error) {
 
 // runNetworkPolicy looks for traffic of the source's flow that no policy
 // allows, and writes an observation for each policy to blame.
-func (r *CheckReconciler) runNetworkPolicy(ctx context.Context, chk *kur8iov1alpha1.Check,
+func (r *CheckReconciler) runNetworkPolicy(ctx context.Context, chk *kur8iov1alpha1.KuratioCheck,
 	now time.Time) (outcome, error) {
 	pol, err := getPolicy(ctx, r.Client)
 	if err != nil {

@@ -20,7 +20,7 @@
 # Fault tests: test/fault/control_plane_test.go (kind, three control planes) and
 # apiserver_test.go (kind: the only API server gets a flag it does not know).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: control-plane-apiserver-not-ready
 spec:
@@ -58,7 +58,7 @@ spec:
       expression: "has(node.status) ? node.status.nodeInfo.kubeletVersion : ''"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: control-plane-restart-apiserver
 spec:

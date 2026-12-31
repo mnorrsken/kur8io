@@ -70,7 +70,7 @@ var _ = Describe("The platform rules", func() {
 	see := func(name, doc, related string) map[string]string {
 		GinkgoHelper()
 		checks, _ := loadRules()
-		i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.Check) bool { return c.Name == name })
+		i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.KuratioCheck) bool { return c.Name == name })
 		Expect(i).To(BeNumerically(">=", 0), name)
 		vars := map[string]any{keyObject: decode(doc), keyRelated: decode(related), keyNow: testT0, keyNodeNames: []string{"n1"},
 			keyCordoned: []string{}, keyInfra: []string{"infra-ns"}, keyInvolved: map[string]any{}}

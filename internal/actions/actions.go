@@ -81,7 +81,7 @@ type Request struct {
 	// Started is when the step started. Pods created later are replacements.
 	Started time.Time
 	// Policy is the cluster Policy, or nil: ExpandPVC reads its cap.
-	Policy *kur8iov1alpha1.Policy
+	Policy *kur8iov1alpha1.KuratioPolicy
 	// Approved is true when a human approved the Remediation.
 	Approved bool
 }

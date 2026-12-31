@@ -199,7 +199,7 @@ func (s *State) Collect(ch chan<- prometheus.Metric) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	var incs kur8iov1alpha1.IncidentList
+	var incs kur8iov1alpha1.KuratioIncidentList
 	if err := s.Reader.List(ctx, &incs); err != nil {
 		ch <- prometheus.NewInvalidMetric(incidentsDesc, err)
 	} else {
@@ -213,7 +213,7 @@ func (s *State) Collect(ch chan<- prometheus.Metric) {
 		}
 	}
 
-	var rems kur8iov1alpha1.RemediationList
+	var rems kur8iov1alpha1.KuratioRemediationList
 	if err := s.Reader.List(ctx, &rems); err != nil {
 		ch <- prometheus.NewInvalidMetric(activeDesc, err)
 	} else {
@@ -237,7 +237,7 @@ func (s *State) Collect(ch chan<- prometheus.Metric) {
 		}
 	}
 
-	var rbs kur8iov1alpha1.RunbookList
+	var rbs kur8iov1alpha1.KuratioRunbookList
 	invalid := map[string]float64{}
 	if err := s.Reader.List(ctx, &rbs); err != nil {
 		ch <- prometheus.NewInvalidMetric(breakersDesc, err)
@@ -257,7 +257,7 @@ func (s *State) Collect(ch chan<- prometheus.Metric) {
 			}
 		}
 	}
-	var checks kur8iov1alpha1.CheckList
+	var checks kur8iov1alpha1.KuratioCheckList
 	if err := s.Reader.List(ctx, &checks); err == nil {
 		for _, c := range checks.Items {
 			if notReady(c.Status.Conditions) {
@@ -265,7 +265,7 @@ func (s *State) Collect(ch chan<- prometheus.Metric) {
 			}
 		}
 	}
-	var policies kur8iov1alpha1.PolicyList
+	var policies kur8iov1alpha1.KuratioPolicyList
 	paused := 0.0
 	name := cmp.Or(s.PolicyName, kur8iov1alpha1.PolicyName)
 	if err := s.Reader.List(ctx, &policies); err == nil {

@@ -29,7 +29,7 @@ import (
 var _ = Describe("Runbook Controller", func() {
 	ctx := context.Background()
 
-	reconcileRunbook := func(rb *kur8iov1alpha1.Runbook) *metav1.Condition {
+	reconcileRunbook := func(rb *kur8iov1alpha1.KuratioRunbook) *metav1.Condition {
 		r := &RunbookReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Engine: newEngine()}
 		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(rb)})
 		Expect(err).NotTo(HaveOccurred())

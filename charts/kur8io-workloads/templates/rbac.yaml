@@ -20,17 +20,17 @@ metadata:
     {{- $labels | nindent 4 }}
 rules:
   - apiGroups: [{{ $group }}]
-    resources: [policies]
+    resources: [kuratioapppolicies]
     verbs: [get, list, watch]
   - apiGroups: [{{ $group }}]
-    resources: [incidents, remediations]
+    resources: [kuratioappincidents, kuratioappremediations]
     verbs: [get, list, watch, create, delete]
   - apiGroups: [{{ $group }}]
-    resources: [policies/status, incidents/status, remediations/status]
+    resources: [kuratioapppolicies/status, kuratioappincidents/status, kuratioappremediations/status]
     verbs: [get, update, patch]
   # A Remediation belongs to its Incident.
   - apiGroups: [{{ $group }}]
-    resources: [incidents/finalizers]
+    resources: [kuratioappincidents/finalizers]
     verbs: [update]
   - apiGroups: [events.k8s.io]
     resources: [events]
@@ -94,10 +94,10 @@ metadata:
     {{- $labels | nindent 4 }}
 rules:
   - apiGroups: [{{ $group }}]
-    resources: [checks, runbooks]
+    resources: [kuratioappchecks, kuratioapprunbooks]
     verbs: [get, list, watch]
   - apiGroups: [{{ $group }}]
-    resources: [checks/status, runbooks/status]
+    resources: [kuratioappchecks/status, kuratioapprunbooks/status]
     verbs: [get, update, patch]
   - apiGroups: [coordination.k8s.io]
     resources: [leases]

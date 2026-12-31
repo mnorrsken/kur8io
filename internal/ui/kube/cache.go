@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,6 +36,15 @@ const (
 
 // WorkloadsGroup is the API group of Kuratio Workloads, of the same version.
 var WorkloadsGroup = workloadsv1alpha1.GroupVersion.Group
+
+// prefix is what the API's resource names of a group have before the model's:
+// kuratiochecks and kuratioappchecks are checks there.
+func prefix(group string) string {
+	if group == WorkloadsGroup {
+		return "kuratioapp"
+	}
+	return "kuratio"
+}
 
 // RestConfig returns the in-cluster config, or the kubeconfig at path (or
 // the default loading rules when path is empty) outside a cluster.
@@ -131,18 +141,19 @@ func (c *Cache) discover(ctx context.Context) error {
 		return fmt.Errorf("discovering %s/%s: %w", c.group, Version, err)
 	}
 	for _, r := range list.APIResources {
-		if !slices.Contains(c.resources, r.Name) {
+		name, ours := strings.CutPrefix(r.Name, prefix(c.group))
+		if !ours || !slices.Contains(c.resources, name) {
 			continue
 		}
 		c.mu.RLock()
-		_, ok := c.informers[r.Name]
+		_, ok := c.informers[name]
 		c.mu.RUnlock()
 		if ok {
 			continue
 		}
 		gvr := schema.GroupVersionResource{Group: c.group, Version: Version, Resource: r.Name}
 		namespace := metav1.NamespaceAll
-		if r.Name == model.Checks || r.Name == model.Runbooks {
+		if name == model.Checks || name == model.Runbooks {
 			namespace = c.rules
 		}
 		inf := dynamicinformer.NewFilteredDynamicInformer(c.dyn, gvr, namespace, 30*time.Minute,
@@ -158,7 +169,7 @@ func (c *Cache) discover(ctx context.Context) error {
 			return fmt.Errorf("adding handler: %w", err)
 		}
 		c.mu.Lock()
-		c.informers[r.Name] = inf
+		c.informers[name] = inf
 		c.mu.Unlock()
 		go inf.Run(ctx.Done())
 	}

@@ -2,7 +2,7 @@
 
 # Check sources and expression variables
 
-What a `Check` can look at. How to write one is in [Write your own checks and runbooks](../write-rules.md).
+What a `KuratioCheck` can look at. How to write one is in [Write your own checks and runbooks](../write-rules.md).
 
 | Source | Runs in | What it does |
 | --- | --- | --- |

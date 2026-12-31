@@ -4,7 +4,9 @@
 
 ## [0.24.0] - 2026-12-31
 
-> **There are two applications now.** Kuratio (chart `kur8io`) looks after the cluster, as before. The new Kuratio Workloads (chart `kur8io-workloads`) looks after the teams' own applications. Install one or both. Upgrading Kuratio needs no new CRDs and no new values, and its rules did not change.
+> **There are two applications now.** Kuratio (chart `kur8io`) looks after the cluster, as before. The new Kuratio Workloads (chart `kur8io-workloads`) looks after the teams' own applications. Install one or both.
+>
+> **All kinds have new names**, in both applications: see *Changed*. They are new CRDs, so an upgrade is almost a new install: change `kind` in the Policy and rules that you made yourself, and apply them and [the new CRDs](README.md#upgrade) first. Incidents and remediations do not move over. With Argo CD or Flux: change them in Git in the same commit as the version. The built-in rules and all values of the chart `kur8io` are the same as before.
 >
 > **If you use a pre-release of `kur8io-workloads`**, some values have other names now: see *Changed*.
 
@@ -12,6 +14,19 @@
 - **Kuratio Workloads** — finds and repairs faults in the teams' own applications, on OpenShift or any other Kubernetes. A namespace joins with a Policy, and the usual roles `view`, `edit` and `admin` there decide who sees, approves and sets what. 19 checks, one repair: restart a pod that is stuck. In its web UI every user sees the incidents of all namespaces that they may read, and nothing of the others. See [Kuratio Workloads](docs/workloads.md), and the pre-releases below for more. Not tried yet on a real OpenShift: the login, the router and the metrics API there.
 
 ### Changed
+- **The kinds start with `Kuratio`, and those of Kuratio Workloads with `KuratioApp`.** `Policy` is also a kind of Kyverno, Red Hat Advanced Cluster Management, RabbitMQ and others, `Check` one of K8up, and our two applications had the same names. The API groups, fields, annotations, values and metrics did not change.
+
+  | Old | Kuratio | Kuratio Workloads |
+  | --- | --- | --- |
+  | `Policy` | `KuratioPolicy` | `KuratioAppPolicy` |
+  | `Check` | `KuratioCheck` | `KuratioAppCheck` |
+  | `Runbook` | `KuratioRunbook` | `KuratioAppRunbook` |
+  | `Incident` | `KuratioIncident` | `KuratioAppIncident` |
+  | `Remediation` | `KuratioRemediation` | `KuratioAppRemediation` |
+  | `IncidentGroup` | `KuratioIncidentGroup` | - |
+  | `NodeCheckReport` | `KuratioNodeCheckReport` | - |
+
+  The resource names in commands and in RBAC change too: `kubectl get kuratioincidents`. The short names of Kuratio Workloads (`wlincident`) stay. In Go, the types of `api/v1alpha1` have the new names.
 - **The chart `kur8io-workloads` has the same value names as the chart `kur8io`.** Since 0.24.0-workloads.2:
 
   | Old | New |

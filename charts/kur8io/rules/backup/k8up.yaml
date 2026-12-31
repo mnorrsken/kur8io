@@ -18,7 +18,7 @@
 # Fault tests: test/fault/platform_test.go (kind with K8up, make
 # test-fault-platform).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: backup-k8up-failing
 spec:
@@ -74,7 +74,7 @@ spec:
       expression: "'the log of the failed pod in ' + object.metadata.namespace + ' (label k8upjob=true)'"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: backup-k8up-missing
 spec:
@@ -138,7 +138,7 @@ spec:
         size(variables.runs) > 0 ? variables.runs.map(r, string(r.metadata.creationTimestamp)).max() : 'none'
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: backup-operator-cannot-start
 spec:

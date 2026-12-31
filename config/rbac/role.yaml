@@ -223,9 +223,9 @@ rules:
 - apiGroups:
   - kur8io.nlforge.se
   resources:
-  - checks
-  - policies
-  - runbooks
+  - kuratiochecks
+  - kuratiopolicies
+  - kuratiorunbooks
   verbs:
   - get
   - list
@@ -233,12 +233,12 @@ rules:
 - apiGroups:
   - kur8io.nlforge.se
   resources:
-  - checks/status
-  - incidentgroups/status
-  - incidents/status
-  - policies/status
-  - remediations/status
-  - runbooks/status
+  - kuratiochecks/status
+  - kuratioincidentgroups/status
+  - kuratioincidents/status
+  - kuratiopolicies/status
+  - kuratioremediations/status
+  - kuratiorunbooks/status
   verbs:
   - get
   - patch
@@ -246,9 +246,9 @@ rules:
 - apiGroups:
   - kur8io.nlforge.se
   resources:
-  - incidentgroups
-  - incidents
-  - remediations
+  - kuratioincidentgroups
+  - kuratioincidents
+  - kuratioremediations
   verbs:
   - create
   - delete
@@ -258,13 +258,13 @@ rules:
 - apiGroups:
   - kur8io.nlforge.se
   resources:
-  - incidents/finalizers
+  - kuratioincidents/finalizers
   verbs:
   - update
 - apiGroups:
   - kur8io.nlforge.se
   resources:
-  - nodecheckreports
+  - kurationodecheckreports
   verbs:
   - get
   - list

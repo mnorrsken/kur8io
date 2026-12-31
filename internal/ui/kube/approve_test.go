@@ -38,19 +38,19 @@ func TestApproveActsAsTheUser(t *testing.T) {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
 		a := in.Spec.ResourceAttributes
-		if a["verb"] != "patch" || a["resource"] != "remediations" || a["group"] != Group || a["name"] != "rem-1" {
+		if a["verb"] != "patch" || a["resource"] != "kuratioremediations" || a["group"] != Group || a["name"] != "rem-1" {
 			t.Errorf("asked about %v", a)
 		}
 		reply(w, 201, `{"kind":"SelfSubjectAccessReview","apiVersion":"authorization.k8s.io/v1","status":{"allowed":true}}`)
 	})
-	mux.HandleFunc("PATCH /apis/"+Group+"/"+Version+"/remediations/rem-1", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("PATCH /apis/"+Group+"/"+Version+"/kuratioremediations/rem-1", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		patch, query, contentType = string(b), r.URL.Query().Get("fieldManager"), r.Header.Get("Content-Type")
 		if status != http.StatusOK {
 			reply(w, status, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Conflict","code":409}`)
 			return
 		}
-		reply(w, 200, `{"kind":"Remediation","apiVersion":"`+Group+"/"+Version+`","metadata":{"name":"rem-1"}}`)
+		reply(w, 200, `{"kind":"KuratioRemediation","apiVersion":"`+Group+"/"+Version+`","metadata":{"name":"rem-1"}}`)
 	})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Authorization"); got != "Bearer user-token" {
@@ -140,13 +140,13 @@ func TestWorkloads(t *testing.T) {
 		asked = append(asked, a.Verb+" "+a.Group+"/"+a.Resource+" in "+a.Namespace)
 		w.Header().Set("Content-Type", "application/json")
 		in.Kind, in.APIVersion = "SelfSubjectAccessReview", "authorization.k8s.io/v1"
-		in.Status.Allowed = a.Namespace == "shop" || a.Namespace == "half" && a.Resource == "incidents"
+		in.Status.Allowed = a.Namespace == "shop" || a.Namespace == "half" && a.Resource == "kuratioappincidents"
 		_ = json.NewEncoder(w).Encode(in)
 	})
-	mux.HandleFunc("PATCH /apis/"+WorkloadsGroup+"/v1alpha1/namespaces/shop/remediations/rem-1", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("PATCH /apis/"+WorkloadsGroup+"/v1alpha1/namespaces/shop/kuratioappremediations/rem-1", func(w http.ResponseWriter, r *http.Request) {
 		patched = r.URL.Path
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"kind":"Remediation","apiVersion":"`+WorkloadsGroup+`/v1alpha1","metadata":{"name":"rem-1"}}`)
+		_, _ = io.WriteString(w, `{"kind":"KuratioAppRemediation","apiVersion":"`+WorkloadsGroup+`/v1alpha1","metadata":{"name":"rem-1"}}`)
 	})
 	mux.HandleFunc("GET /api/v1/namespaces/shop/events", func(w http.ResponseWriter, r *http.Request) {
 		if got := r.URL.Query().Get("fieldSelector"); got != "involvedObject.uid=u-1" {
@@ -172,7 +172,7 @@ func TestWorkloads(t *testing.T) {
 	}{"shop": {true, 3}, "half": {false, 2}, "other": {false, 1}, "": {false, 1}} {
 		asked = nil
 		if may, err := a.MayRead(ctx, "user-token", ns); err != nil || may != want.may || len(asked) != want.questions ||
-			asked[0] != "list "+WorkloadsGroup+"/incidents in "+ns {
+			asked[0] != "list "+WorkloadsGroup+"/kuratioappincidents in "+ns {
 			t.Errorf("MayRead(%q) = %v, %v after %q", ns, may, err, asked)
 		}
 	}

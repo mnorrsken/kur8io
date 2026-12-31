@@ -75,7 +75,7 @@ var _ = Describe("The capacity rules", func() {
 	DescribeTable("see their fault",
 		func(check string, result map[string]any, want bool) {
 			checks, _ := loadRules()
-			i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.Check) bool { return c.Name == check })
+			i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.KuratioCheck) bool { return c.Name == check })
 			Expect(i).To(BeNumerically(">=", 0))
 			vars := map[string]any{varResult: result, varNode: map[string]any{}, varMaintenance: []string{}}
 			got, err := newEngine().EvalBool(ctx, engine.KindCheckNode, string(checks[i].Spec.FaultWhen), vars)
@@ -132,7 +132,7 @@ var _ = Describe("The capacity rules", func() {
 	DescribeTable("see pods that failed, over the whole cluster",
 		func(check string, pods []any, want bool) {
 			checks, _ := loadRules()
-			i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.Check) bool { return c.Name == check })
+			i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.KuratioCheck) bool { return c.Name == check })
 			Expect(i).To(BeNumerically(">=", 0))
 			items := make([]unstructured.Unstructured, len(pods))
 			for i := range pods {

@@ -20,7 +20,7 @@
 #
 # Fault tests: test/fault/workloads_test.go (kind, make test-fault-workloads).
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioAppCheck
 metadata:
   name: workload-wrong-unit-deployment
 spec:
@@ -63,7 +63,7 @@ spec:
       expression: variables.memory.join('; ')
 ---
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioAppCheck
 metadata:
   name: workload-wrong-unit-statefulset
 spec:
@@ -106,7 +106,7 @@ spec:
       expression: variables.memory.join('; ')
 ---
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioAppCheck
 metadata:
   name: workload-wrong-unit-cronjob
 spec:
@@ -149,7 +149,7 @@ spec:
       expression: variables.memory.join('; ')
 ---
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioAppCheck
 metadata:
   name: workload-cpu-unused-deployment
 spec:
@@ -202,7 +202,7 @@ spec:
       expression: size(variables.usage)
 ---
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioAppCheck
 metadata:
   name: workload-cpu-unused-statefulset
 spec:

@@ -96,7 +96,7 @@ var _ = Describe("The sizing and scheduling rules", func() {
 	DescribeTable("see their fault and propose a value",
 		func(check, doc string, cordoned []string, want string) {
 			checks, _ := loadRules()
-			i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.Check) bool { return c.Name == check })
+			i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.KuratioCheck) bool { return c.Name == check })
 			Expect(i).To(BeNumerically(">=", 0))
 			chk := checks[i]
 			vars := map[string]any{keyObject: object(doc), keyNow: testT0, keyNodeNames: []string{"w1"}, keyInvolved: map[string]any{},
@@ -147,7 +147,7 @@ var _ = Describe("The sizing and scheduling rules", func() {
 
 	It("report a container that waits for its CPU limit", func() {
 		checks, _ := loadRules()
-		i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.Check) bool { return c.Name == cpuCheck })
+		i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.KuratioCheck) bool { return c.Name == cpuCheck })
 		Expect(i).To(BeNumerically(">=", 0))
 		for throttled, want := range map[float64]bool{49.9: false, 50: true} {
 			vars := map[string]any{varNode: map[string]any{}, varMaintenance: []string{}, varResult: map[string]any{
@@ -174,7 +174,7 @@ var _ = Describe("The sizing and scheduling rules", func() {
 				Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"a": "b"}},
 					Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "c", Image: "i"}}}}}})
 		}
-		pol := &kur8iov1alpha1.Policy{Name: kur8iov1alpha1.PolicyName}
+		pol := &kur8iov1alpha1.KuratioPolicy{Name: kur8iov1alpha1.PolicyName}
 		// A namespace that does not exist, and one listed twice over.
 		pol.Spec.InfraNamespaces = []string{listed, "infra-missing", metav1.NamespaceSystem}
 		create(ctx, pol)
@@ -191,7 +191,7 @@ var _ = Describe("The sizing and scheduling rules", func() {
 			GinkgoHelper()
 			_, err := r.Reconcile(ctx, reconcile.Request{Name: chk.Name})
 			Expect(err).NotTo(HaveOccurred())
-			var list kur8iov1alpha1.IncidentList
+			var list kur8iov1alpha1.KuratioIncidentList
 			Expect(k8sClient.List(ctx, &list, client.MatchingLabels{incident.LabelCheck: chk.Name})).To(Succeed())
 			out := []string{}
 			for _, inc := range list.Items {

@@ -131,10 +131,10 @@ const (
 var rulesDir = filepath.Join("..", "..", "charts", "kur8io", "rules")
 
 // loadRules decodes every Check and Runbook under rulesDir.
-func loadRules() ([]*kur8iov1alpha1.Check, []*kur8iov1alpha1.Runbook) {
+func loadRules() ([]*kur8iov1alpha1.KuratioCheck, []*kur8iov1alpha1.KuratioRunbook) {
 	GinkgoHelper()
-	var checks []*kur8iov1alpha1.Check
-	var runbooks []*kur8iov1alpha1.Runbook
+	var checks []*kur8iov1alpha1.KuratioCheck
+	var runbooks []*kur8iov1alpha1.KuratioRunbook
 	err := filepath.WalkDir(rulesDir, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() || filepath.Ext(path) != ".yaml" {
 			return err
@@ -157,12 +157,12 @@ func loadRules() ([]*kur8iov1alpha1.Check, []*kur8iov1alpha1.Runbook) {
 				continue
 			}
 			switch meta.Kind {
-			case "Check":
-				c := &kur8iov1alpha1.Check{}
+			case "KuratioCheck":
+				c := &kur8iov1alpha1.KuratioCheck{}
 				Expect(yaml.UnmarshalStrict(b, c)).To(Succeed(), path)
 				checks = append(checks, c)
-			case "Runbook":
-				rb := &kur8iov1alpha1.Runbook{}
+			case "KuratioRunbook":
+				rb := &kur8iov1alpha1.KuratioRunbook{}
 				Expect(yaml.UnmarshalStrict(b, rb)).To(Succeed(), path)
 				runbooks = append(runbooks, rb)
 			default:
@@ -391,7 +391,7 @@ var _ = Describe("Built-in rules", func() {
 
 	It("give the three crash-loop checks the same faultWhen and evidence", func() {
 		checks, _ := loadRules()
-		var loops []*kur8iov1alpha1.Check
+		var loops []*kur8iov1alpha1.KuratioCheck
 		for _, c := range checks {
 			if strings.HasSuffix(c.Name, "-crash-loop") {
 				loops = append(loops, c)
@@ -407,7 +407,7 @@ var _ = Describe("Built-in rules", func() {
 	DescribeTable("the new Kubernetes rules see their fault",
 		func(check string, object map[string]any, want bool) {
 			checks, runbooks := loadRules()
-			var chk *kur8iov1alpha1.Check
+			var chk *kur8iov1alpha1.KuratioCheck
 			for _, c := range checks {
 				if c.Name == check {
 					chk = c
@@ -488,7 +488,7 @@ var _ = Describe("Built-in rules", func() {
 
 	It("read the CNI plugins' results, numbers as doubles as they come over gRPC", func() {
 		checks, _ := loadRules()
-		byName := map[string]*kur8iov1alpha1.Check{}
+		byName := map[string]*kur8iov1alpha1.KuratioCheck{}
 		for _, c := range checks {
 			byName[c.Name] = c
 		}
@@ -572,7 +572,7 @@ var _ = Describe("Built-in rules", func() {
 		e := newEngine()
 		eval := func(name string, kind engine.Kind, vars map[string]any) (bool, map[string]string) {
 			GinkgoHelper()
-			i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.Check) bool { return c.Name == name })
+			i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.KuratioCheck) bool { return c.Name == name })
 			Expect(i).To(BeNumerically(">=", 0), name)
 			got, err := e.EvalBool(ctx, kind, string(checks[i].Spec.FaultWhen), vars)
 			Expect(err).NotTo(HaveOccurred(), name)
@@ -645,7 +645,7 @@ var _ = Describe("Built-in rules", func() {
 		// node's NotReady, which a missing CNI file causes, does not stop it.
 		runs := func(runbook string, others ...string) bool {
 			GinkgoHelper()
-			i := slices.IndexFunc(runbooks, func(rb *kur8iov1alpha1.Runbook) bool { return rb.Name == runbook })
+			i := slices.IndexFunc(runbooks, func(rb *kur8iov1alpha1.KuratioRunbook) bool { return rb.Name == runbook })
 			Expect(i).To(BeNumerically(">=", 0), runbook)
 			list := make([]any, 0, len(others))
 			for _, o := range others {
@@ -670,7 +670,7 @@ var _ = Describe("Built-in rules", func() {
 
 	It("sees a pod that failed sandbox creation in the last 5 minutes", func() {
 		checks, _ := loadRules()
-		var chk *kur8iov1alpha1.Check
+		var chk *kur8iov1alpha1.KuratioCheck
 		for _, c := range checks {
 			if c.Name == sandboxCheck {
 				chk = c
@@ -731,7 +731,7 @@ var _ = Describe("Built-in rules", func() {
 
 	It("sees certificates that expire within 30 days", func() {
 		checks, _ := loadRules()
-		var chk *kur8iov1alpha1.Check
+		var chk *kur8iov1alpha1.KuratioCheck
 		for _, c := range checks {
 			if c.Name == certCheck {
 				chk = c
@@ -781,7 +781,7 @@ var _ = Describe("Built-in rules", func() {
 	DescribeTable("the detect-only node metrics rules see their fault",
 		func(check string, result map[string]any, want bool) {
 			checks, runbooks := loadRules()
-			var chk *kur8iov1alpha1.Check
+			var chk *kur8iov1alpha1.KuratioCheck
 			for _, c := range checks {
 				if c.Name == check {
 					chk = c
@@ -817,7 +817,7 @@ var _ = Describe("Built-in rules", func() {
 	DescribeTable("the unscheduled-pods rule counts pods the scheduler never looked at",
 		func(pods []any, want bool, count string) {
 			checks, _ := loadRules()
-			var chk *kur8iov1alpha1.Check
+			var chk *kur8iov1alpha1.KuratioCheck
 			for _, c := range checks {
 				if c.Name == unscheduledCheck {
 					chk = c
@@ -870,7 +870,7 @@ var _ = Describe("Built-in rules", func() {
 	DescribeTable("the CoreDNS rule sees a pod that runs but stays not ready",
 		func(mut func(pod map[string]any), want bool) {
 			checks, _ := loadRules()
-			var chk *kur8iov1alpha1.Check
+			var chk *kur8iov1alpha1.KuratioCheck
 			for _, c := range checks {
 				if c.Name == "dns-coredns-not-ready" {
 					chk = c

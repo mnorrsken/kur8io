@@ -98,7 +98,7 @@ var _ = Describe("Notification Controller", func() {
 			Sender: &notify.Sender{Client: http.DefaultClient}, Collector: &bundle.Collector{Reader: k8sClient}}
 	})
 
-	reconcileOnce := func(inc *kur8iov1alpha1.Incident) time.Duration {
+	reconcileOnce := func(inc *kur8iov1alpha1.KuratioIncident) time.Duration {
 		GinkgoHelper()
 		res, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(inc)})
 		Expect(err).NotTo(HaveOccurred())
@@ -106,7 +106,7 @@ var _ = Describe("Notification Controller", func() {
 		return res.RequeueAfter
 	}
 	// undiagnosedIncident is an incident that became Undiagnosed at "at".
-	undiagnosedIncident := func(name string, at time.Time) *kur8iov1alpha1.Incident {
+	undiagnosedIncident := func(name string, at time.Time) *kur8iov1alpha1.KuratioIncident {
 		GinkgoHelper()
 		inc := faultyIncident(ctx, name, "kubelet-healthz", at.Add(-time.Minute))
 		inc.Status.Phase = kur8iov1alpha1.IncidentUndiagnosed
@@ -116,7 +116,7 @@ var _ = Describe("Notification Controller", func() {
 		Expect(k8sClient.Status().Update(ctx, inc)).To(Succeed())
 		return inc
 	}
-	setPhase := func(inc *kur8iov1alpha1.Incident, phase kur8iov1alpha1.IncidentPhase, at time.Time) {
+	setPhase := func(inc *kur8iov1alpha1.KuratioIncident, phase kur8iov1alpha1.IncidentPhase, at time.Time) {
 		GinkgoHelper()
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(inc), inc)).To(Succeed())
 		inc.Status.Phase = phase
@@ -236,7 +236,7 @@ var _ = Describe("Notification Controller", func() {
 	It("notifies when the gate has held a remediation for 30 minutes, then when the hold ends", func() {
 		withChannels()
 		inc := faultyIncident(ctx, "notify-held", "kubelet-healthz", testT0)
-		rem := &kur8iov1alpha1.Remediation{
+		rem := &kur8iov1alpha1.KuratioRemediation{
 			Name: "notify-held-rem",
 			Spec: kur8iov1alpha1.RemediationSpec{IncidentRef: inc.Name, RunbookRef: "rb", RunbookGeneration: 1,
 				Risk: kur8iov1alpha1.RiskLow, Target: inc.Spec.Target, NodeName: inc.Spec.NodeName},
@@ -291,7 +291,7 @@ var _ = Describe("Notification Controller", func() {
 		create(ctx, check)
 		create(ctx, rb)
 		inc := faultyIncident(ctx, "notify-described", check.Name, testT0)
-		rem := &kur8iov1alpha1.Remediation{
+		rem := &kur8iov1alpha1.KuratioRemediation{
 			Name: "notify-described-rem",
 			Spec: kur8iov1alpha1.RemediationSpec{IncidentRef: inc.Name, RunbookRef: rb.Name, RunbookGeneration: 1,
 				Risk: kur8iov1alpha1.RiskLow, Target: inc.Spec.Target, NodeName: inc.Spec.NodeName},
@@ -318,7 +318,7 @@ var _ = Describe("Notification Controller", func() {
 		withChannels()
 		a := faultyIncident(ctx, "notify-shared-a", "kubelet-healthz", testT0)
 		b := faultyIncident(ctx, "notify-shared-b", "etcd-health", testT0)
-		rem := &kur8iov1alpha1.Remediation{
+		rem := &kur8iov1alpha1.KuratioRemediation{
 			Name: "notify-shared-rem",
 			Spec: kur8iov1alpha1.RemediationSpec{IncidentRef: a.Name, RunbookRef: "rb", RunbookGeneration: 1,
 				Risk: kur8iov1alpha1.RiskHigh, Target: a.Spec.Target, NodeName: a.Spec.NodeName},
@@ -327,7 +327,7 @@ var _ = Describe("Notification Controller", func() {
 		rem.Status.Phase = kur8iov1alpha1.RemediationAwaitingApproval
 		rem.Status.Incidents = []string{a.Name, b.Name}
 		Expect(k8sClient.Status().Update(ctx, rem)).To(Succeed())
-		for inc, s := range map[*kur8iov1alpha1.Incident]kur8iov1alpha1.Severity{
+		for inc, s := range map[*kur8iov1alpha1.KuratioIncident]kur8iov1alpha1.Severity{
 			a: kur8iov1alpha1.SeverityWarning, b: kur8iov1alpha1.SeverityCritical} {
 			inc.Status.RemediationRef, inc.Status.Severity = rem.Name, s
 			Expect(k8sClient.Status().Update(ctx, inc)).To(Succeed())

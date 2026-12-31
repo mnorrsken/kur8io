@@ -27,7 +27,7 @@
 #
 # Fault tests: test/fault/openshift_test.go (OKD lab, make test-fault-okd).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-egressip-not-assigned
 spec:
@@ -75,7 +75,7 @@ spec:
         e.type == 'Warning').map(e, e.reason + ': ' + e.message).join('; ')
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-egressip-partly-assigned
 spec:
@@ -113,7 +113,7 @@ spec:
       expression: "related.nodes.map(n, n.metadata.name).join(', ')"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-egressip-not-applied
 spec:
@@ -142,7 +142,7 @@ spec:
       expression: result.nodeAddressCount
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: networking-restart-ovnkube-node-egressip
 spec:
@@ -173,7 +173,7 @@ spec:
   cooldown: 30m
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-egress-service-no-node
 spec:

@@ -42,10 +42,10 @@ const (
 
 // waitUndiagnosed waits for find's incident to end Undiagnosed with no
 // runbook matching, as a detect-only rule's incident does, and returns it.
-func waitUndiagnosed(t *testing.T, find func() *kur8iov1alpha1.Incident, since time.Time,
-	timeout time.Duration) *kur8iov1alpha1.Incident {
+func waitUndiagnosed(t *testing.T, find func() *kur8iov1alpha1.KuratioIncident, since time.Time,
+	timeout time.Duration) *kur8iov1alpha1.KuratioIncident {
 	t.Helper()
-	var inc *kur8iov1alpha1.Incident
+	var inc *kur8iov1alpha1.KuratioIncident
 	eventually(t, "incident Undiagnosed", timeout, func() (bool, string) {
 		inc = find()
 		if inc == nil {
@@ -65,7 +65,7 @@ func waitUndiagnosed(t *testing.T, find func() *kur8iov1alpha1.Incident, since t
 }
 
 // waitCleared waits until find's incident no longer has its fault.
-func waitCleared(t *testing.T, find func() *kur8iov1alpha1.Incident, timeout time.Duration) {
+func waitCleared(t *testing.T, find func() *kur8iov1alpha1.KuratioIncident, timeout time.Duration) {
 	t.Helper()
 	eventually(t, "fault cleared", timeout, func() (bool, string) {
 		inc := find()
@@ -77,7 +77,7 @@ func waitCleared(t *testing.T, find func() *kur8iov1alpha1.Incident, timeout tim
 }
 
 // evidence returns an incident's evidence entry, or "".
-func evidence(inc *kur8iov1alpha1.Incident, name string) string {
+func evidence(inc *kur8iov1alpha1.KuratioIncident, name string) string {
 	for _, e := range inc.Status.Evidence {
 		if string(e.Name) == name {
 			return e.Value
@@ -109,7 +109,7 @@ func TestSchedulerCrashLoop(t *testing.T) {
 	broken := time.Now()
 
 	pod := "kube-scheduler-" + cp
-	find := func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, controlPlaneCrashLoopCheck, pod) }
+	find := func() *kur8iov1alpha1.KuratioIncident { return incidentForTarget(ctx, controlPlaneCrashLoopCheck, pod) }
 	inc := waitUndiagnosed(t, find, broken, 9*time.Minute)
 	if !strings.Contains(evidence(inc, "last-exit"), "exit 1") {
 		t.Fatalf("last-exit evidence %q; want exit 1", evidence(inc, "last-exit"))
@@ -140,7 +140,7 @@ func TestSchedulerImageMissing(t *testing.T) {
 	broken := time.Now()
 
 	pod := "kube-scheduler-" + cp
-	find := func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, controlPlaneNoStartCheck, pod) }
+	find := func() *kur8iov1alpha1.KuratioIncident { return incidentForTarget(ctx, controlPlaneNoStartCheck, pod) }
 	inc := waitUndiagnosed(t, find, broken, 9*time.Minute)
 	if got := evidence(inc, "waiting"); !strings.Contains(got, "Pull") {
 		t.Fatalf("waiting evidence %q; want the failed pull", got)
@@ -211,7 +211,7 @@ func TestKubeProxyCrashLoop(t *testing.T) {
 		pod = p.Name
 		return true, pod
 	})
-	find := func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, kubeProxyCrashLoopCheck, pod) }
+	find := func() *kur8iov1alpha1.KuratioIncident { return incidentForTarget(ctx, kubeProxyCrashLoopCheck, pod) }
 	waitUndiagnosed(t, find, broken, 9*time.Minute)
 
 	restore()
@@ -326,8 +326,8 @@ func TestCoreDNSForwardingLoop(t *testing.T) {
 		}
 		return false, fmt.Sprintf("%d pods, none held back yet", len(pods.Items))
 	})
-	waitUndiagnosed(t, func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, coreDNSCrashLoopCheck, pod) },
+	waitUndiagnosed(t, func() *kur8iov1alpha1.KuratioIncident { return incidentForTarget(ctx, coreDNSCrashLoopCheck, pod) },
 		broken, 9*time.Minute)
-	waitUndiagnosed(t, func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, coreDNSReplicasCheck, dep.Name) },
+	waitUndiagnosed(t, func() *kur8iov1alpha1.KuratioIncident { return incidentForTarget(ctx, coreDNSReplicasCheck, dep.Name) },
 		broken, 14*time.Minute)
 }

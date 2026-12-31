@@ -87,7 +87,9 @@ func TestPodsNotScheduled(t *testing.T) {
 		}
 	}
 
-	find := func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, unscheduledCheck, "kube-scheduler") }
+	find := func() *kur8iov1alpha1.KuratioIncident {
+		return incidentForTarget(ctx, unscheduledCheck, "kube-scheduler")
+	}
 	inc := waitUndiagnosed(t, find, stopped, 8*time.Minute)
 	if n, err := strconv.Atoi(evidence(inc, "pods")); err != nil || n < 3 {
 		t.Fatalf("pods evidence %q; want at least 3", evidence(inc, "pods"))
@@ -95,7 +97,7 @@ func TestPodsNotScheduled(t *testing.T) {
 	if !strings.Contains(evidence(inc, "names"), ns+"/waiting-") {
 		t.Fatalf("names evidence %q", evidence(inc, "names"))
 	}
-	var incs kur8iov1alpha1.IncidentList
+	var incs kur8iov1alpha1.KuratioIncidentList
 	if err := env.Client.List(ctx, &incs, client.MatchingLabels{"kur8io.nlforge.se/check": unscheduledCheck}); err != nil {
 		t.Fatal(err)
 	}

@@ -70,7 +70,7 @@ var _ = Describe("Admission checks", func() {
 				kinds = append(kinds, map[bool]string{true: kindPod, false: "ConfigMap"}[isPod(obj)])
 				return answer(obj)
 			}}
-		c := &kur8iov1alpha1.Check{
+		c := &kur8iov1alpha1.KuratioCheck{
 			Name: "webhooks-failing",
 			Spec: kur8iov1alpha1.CheckSpec{
 				Domain: testDomain,
@@ -94,7 +94,7 @@ var _ = Describe("Admission checks", func() {
 			return err
 		}
 		result := func() kur8iov1alpha1.CheckResult {
-			var got kur8iov1alpha1.Check
+			var got kur8iov1alpha1.KuratioCheck
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(c), &got)).To(Succeed())
 			return got.Status.LastResult
 		}
@@ -110,7 +110,7 @@ var _ = Describe("Admission checks", func() {
 		}
 		Expect(run()).To(Succeed())
 		Expect(result()).To(Equal(kur8iov1alpha1.CheckFault))
-		var list kur8iov1alpha1.IncidentList
+		var list kur8iov1alpha1.KuratioIncidentList
 		Eventually(func() int {
 			Expect(k8sClient.List(ctx, &list, client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
 			return len(list.Items)

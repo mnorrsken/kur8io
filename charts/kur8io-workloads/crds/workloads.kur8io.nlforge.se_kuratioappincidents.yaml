@@ -4,16 +4,16 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.22.0
-  name: incidents.workloads.kur8io.nlforge.se
+  name: kuratioappincidents.workloads.kur8io.nlforge.se
 spec:
   group: workloads.kur8io.nlforge.se
   names:
-    kind: Incident
-    listKind: IncidentList
-    plural: incidents
+    kind: KuratioAppIncident
+    listKind: KuratioAppIncidentList
+    plural: kuratioappincidents
     shortNames:
     - wlincident
-    singular: incident
+    singular: kuratioappincident
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
@@ -42,7 +42,7 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          Incident is one detected fault in its own namespace: evidence, diagnosis
+          KuratioAppIncident is one detected fault in its own namespace: evidence, diagnosis
           and state history. Kuratio makes it.
         properties:
           apiVersion:

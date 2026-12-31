@@ -50,9 +50,9 @@ type NodeResults struct {
 	lastErr string
 }
 
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=nodecheckreports,verbs=get;list
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=checks,verbs=get;list;watch
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=checks/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kurationodecheckreports,verbs=get;list
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratiochecks,verbs=get;list;watch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratiochecks/status,verbs=get;update;patch
 
 // Start runs in the leader until ctx ends.
 func (r *NodeResults) Start(ctx context.Context) error {
@@ -79,7 +79,7 @@ func (r *NodeResults) Start(ctx context.Context) error {
 }
 
 func (r *NodeResults) pass(ctx context.Context) error {
-	var reports kur8iov1alpha1.NodeCheckReportList
+	var reports kur8iov1alpha1.KuratioNodeCheckReportList
 	// The API server answers this from its cache, without asking etcd.
 	if err := r.APIReader.List(ctx, &reports, &client.ListOptions{Raw: &metav1.ListOptions{ResourceVersion: "0"}}); err != nil {
 		if meta.IsNoMatchError(err) || apierrors.IsNotFound(err) {
@@ -88,7 +88,7 @@ func (r *NodeResults) pass(ctx context.Context) error {
 		return fmt.Errorf("listing node check reports: %w", err)
 	}
 	results := overallResults(reports.Items, r.Clock.Now())
-	var checks kur8iov1alpha1.CheckList
+	var checks kur8iov1alpha1.KuratioCheckList
 	if err := r.Client.List(ctx, &checks); err != nil {
 		return fmt.Errorf("listing checks: %w", err)
 	}
@@ -110,7 +110,7 @@ func (r *NodeResults) pass(ctx context.Context) error {
 // overallResults is the result of each check over all nodes: Fault if one
 // node sees a fault, else Error if one has no answer, else Pass. A report
 // that is too old counts for nothing.
-func overallResults(reports []kur8iov1alpha1.NodeCheckReport, now time.Time) map[string]kur8iov1alpha1.CheckResult {
+func overallResults(reports []kur8iov1alpha1.KuratioNodeCheckReport, now time.Time) map[string]kur8iov1alpha1.CheckResult {
 	rank := map[kur8iov1alpha1.CheckResult]int{
 		kur8iov1alpha1.CheckPass: 1, kur8iov1alpha1.CheckError: 2, kur8iov1alpha1.CheckFault: 3}
 	out := map[string]kur8iov1alpha1.CheckResult{}

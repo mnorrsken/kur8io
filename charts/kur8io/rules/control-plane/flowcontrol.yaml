@@ -18,7 +18,7 @@
 # priority level with the fewest seats, no borrowing and no queue, and a
 # burst of requests from one ServiceAccount).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: control-plane-apiserver-throttling
 spec:

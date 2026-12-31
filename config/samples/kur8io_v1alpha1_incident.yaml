@@ -1,6 +1,6 @@
 # Incidents are created by the controller. This sample shows the shape.
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Incident
+kind: KuratioIncident
 metadata:
   labels:
     app.kubernetes.io/name: kur8io

@@ -10,7 +10,7 @@ propose lists them.
 {{- end }}
 {{- if ne $pack "none" }}
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Policy
+kind: KuratioPolicy
 metadata:
   name: cluster
   labels:

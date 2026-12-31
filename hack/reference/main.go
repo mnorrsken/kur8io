@@ -103,8 +103,8 @@ func (u uses) addDoc(doc []byte, file string) error {
 		return err
 	}
 	switch kind.Kind {
-	case "Check":
-		var c kur8iov1alpha1.Check
+	case "KuratioCheck":
+		var c kur8iov1alpha1.KuratioCheck
 		if err := yaml.Unmarshal(doc, &c); err != nil {
 			return err
 		}
@@ -117,8 +117,8 @@ func (u uses) addDoc(doc []byte, file string) error {
 		default:
 			u.add("source/"+string(src.Type), c.Name, file)
 		}
-	case "Runbook":
-		var r kur8iov1alpha1.Runbook
+	case "KuratioRunbook":
+		var r kur8iov1alpha1.KuratioRunbook
 		if err := yaml.Unmarshal(doc, &r); err != nil {
 			return err
 		}
@@ -169,7 +169,7 @@ func pages(rules string) (map[string]string, error) {
 func sourcesPage(c catalog.Catalog, u uses) string {
 	var b strings.Builder
 	b.WriteString(header + "# Check sources and expression variables\n\n" +
-		"What a `Check` can look at. How to write one is in [Write your own checks and runbooks](../write-rules.md).\n\n" +
+		"What a `KuratioCheck` can look at. How to write one is in [Write your own checks and runbooks](../write-rules.md).\n\n" +
 		"| Source | Runs in | What it does |\n| --- | --- | --- |\n")
 	for _, s := range c.Sources {
 		fmt.Fprintf(&b, "| %s | %s | %s |\n", link(string(s.Type)), runners(s.RunsIn), firstSentence(s.Description))
@@ -208,7 +208,7 @@ func sourcesPage(c catalog.Catalog, u uses) string {
 func probesPage(c catalog.Catalog, u uses) string {
 	var b strings.Builder
 	b.WriteString(header + "# Node probes\n\n" +
-		"What a `Check` with source `Node` can ask. The [node agent](../../README.md#how-it-works) runs them on every node,\n" +
+		"What a `KuratioCheck` with source `Node` can ask. The [node agent](../../README.md#how-it-works) runs them on every node,\n" +
 		"or on those that `nodeSelector` picks. How to write a check is in\n" +
 		"[Write your own checks and runbooks](../write-rules.md).\n\n" + probeIntro() +
 		"| Probe | What it does |\n| --- | --- |\n")
@@ -225,7 +225,7 @@ func probesPage(c catalog.Catalog, u uses) string {
 func actionsPage(c catalog.Catalog, u uses) string {
 	var b strings.Builder
 	b.WriteString(header + "# Actions\n\n" +
-		"What a step of a `Runbook` can do. There is no action that runs a command or a script. How to write a runbook is\n" +
+		"What a step of a `KuratioRunbook` can do. There is no action that runs a command or a script. How to write a runbook is\n" +
 		"in [Write your own checks and runbooks](../write-rules.md).\n\n" +
 		"**Least risk** `high` means that the runbook must have `risk: high`. **Offline** means that the runbook may have\n" +
 		"`offline: true`, so that the agent can run it [while the API is down](../../README.md#when-the-api-is-down).\n\n" +
@@ -251,7 +251,7 @@ func pluginsPage(c catalog.Catalog, u uses) string {
 		"The probes and actions of the plugins that ship with Kuratio. A plugin works only when it is turned on in the Helm\n" +
 		"values (`plugins.<name>.enabled`) and listed in the Policy's `spec.plugins`, with the actions it may run. What your\n" +
 		"cluster runs is in the Policy's status:\n\n" +
-		"```sh\nkubectl get policy.kur8io.nlforge.se cluster -o jsonpath='{.status.plugins}' | jq\n```\n\n" +
+		"```sh\nkubectl get kuratiopolicy.kur8io.nlforge.se cluster -o jsonpath='{.status.plugins}' | jq\n```\n\n" +
 		"To make one, see [Build a plugin](../plugins.md).\n\n" + probeIntro() +
 		"| Plugin | Scope | Probes | Actions |\n| --- | --- | --- | --- |\n")
 	for _, p := range c.Plugins {

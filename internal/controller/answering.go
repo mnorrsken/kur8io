@@ -64,7 +64,7 @@ func setAnswering(conds *[]metav1.Condition, generation int64, now time.Time, no
 // does not run now. The node agents run it, or nobody because its spec is
 // not valid. The controller only knows when no agent at all has found the
 // plugin it calls; then the condition is False. Else there is none.
-func (r *CheckReconciler) agentsAnswer(ctx context.Context, chk *kur8iov1alpha1.Check, valid bool) error {
+func (r *CheckReconciler) agentsAnswer(ctx context.Context, chk *kur8iov1alpha1.KuratioCheck, valid bool) error {
 	if src := chk.Spec.Source.Plugin; valid && src != nil && !clusterPlugin(&chk.Spec.Source) {
 		pol, err := getPolicy(ctx, r.Client)
 		if err != nil {
@@ -82,7 +82,7 @@ func (r *CheckReconciler) agentsAnswer(ctx context.Context, chk *kur8iov1alpha1.
 
 // pluginNowhere reports whether the Policy lists a node plugin that no agent
 // has found on its node.
-func pluginNowhere(pol *kur8iov1alpha1.Policy, name kur8iov1alpha1.PluginName) bool {
+func pluginNowhere(pol *kur8iov1alpha1.KuratioPolicy, name kur8iov1alpha1.PluginName) bool {
 	return pol != nil &&
 		slices.ContainsFunc(pol.Spec.Plugins, func(p kur8iov1alpha1.PluginPolicy) bool { return p.Name == name }) &&
 		!slices.ContainsFunc(pol.Status.Plugins, func(p kur8iov1alpha1.PluginStatus) bool {

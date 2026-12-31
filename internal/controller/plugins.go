@@ -69,7 +69,7 @@ const callProbe = "probe"
 // pluginProblem says why a call cannot be made on any node, or "" when at
 // least one node agent (for a cluster plugin: one controller replica)
 // found the plugin with it.
-func pluginProblem(pol *kur8iov1alpha1.Policy, c pluginCall) string {
+func pluginProblem(pol *kur8iov1alpha1.KuratioPolicy, c pluginCall) string {
 	what := callProbe
 	if c.action {
 		what = "action"
@@ -116,7 +116,7 @@ func pluginProblem(pol *kur8iov1alpha1.Policy, c pluginCall) string {
 
 // setPlugins sets the Plugins condition for calls, or removes it when there
 // are none. It reports whether the conditions changed.
-func setPlugins(conds *[]metav1.Condition, generation int64, pol *kur8iov1alpha1.Policy, calls []pluginCall) bool {
+func setPlugins(conds *[]metav1.Condition, generation int64, pol *kur8iov1alpha1.KuratioPolicy, calls []pluginCall) bool {
 	if len(calls) == 0 {
 		return meta.RemoveStatusCondition(conds, kur8iov1alpha1.ConditionPlugins)
 	}

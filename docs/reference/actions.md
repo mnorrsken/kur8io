@@ -2,7 +2,7 @@
 
 # Actions
 
-What a step of a `Runbook` can do. There is no action that runs a command or a script. How to write a runbook is
+What a step of a `KuratioRunbook` can do. There is no action that runs a command or a script. How to write a runbook is
 in [Write your own checks and runbooks](../write-rules.md).
 
 **Least risk** `high` means that the runbook must have `risk: high`. **Offline** means that the runbook may have

@@ -167,7 +167,7 @@ func (p *ClusterPluginReporter) apply(ctx context.Context, node string, found []
 	}
 	u := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": kur8iov1alpha1.GroupVersion.String(),
-		"kind":       "Policy",
+		"kind":       "KuratioPolicy",
 		"metadata":   map[string]any{fieldName: kur8iov1alpha1.PolicyName},
 		"status":     map[string]any{"plugins": entries},
 	}}

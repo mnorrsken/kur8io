@@ -14,7 +14,7 @@ resources:
   controller: true
   domain: nlforge.se
   group: kur8io
-  kind: Check
+  kind: KuratioCheck
   path: github.com/mnorrsken/kur8io/api/v1alpha1
   version: v1alpha1
 - api:
@@ -22,7 +22,7 @@ resources:
   controller: true
   domain: nlforge.se
   group: kur8io
-  kind: Runbook
+  kind: KuratioRunbook
   path: github.com/mnorrsken/kur8io/api/v1alpha1
   version: v1alpha1
 - api:
@@ -30,7 +30,7 @@ resources:
   controller: true
   domain: nlforge.se
   group: kur8io
-  kind: Incident
+  kind: KuratioIncident
   path: github.com/mnorrsken/kur8io/api/v1alpha1
   version: v1alpha1
 - api:
@@ -38,7 +38,7 @@ resources:
   controller: true
   domain: nlforge.se
   group: kur8io
-  kind: Remediation
+  kind: KuratioRemediation
   path: github.com/mnorrsken/kur8io/api/v1alpha1
   version: v1alpha1
 - api:
@@ -46,7 +46,7 @@ resources:
   controller: true
   domain: nlforge.se
   group: kur8io
-  kind: Policy
+  kind: KuratioPolicy
   path: github.com/mnorrsken/kur8io/api/v1alpha1
   version: v1alpha1
 - api:
@@ -54,14 +54,14 @@ resources:
   controller: true
   domain: nlforge.se
   group: kur8io
-  kind: IncidentGroup
+  kind: KuratioIncidentGroup
   path: github.com/mnorrsken/kur8io/api/v1alpha1
   version: v1alpha1
 - api:
     crdVersion: v1
   domain: nlforge.se
   group: kur8io
-  kind: NodeCheckReport
+  kind: KuratioNodeCheckReport
   path: github.com/mnorrsken/kur8io/api/v1alpha1
   version: v1alpha1
 version: "3"

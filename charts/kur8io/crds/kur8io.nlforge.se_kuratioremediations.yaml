@@ -4,14 +4,14 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.22.0
-  name: remediations.kur8io.nlforge.se
+  name: kuratioremediations.kur8io.nlforge.se
 spec:
   group: kur8io.nlforge.se
   names:
-    kind: Remediation
-    listKind: RemediationList
-    plural: remediations
-    singular: remediation
+    kind: KuratioRemediation
+    listKind: KuratioRemediationList
+    plural: kuratioremediations
+    singular: kuratioremediation
   scope: Cluster
   versions:
   - additionalPrinterColumns:
@@ -40,7 +40,7 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          Remediation is one execution of a runbook. It waits for approval when the
+          KuratioRemediation is one execution of a runbook. It waits for approval when the
           policy or the runbook's risk requires it.
         properties:
           apiVersion:

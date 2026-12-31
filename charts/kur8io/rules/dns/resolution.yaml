@@ -29,7 +29,7 @@
 # Fault tests: test/fault/dns_test.go (kind and the k3s lab: UDP port 53, or
 # outgoing DNS, is blocked inside the pod's network namespace).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: dns-coredns-not-answering
 spec:
@@ -61,7 +61,7 @@ spec:
       expression: result.node
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: dns-restart-coredns-not-answering
 spec:
@@ -95,7 +95,7 @@ spec:
   cooldown: 30m
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: dns-upstream-failing
 spec:

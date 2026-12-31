@@ -63,7 +63,7 @@ type IncidentRow struct {
 }
 
 // IncidentRow builds the row of an incident.
-func (s *Snapshot) IncidentRow(o *Object[kv1.Incident]) IncidentRow {
+func (s *Snapshot) IncidentRow(o *Object[kv1.KuratioIncident]) IncidentRow {
 	inc := &o.Typed
 	r := IncidentRow{
 		Name: inc.Name, Namespace: s.Namespace, Domain: string(inc.Spec.Domain), Check: inc.Spec.CheckRef, Target: inc.Spec.Target,
@@ -127,7 +127,7 @@ type RemediationRow struct {
 }
 
 // RemediationRow builds the row of a remediation.
-func (s *Snapshot) RemediationRow(o *Object[kv1.Remediation]) RemediationRow {
+func (s *Snapshot) RemediationRow(o *Object[kv1.KuratioRemediation]) RemediationRow {
 	rem := &o.Typed
 	r := RemediationRow{
 		Name: rem.Name, Namespace: s.Namespace, Incident: rem.Spec.IncidentRef, Joined: joined(rem), Runbook: rem.Spec.RunbookRef, Risk: string(rem.Spec.Risk),
@@ -225,7 +225,7 @@ func probe(src kv1.CheckSource) string {
 }
 
 // CheckRow builds the row of a check.
-func (s *Snapshot) CheckRow(o *Object[kv1.Check]) CheckRow {
+func (s *Snapshot) CheckRow(o *Object[kv1.KuratioCheck]) CheckRow {
 	c := &o.Typed
 	r := CheckRow{
 		Name: c.Name, Domain: string(c.Spec.Domain), Severity: string(c.Spec.Severity), Source: string(c.Spec.Source.Type), Probe: probe(c.Spec.Source),
@@ -273,7 +273,7 @@ func (r RunbookRow) failing() bool {
 }
 
 // RunbookRow builds the row of a runbook.
-func (s *Snapshot) RunbookRow(o *Object[kv1.Runbook]) RunbookRow {
+func (s *Snapshot) RunbookRow(o *Object[kv1.KuratioRunbook]) RunbookRow {
 	rb := &o.Typed
 	r := RunbookRow{
 		Name: rb.Name, Domain: string(rb.Spec.Domain), Diagnosis: string(rb.Spec.Diagnosis.Name),

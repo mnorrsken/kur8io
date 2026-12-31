@@ -196,9 +196,9 @@ type RemediationStatus struct {
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// Remediation is one execution of a runbook. It waits for approval when the
+// KuratioRemediation is one execution of a runbook. It waits for approval when the
 // policy or the runbook's risk requires it.
-type Remediation struct {
+type KuratioRemediation struct {
 	metav1.TypeMeta `json:",inline"`
 
 	// metadata is a standard object metadata
@@ -216,16 +216,16 @@ type Remediation struct {
 
 // +kubebuilder:object:root=true
 
-// RemediationList contains a list of Remediation
-type RemediationList struct {
+// KuratioRemediationList contains a list of KuratioRemediation
+type KuratioRemediationList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitzero"`
-	Items           []Remediation `json:"items"`
+	Items           []KuratioRemediation `json:"items"`
 }
 
 func init() {
 	SchemeBuilder.Register(func(s *runtime.Scheme) error {
-		s.AddKnownTypes(SchemeGroupVersion, &Remediation{}, &RemediationList{})
+		s.AddKnownTypes(SchemeGroupVersion, &KuratioRemediation{}, &KuratioRemediationList{})
 		return nil
 	})
 }

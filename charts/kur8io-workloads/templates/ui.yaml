@@ -34,7 +34,7 @@ metadata:
     {{- $labels | nindent 4 }}
 rules:
   - apiGroups: [{{ $group }}]
-    resources: [incidents, remediations, policies]
+    resources: [kuratioappincidents, kuratioappremediations, kuratioapppolicies]
     verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -61,7 +61,7 @@ metadata:
     {{- $labels | nindent 4 }}
 rules:
   - apiGroups: [{{ $group }}]
-    resources: [checks, runbooks]
+    resources: [kuratioappchecks, kuratioapprunbooks]
     verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

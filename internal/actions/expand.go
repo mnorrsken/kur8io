@@ -72,7 +72,7 @@ func (x Expansion) Vars() map[string]any {
 // when it opted out, is not bound, is already being resized, or its
 // StorageClass does not allow expansion. A claim that GitOps or an owner
 // manages grows only with the max-size annotation, and never past it.
-func PlanExpansion(ctx context.Context, r client.Reader, policy *kur8iov1alpha1.Policy,
+func PlanExpansion(ctx context.Context, r client.Reader, policy *kur8iov1alpha1.KuratioPolicy,
 	pvc *corev1.PersistentVolumeClaim) (Expansion, error) {
 	var x Expansion
 	no := func(format string, a ...any) (Expansion, error) {

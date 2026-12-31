@@ -61,7 +61,7 @@ func (t Tenancy) rules() client.ListOption { return client.InNamespace(t.Shared)
 
 // policy returns the Policy that counts in a namespace, or nil if there is
 // none.
-func (t Tenancy) policy(ctx context.Context, c client.Reader, namespace string) (*kur8iov1alpha1.Policy, error) {
+func (t Tenancy) policy(ctx context.Context, c client.Reader, namespace string) (*kur8iov1alpha1.KuratioPolicy, error) {
 	if !t.on() {
 		return getPolicy(ctx, c)
 	}
@@ -77,7 +77,7 @@ func (t Tenancy) policy(ctx context.Context, c client.Reader, namespace string) 
 }
 
 // platform returns the platform's Policy, or nil if there is none.
-func (t Tenancy) platform(ctx context.Context, c client.Reader) (*kur8iov1alpha1.Policy, error) {
+func (t Tenancy) platform(ctx context.Context, c client.Reader) (*kur8iov1alpha1.KuratioPolicy, error) {
 	return readPolicy(ctx, c, client.ObjectKey{Namespace: t.Shared, Name: workloadsv1alpha1.PlatformPolicyName})
 }
 
@@ -90,8 +90,8 @@ func (t Tenancy) policyScope(policy client.Object) client.ListOption {
 	return client.InNamespace(policy.GetNamespace())
 }
 
-func readPolicy(ctx context.Context, c client.Reader, key client.ObjectKey) (*kur8iov1alpha1.Policy, error) {
-	var p kur8iov1alpha1.Policy
+func readPolicy(ctx context.Context, c client.Reader, key client.ObjectKey) (*kur8iov1alpha1.KuratioPolicy, error) {
+	var p kur8iov1alpha1.KuratioPolicy
 	if err := c.Get(ctx, key, &p); err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil, nil
@@ -117,9 +117,9 @@ func (t Tenancy) canRepair(ctx context.Context, c client.Client, namespace strin
 
 // tenant gathers what the gate must know about the namespaces: read uncached,
 // like the history, so that two repairs cannot both pass on a stale view.
-func (r *RemediationReconciler) tenant(ctx context.Context, self *kur8iov1alpha1.Remediation) (*safety.Tenant, error) {
+func (r *RemediationReconciler) tenant(ctx context.Context, self *kur8iov1alpha1.KuratioRemediation) (*safety.Tenant, error) {
 	t := &safety.Tenant{Namespace: self.Namespace}
-	var list kur8iov1alpha1.RemediationList
+	var list kur8iov1alpha1.KuratioRemediationList
 	if err := r.APIReader.List(ctx, &list); err != nil {
 		return nil, fmt.Errorf("listing remediations of all namespaces: %w", err)
 	}
@@ -149,7 +149,7 @@ func (r *RemediationReconciler) tenant(ctx context.Context, self *kur8iov1alpha1
 // withBreaker returns rb with the state of its circuit breaker for target,
 // counted from the remediations in the team's namespace. The cluster version
 // keeps that state in the Runbook's status, which here every team can read.
-func withBreaker(rb *kur8iov1alpha1.Runbook, target kur8iov1alpha1.Target, failures int32) *kur8iov1alpha1.Runbook {
+func withBreaker(rb *kur8iov1alpha1.KuratioRunbook, target kur8iov1alpha1.Target, failures int32) *kur8iov1alpha1.KuratioRunbook {
 	out := rb.DeepCopy()
 	out.Status.Breakers = nil
 	if failures > 0 {

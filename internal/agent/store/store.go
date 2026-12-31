@@ -42,7 +42,7 @@ const FileName = "snapshot.json"
 
 // Snapshot is what is kept.
 type Snapshot struct {
-	Checks []kur8iov1alpha1.Check `json:"checks"`
+	Checks []kur8iov1alpha1.KuratioCheck `json:"checks"`
 	// Node is the agent's node, trimmed to what checks read.
 	Node *corev1.Node `json:"node,omitempty"`
 	// APIEndpoints are the API servers (host:port) of the kubernetes
@@ -51,9 +51,9 @@ type Snapshot struct {
 	APIEndpoints []string `json:"apiEndpoints,omitempty"`
 	// Runbooks are the runbooks the agent may run while the API is
 	// unreachable (spec.offline), with their status (circuit breakers).
-	Runbooks []kur8iov1alpha1.Runbook `json:"runbooks,omitempty"`
+	Runbooks []kur8iov1alpha1.KuratioRunbook `json:"runbooks,omitempty"`
 	// Policy is the cluster Policy, status included (the soak).
-	Policy *kur8iov1alpha1.Policy `json:"policy,omitempty"`
+	Policy *kur8iov1alpha1.KuratioPolicy `json:"policy,omitempty"`
 	// OfflineRuns is when the agent last ran each runbook on its own.
 	OfflineRuns map[string]time.Time `json:"offlineRuns,omitempty"`
 	// OfflineReports are the offline runs not yet reported as Events. They
@@ -99,7 +99,7 @@ func Open(dir string) (*Store, error) {
 func (s *Store) Get() Snapshot {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := Snapshot{Checks: make([]kur8iov1alpha1.Check, len(s.snap.Checks))}
+	out := Snapshot{Checks: make([]kur8iov1alpha1.KuratioCheck, len(s.snap.Checks))}
 	for i := range s.snap.Checks {
 		s.snap.Checks[i].DeepCopyInto(&out.Checks[i])
 	}
@@ -120,21 +120,21 @@ func (s *Store) Get() Snapshot {
 
 // SetRunbooks keeps the offline runbooks, trimmed to metadata, spec and
 // status.
-func (s *Store) SetRunbooks(all []kur8iov1alpha1.Runbook) error {
-	var rbs []kur8iov1alpha1.Runbook
+func (s *Store) SetRunbooks(all []kur8iov1alpha1.KuratioRunbook) error {
+	var rbs []kur8iov1alpha1.KuratioRunbook
 	for i := range all {
 		rb := &all[i]
 		if !rb.Spec.Offline {
 			continue
 		}
-		rbs = append(rbs, kur8iov1alpha1.Runbook{
+		rbs = append(rbs, kur8iov1alpha1.KuratioRunbook{
 			TypeMeta: rb.TypeMeta,
 			Name:     rb.Name, UID: rb.UID, Generation: rb.Generation,
 			Spec:   *rb.Spec.DeepCopy(),
 			Status: *rb.Status.DeepCopy(),
 		})
 	}
-	slices.SortFunc(rbs, func(a, b kur8iov1alpha1.Runbook) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(rbs, func(a, b kur8iov1alpha1.KuratioRunbook) int { return strings.Compare(a.Name, b.Name) })
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if equality.Semantic.DeepEqual(s.snap.Runbooks, rbs) {
@@ -147,10 +147,10 @@ func (s *Store) SetRunbooks(all []kur8iov1alpha1.Runbook) error {
 // SetPolicy keeps the Policy's spec and status, without the plugins every
 // agent found: many nodes' entries, none of which the agent needs. Nil when
 // there is none.
-func (s *Store) SetPolicy(p *kur8iov1alpha1.Policy) error {
-	var t *kur8iov1alpha1.Policy
+func (s *Store) SetPolicy(p *kur8iov1alpha1.KuratioPolicy) error {
+	var t *kur8iov1alpha1.KuratioPolicy
 	if p != nil {
-		t = &kur8iov1alpha1.Policy{TypeMeta: p.TypeMeta, Name: p.Name, Generation: p.Generation,
+		t = &kur8iov1alpha1.KuratioPolicy{TypeMeta: p.TypeMeta, Name: p.Name, Generation: p.Generation,
 			Spec: *p.Spec.DeepCopy(), Status: *p.Status.DeepCopy()}
 		t.Status.Plugins = nil
 	}
@@ -194,8 +194,8 @@ func (s *Store) SetAPIEndpoints(eps []string) error {
 
 // SetChecks keeps the checks the agent runs, those with a Node or Plugin
 // source, trimmed to metadata and spec. It writes to disk only when something changed.
-func (s *Store) SetChecks(all []kur8iov1alpha1.Check) error {
-	var checks []kur8iov1alpha1.Check
+func (s *Store) SetChecks(all []kur8iov1alpha1.KuratioCheck) error {
+	var checks []kur8iov1alpha1.KuratioCheck
 	for i := range all {
 		c := &all[i]
 		src := c.Spec.Source
@@ -203,7 +203,7 @@ func (s *Store) SetChecks(all []kur8iov1alpha1.Check) error {
 			(src.Type != kur8iov1alpha1.SourcePlugin || src.Plugin == nil) {
 			continue
 		}
-		checks = append(checks, kur8iov1alpha1.Check{
+		checks = append(checks, kur8iov1alpha1.KuratioCheck{
 			TypeMeta: c.TypeMeta,
 			Name:     c.Name, UID: c.UID, Generation: c.Generation,
 			Labels: c.Labels,
@@ -211,7 +211,7 @@ func (s *Store) SetChecks(all []kur8iov1alpha1.Check) error {
 			Status: kur8iov1alpha1.CheckStatus{Conditions: c.Status.Conditions},
 		})
 	}
-	slices.SortFunc(checks, func(a, b kur8iov1alpha1.Check) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(checks, func(a, b kur8iov1alpha1.KuratioCheck) int { return strings.Compare(a.Name, b.Name) })
 
 	s.mu.Lock()
 	defer s.mu.Unlock()

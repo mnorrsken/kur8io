@@ -92,7 +92,7 @@ func TestCoreDNSStuckNotReady(t *testing.T) {
 		return !podReady(&p), readyWord(podReady(&p))
 	})
 
-	find := func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, corednsCheck, victim.Name) }
+	find := func() *kur8iov1alpha1.KuratioIncident { return incidentForTarget(ctx, corednsCheck, victim.Name) }
 	rem := waitRemediated(ctx, t, find, stopped, 8*time.Minute)
 	if rem.Spec.RunbookRef != "dns-restart-coredns-pod" {
 		t.Fatalf("runbook %s ran; want dns-restart-coredns-pod", rem.Spec.RunbookRef)
@@ -138,8 +138,8 @@ func podReady(p *corev1.Pod) bool {
 }
 
 // incidentForTarget returns the incident of a check on a target, by name.
-func incidentForTarget(ctx context.Context, check, name string) *kur8iov1alpha1.Incident {
-	var list kur8iov1alpha1.IncidentList
+func incidentForTarget(ctx context.Context, check, name string) *kur8iov1alpha1.KuratioIncident {
+	var list kur8iov1alpha1.KuratioIncidentList
 	if err := env.Client.List(ctx, &list); err != nil {
 		return nil
 	}

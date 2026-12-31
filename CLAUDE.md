@@ -79,6 +79,8 @@ Read the page for the area you touch first. Wiki skills hold cross-repo rules.
   namespaced. Same reconcilers: their namespace is empty for the cluster. No agent, plugins, host network or fixed user ID.
 - The program registers the Go types of `api/v1alpha1` under its own group. The narrow types in `api/workloads/v1alpha1` only
   make the CRDs: a new field there must exist in both.
+- Kinds start with `Kuratio` for the cluster and `KuratioApp` for Kuratio Workloads (2026-12-31), against clashes such as Kyverno's
+  `Policy`. Prose, metrics, the UI's API and the notes below say Check, Policy, Incident and so on for short.
 - A team's namespace joins with the Policy `default`; the Policy `platform` in Kuratio's own namespace is the most that any may.
   `internal/tenancy` decides both, for the controller and the UI. Shared rules live in Kuratio's own namespace.
 - Never: act outside the remediation's own namespace, read Secrets or ConfigMaps of teams, or write a team's name into a shared

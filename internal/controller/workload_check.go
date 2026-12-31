@@ -63,7 +63,7 @@ type WorkloadCheckReconciler struct {
 
 // Reconcile validates a Check and, when it is due, runs it.
 func (r *WorkloadCheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	var chk kur8iov1alpha1.Check
+	var chk kur8iov1alpha1.KuratioCheck
 	if req.Namespace != r.Tenancy.Shared {
 		return ctrl.Result{}, nil
 	}
@@ -114,7 +114,7 @@ func (r *WorkloadCheckReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 // validate returns the kind the check looks at, empty when it is optional and
 // not served, and what is wrong with the check. The CRD does not let most of
 // it through; this holds for an object that got in some other way.
-func (r *WorkloadCheckReconciler) validate(chk *kur8iov1alpha1.Check) (schema.GroupVersionKind, []string) {
+func (r *WorkloadCheckReconciler) validate(chk *kur8iov1alpha1.KuratioCheck) (schema.GroupVersionKind, []string) {
 	src := chk.Spec.Source.Kubernetes
 	if src == nil || chk.Spec.Source.Type != kur8iov1alpha1.SourceKubernetes {
 		return schema.GroupVersionKind{}, []string{"a check of workloads needs a Kubernetes source"}
@@ -161,9 +161,9 @@ func (r *WorkloadCheckReconciler) resolveNamespaced(src *kur8iov1alpha1.Kubernet
 
 // runEverywhere runs a check in every namespace that joined. It returns in how
 // many it could not tell about all objects, out of how many.
-func (r *WorkloadCheckReconciler) runEverywhere(ctx context.Context, chk *kur8iov1alpha1.Check, gvk schema.GroupVersionKind,
+func (r *WorkloadCheckReconciler) runEverywhere(ctx context.Context, chk *kur8iov1alpha1.KuratioCheck, gvk schema.GroupVersionKind,
 	now time.Time) (failed, total int, err error) {
-	var policies kur8iov1alpha1.PolicyList
+	var policies kur8iov1alpha1.KuratioPolicyList
 	if err := r.List(ctx, &policies); err != nil {
 		return 0, 0, fmt.Errorf("listing policies: %w", err)
 	}
@@ -210,8 +210,8 @@ func (r *WorkloadCheckReconciler) runEverywhere(ctx context.Context, chk *kur8io
 
 // runIn runs a check in the namespace of a team's Policy. Everything it reads
 // comes from there, and so do the incidents it writes.
-func (r *WorkloadCheckReconciler) runIn(ctx context.Context, chk *kur8iov1alpha1.Check, gvk schema.GroupVersionKind,
-	pol *kur8iov1alpha1.Policy, now time.Time) (outcome, error) {
+func (r *WorkloadCheckReconciler) runIn(ctx context.Context, chk *kur8iov1alpha1.KuratioCheck, gvk schema.GroupVersionKind,
+	pol *kur8iov1alpha1.KuratioPolicy, now time.Time) (outcome, error) {
 	var ns corev1.Namespace
 	if err := r.Get(ctx, client.ObjectKey{Name: pol.Namespace}, &ns); apierrors.IsNotFound(err) ||
 		err == nil && !ns.DeletionTimestamp.IsZero() {
@@ -260,7 +260,7 @@ func (r *WorkloadCheckReconciler) runIn(ctx context.Context, chk *kur8iov1alpha1
 // trigger a reconcile; the run schedule comes from RequeueAfter.
 func (r *WorkloadCheckReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&kur8iov1alpha1.Check{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		For(&kur8iov1alpha1.KuratioCheck{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		WithOptions(controller.Options{MaxConcurrentReconciles: checksAtOnce}).
 		Named("check").
 		Complete(r)

@@ -16,7 +16,7 @@
 # Fault test: test/fault/stored_objects_test.go (kind: many large
 # ConfigMaps).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: control-plane-stored-objects-large
 spec:

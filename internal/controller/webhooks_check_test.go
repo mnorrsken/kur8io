@@ -173,7 +173,7 @@ var _ = Describe("Webhooks checks", func() {
 		DeferCleanup(k8sClient.Delete, ctx, crd)
 
 		checks, _ := loadRules()
-		i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.Check) bool { return c.Name == "api-machinery-webhook-broken" })
+		i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.KuratioCheck) bool { return c.Name == "api-machinery-webhook-broken" })
 		Expect(i).To(BeNumerically(">=", 0))
 		c := checks[i]
 		c.Name, c.Spec.For = "webhooks-broken", metav1.Duration{}
@@ -195,7 +195,7 @@ var _ = Describe("Webhooks checks", func() {
 			_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(c)})
 			Expect(err).NotTo(HaveOccurred())
 			clk.SetTime(clk.Now().Add(10 * time.Minute))
-			var list kur8iov1alpha1.IncidentList
+			var list kur8iov1alpha1.KuratioIncidentList
 			Expect(k8sClient.List(ctx, &list, client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
 			out := map[string]map[string]string{}
 			for i := range list.Items {
@@ -212,7 +212,7 @@ var _ = Describe("Webhooks checks", func() {
 			return out
 		}
 		DeferCleanup(func() {
-			Expect(k8sClient.DeleteAllOf(ctx, &kur8iov1alpha1.Incident{}, client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
+			Expect(k8sClient.DeleteAllOf(ctx, &kur8iov1alpha1.KuratioIncident{}, client.MatchingLabels{incident.LabelCheck: c.Name})).To(Succeed())
 		})
 
 		got := run()

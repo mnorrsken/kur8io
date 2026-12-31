@@ -102,10 +102,10 @@ type NotificationReconciler struct {
 	alerted map[types.UID]time.Time
 }
 
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=incidents,verbs=get;list;watch
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=incidents/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=policies;runbooks;checks,verbs=get;list;watch
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=remediations,verbs=get;list;watch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratioincidents,verbs=get;list;watch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratioincidents/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratiopolicies;kuratiorunbooks;kuratiochecks,verbs=get;list;watch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratioremediations,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=events;services,verbs=get;list;watch
 // +kubebuilder:rbac:groups=discovery.k8s.io,resources=endpointslices,verbs=get;list;watch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
@@ -115,7 +115,7 @@ type NotificationReconciler struct {
 
 // Reconcile collects the bundle and sends the notices of one incident.
 func (r *NotificationReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	var inc kur8iov1alpha1.Incident
+	var inc kur8iov1alpha1.KuratioIncident
 	if err := r.Get(ctx, req.NamespacedName, &inc); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
@@ -184,13 +184,13 @@ func (r *NotificationReconciler) Reconcile(ctx context.Context, req ctrl.Request
 // held returns the incident's current remediation if the safety gate has
 // held it for HeldNotifyAfter. If it is held but not for that long yet, it
 // returns how long until it is.
-func (r *NotificationReconciler) held(ctx context.Context, inc *kur8iov1alpha1.Incident,
-	now time.Time) (*kur8iov1alpha1.Remediation, time.Duration, error) {
+func (r *NotificationReconciler) held(ctx context.Context, inc *kur8iov1alpha1.KuratioIncident,
+	now time.Time) (*kur8iov1alpha1.KuratioRemediation, time.Duration, error) {
 	name := inc.Status.RemediationRef
 	if name == "" {
 		return nil, 0, nil
 	}
-	var rem kur8iov1alpha1.Remediation
+	var rem kur8iov1alpha1.KuratioRemediation
 	if err := r.Get(ctx, client.ObjectKey{Namespace: inc.Namespace, Name: name}, &rem); err != nil {
 		return nil, 0, client.IgnoreNotFound(err)
 	}
@@ -212,10 +212,10 @@ func (r *NotificationReconciler) held(ctx context.Context, inc *kur8iov1alpha1.I
 
 // heldSeverity is the highest severity of the incidents that wait for a
 // remediation.
-func (r *NotificationReconciler) heldSeverity(ctx context.Context, rem *kur8iov1alpha1.Remediation) (kur8iov1alpha1.Severity, error) {
+func (r *NotificationReconciler) heldSeverity(ctx context.Context, rem *kur8iov1alpha1.KuratioRemediation) (kur8iov1alpha1.Severity, error) {
 	var out kur8iov1alpha1.Severity
 	for _, name := range append([]string{rem.Spec.IncidentRef}, rem.Status.Incidents...) {
-		var inc kur8iov1alpha1.Incident
+		var inc kur8iov1alpha1.KuratioIncident
 		if err := r.Get(ctx, client.ObjectKey{Namespace: rem.Namespace, Name: name}, &inc); err != nil {
 			if apierrors.IsNotFound(err) {
 				continue
@@ -229,7 +229,7 @@ func (r *NotificationReconciler) heldSeverity(ctx context.Context, rem *kur8iov1
 
 // heldNotice is the notice about a held remediation: the gate's reason and
 // findings are on its Progressing condition.
-func heldNotice(inc *kur8iov1alpha1.Incident, rem *kur8iov1alpha1.Remediation) notify.Notice {
+func heldNotice(inc *kur8iov1alpha1.KuratioIncident, rem *kur8iov1alpha1.KuratioRemediation) notify.Notice {
 	n := notify.Notice{Status: notify.StatusHeld, Incident: inc, Since: rem.CreationTimestamp.Time, Remediation: rem.Name,
 		Incidents: rem.Status.Incidents, Severity: inc.Status.Notification.Severity}
 	if c := meta.FindStatusCondition(rem.Status.Conditions, kur8iov1alpha1.ConditionProgressing); c != nil {
@@ -241,7 +241,7 @@ func heldNotice(inc *kur8iov1alpha1.Incident, rem *kur8iov1alpha1.Remediation) n
 // checkDescription is what the check says about its fault. A notice goes out
 // without it when the check cannot be read, such as one that was deleted.
 func (r *NotificationReconciler) checkDescription(ctx context.Context, name string) string {
-	var c kur8iov1alpha1.Check
+	var c kur8iov1alpha1.KuratioCheck
 	if err := r.Get(ctx, r.Tenancy.rule(name), &c); err != nil {
 		return ""
 	}
@@ -250,7 +250,7 @@ func (r *NotificationReconciler) checkDescription(ctx context.Context, name stri
 
 // runbookDescription is the same for what a runbook does.
 func (r *NotificationReconciler) runbookDescription(ctx context.Context, name string) string {
-	var rb kur8iov1alpha1.Runbook
+	var rb kur8iov1alpha1.KuratioRunbook
 	if err := r.Get(ctx, r.Tenancy.rule(name), &rb); err != nil {
 		return ""
 	}
@@ -258,7 +258,7 @@ func (r *NotificationReconciler) runbookDescription(ctx context.Context, name st
 }
 
 // fire sends the notices that are due and returns when to come back.
-func (r *NotificationReconciler) fire(ctx context.Context, inc *kur8iov1alpha1.Incident,
+func (r *NotificationReconciler) fire(ctx context.Context, inc *kur8iov1alpha1.KuratioIncident,
 	cfg kur8iov1alpha1.Notification, now time.Time, n notify.Notice) time.Duration {
 	ns := inc.Status.Notification
 	var errs []error
@@ -323,7 +323,7 @@ func groupOf(st *kur8iov1alpha1.IncidentStatus, now time.Time) (string, time.Dur
 // resolved sends the notices that the incident is no longer Undiagnosed, or
 // the remediation no longer held, to the channels that got the first one,
 // then clears the notification.
-func (r *NotificationReconciler) resolved(ctx context.Context, inc *kur8iov1alpha1.Incident,
+func (r *NotificationReconciler) resolved(ctx context.Context, inc *kur8iov1alpha1.KuratioIncident,
 	cfg kur8iov1alpha1.Notification, now time.Time) time.Duration {
 	ns := inc.Status.Notification
 	left := lastChange(&inc.Status)
@@ -368,7 +368,7 @@ func (r *NotificationReconciler) resolved(ctx context.Context, inc *kur8iov1alph
 }
 
 // settle records the outcome of a round and returns the next wait.
-func (r *NotificationReconciler) settle(inc *kur8iov1alpha1.Incident, errs []error, sent []string, after time.Duration) time.Duration {
+func (r *NotificationReconciler) settle(inc *kur8iov1alpha1.KuratioIncident, errs []error, sent []string, after time.Duration) time.Duration {
 	ns := inc.Status.Notification
 	if len(errs) > 0 {
 		msg := cut(errors.Join(errs...).Error(), 1024)
@@ -409,7 +409,7 @@ func (r *NotificationReconciler) count(channel, status string, err error) error 
 	return err
 }
 
-func (r *NotificationReconciler) event(inc *kur8iov1alpha1.Incident, typ, reason, note string) {
+func (r *NotificationReconciler) event(inc *kur8iov1alpha1.KuratioIncident, typ, reason, note string) {
 	if r.Recorder != nil {
 		r.Recorder.Eventf(inc, nil, typ, reason, "Notify", "%s", note)
 	}
@@ -459,16 +459,16 @@ func lastChange(st *kur8iov1alpha1.IncidentStatus) time.Time {
 // changed channels.
 func (r *NotificationReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&kur8iov1alpha1.Incident{}).
-		Watches(&kur8iov1alpha1.Remediation{}, handler.EnqueueRequestForOwner(mgr.GetScheme(), mgr.GetRESTMapper(),
-			&kur8iov1alpha1.Incident{}, handler.OnlyControllerOwner())).
-		Watches(&kur8iov1alpha1.Policy{}, handler.EnqueueRequestsFromMapFunc(r.notifiable)).
+		For(&kur8iov1alpha1.KuratioIncident{}).
+		Watches(&kur8iov1alpha1.KuratioRemediation{}, handler.EnqueueRequestForOwner(mgr.GetScheme(), mgr.GetRESTMapper(),
+			&kur8iov1alpha1.KuratioIncident{}, handler.OnlyControllerOwner())).
+		Watches(&kur8iov1alpha1.KuratioPolicy{}, handler.EnqueueRequestsFromMapFunc(r.notifiable)).
 		Named("notification").
 		Complete(r)
 }
 
 func (r *NotificationReconciler) notifiable(ctx context.Context, o client.Object) []reconcile.Request {
-	var list kur8iov1alpha1.IncidentList
+	var list kur8iov1alpha1.KuratioIncidentList
 	if err := r.List(ctx, &list, r.Tenancy.policyScope(o)); err != nil {
 		return nil
 	}

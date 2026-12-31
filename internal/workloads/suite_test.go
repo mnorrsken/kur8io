@@ -199,14 +199,14 @@ func (w *world) status(o client.Object) {
 }
 
 // team makes a namespace, and a Policy with this mode that joins it.
-func (w *world) team(name string, mode kur8iov1alpha1.Mode) *kur8iov1alpha1.Policy {
+func (w *world) team(name string, mode kur8iov1alpha1.Mode) *kur8iov1alpha1.KuratioPolicy {
 	w.Helper()
 	// Without a namespace controller a namespace never goes away.
 	if err := client.IgnoreAlreadyExists(admin.Create(w.ctx, &corev1.Namespace{Name: name})); err != nil {
 		w.Fatal(err)
 	}
 	w.Cleanup(func() {
-		for _, o := range []client.Object{&kur8iov1alpha1.Incident{}, &kur8iov1alpha1.Remediation{}, &corev1.Event{}} {
+		for _, o := range []client.Object{&kur8iov1alpha1.KuratioIncident{}, &kur8iov1alpha1.KuratioRemediation{}, &corev1.Event{}} {
 			if err := admin.DeleteAllOf(context.Background(), o, client.InNamespace(name)); err != nil {
 				w.Error(err)
 			}
@@ -215,7 +215,7 @@ func (w *world) team(name string, mode kur8iov1alpha1.Mode) *kur8iov1alpha1.Poli
 	if mode == "" {
 		return nil
 	}
-	p := &kur8iov1alpha1.Policy{Namespace: name, Name: workloadsv1alpha1.TeamPolicyName,
+	p := &kur8iov1alpha1.KuratioPolicy{Namespace: name, Name: workloadsv1alpha1.TeamPolicyName,
 		Spec: kur8iov1alpha1.PolicySpec{DefaultMode: mode, SoakPeriod: &metav1.Duration{}}}
 	w.create(p)
 	return p
@@ -271,7 +271,7 @@ func (w *world) reconcile(p part) {
 // incidents of a check in a namespace with their fault present, by target.
 func (w *world) incidents(namespace, check string) []string {
 	w.Helper()
-	var list kur8iov1alpha1.IncidentList
+	var list kur8iov1alpha1.KuratioIncidentList
 	if err := admin.List(w.ctx, &list, client.InNamespace(namespace)); err != nil {
 		w.Fatal(err)
 	}
@@ -288,9 +288,9 @@ func (w *world) incidents(namespace, check string) []string {
 	return out
 }
 
-func (w *world) remediations(namespace string) []kur8iov1alpha1.Remediation {
+func (w *world) remediations(namespace string) []kur8iov1alpha1.KuratioRemediation {
 	w.Helper()
-	var list kur8iov1alpha1.RemediationList
+	var list kur8iov1alpha1.KuratioRemediationList
 	if err := admin.List(w.ctx, &list, client.InNamespace(namespace)); err != nil {
 		w.Fatal(err)
 	}

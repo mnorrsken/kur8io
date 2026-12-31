@@ -97,8 +97,8 @@ func freezeContainer(t *testing.T, node, process string) {
 // ovnRepaired waits for find's incident to propose runbook, checks that
 // nothing was restarted before the approval, approves, and waits until the
 // repair is verified and old is replaced.
-func ovnRepaired(ctx context.Context, t *testing.T, find func() *kur8iov1alpha1.Incident, runbook string,
-	old *corev1.Pod, timeout time.Duration) *kur8iov1alpha1.Incident {
+func ovnRepaired(ctx context.Context, t *testing.T, find func() *kur8iov1alpha1.KuratioIncident, runbook string,
+	old *corev1.Pod, timeout time.Duration) *kur8iov1alpha1.KuratioIncident {
 	t.Helper()
 	rem := awaitingApproval(ctx, t, find, runbook, time.Now(), timeout)
 	inc := find()
@@ -130,7 +130,7 @@ func ovnDaemonHung(t *testing.T, freeze func(node string), problem string) {
 	shortCooldown(t, "cni-restart-ovnkube-node")
 
 	freeze(node)
-	find := func() *kur8iov1alpha1.Incident { return incidentFor(ctx, ovnHealthCheck, node) }
+	find := func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, ovnHealthCheck, node) }
 	inc := ovnRepaired(ctx, t, find, "cni-restart-ovnkube-node", pod, 12*time.Minute)
 	if got := evidence(inc, "problems"); !strings.Contains(got, problem) {
 		t.Fatalf("problems %q; want %s", got, problem)
@@ -171,8 +171,8 @@ func TestOVNNodeNotReady(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = onNode(node, "sh", "-c", "[ -e "+ovnCNIFile+" ] || cp "+backup+" "+ovnCNIFile+"; rm -f "+backup)
 	})
-	find := func() *kur8iov1alpha1.Incident {
-		var list kur8iov1alpha1.IncidentList
+	find := func() *kur8iov1alpha1.KuratioIncident {
+		var list kur8iov1alpha1.KuratioIncidentList
 		if err := env.Client.List(ctx, &list); err != nil {
 			return nil
 		}
@@ -201,7 +201,7 @@ func TestOVNControlPlaneNoLeader(t *testing.T) {
 	pod := ovnPod(ctx, t, ovnControlLabel)
 
 	freezeCommand(t, node, "ovnkube .*[-]-init-cluster-manager ")
-	find := func() *kur8iov1alpha1.Incident {
+	find := func() *kur8iov1alpha1.KuratioIncident {
 		return incidentForTarget(ctx, ovnLeaderCheck, "ovn-kubernetes-master")
 	}
 	ovnRepaired(ctx, t, find, "cni-restart-ovnkube-control-plane", pod, 12*time.Minute)
@@ -234,7 +234,7 @@ func TestOVSDown(t *testing.T) {
 
 	// The incident ends Undiagnosed while OVS is down. If the API could not
 	// be reached then, its history still says so.
-	var inc *kur8iov1alpha1.Incident
+	var inc *kur8iov1alpha1.KuratioIncident
 	eventually(t, "OVS incident Undiagnosed", down+6*time.Minute, func() (bool, string) {
 		if inc = incidentFor(ctx, ovsCheck, node); inc == nil {
 			return false, "no incident yet"
@@ -249,7 +249,7 @@ func TestOVSDown(t *testing.T) {
 	if inc.Status.RemediationRef != "" {
 		t.Fatalf("remediation %s for a detect-only rule", inc.Status.RemediationRef)
 	}
-	waitCleared(t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, ovsCheck, node) }, down+6*time.Minute)
+	waitCleared(t, func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, ovsCheck, node) }, down+6*time.Minute)
 	if state := nodeExec(t, node, "systemctl", "is-active", "ovs-vswitchd.service"); state != "active" {
 		t.Fatalf("ovs-vswitchd is %s", state)
 	}

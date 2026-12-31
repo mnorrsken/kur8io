@@ -736,8 +736,8 @@ type CheckStatus struct {
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// Check says what to observe, from which source, and how often.
-type Check struct {
+// KuratioCheck says what to observe, from which source, and how often.
+type KuratioCheck struct {
 	metav1.TypeMeta `json:",inline"`
 
 	// metadata is a standard object metadata
@@ -755,16 +755,16 @@ type Check struct {
 
 // +kubebuilder:object:root=true
 
-// CheckList contains a list of Check
-type CheckList struct {
+// KuratioCheckList contains a list of KuratioCheck
+type KuratioCheckList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitzero"`
-	Items           []Check `json:"items"`
+	Items           []KuratioCheck `json:"items"`
 }
 
 func init() {
 	SchemeBuilder.Register(func(s *runtime.Scheme) error {
-		s.AddKnownTypes(SchemeGroupVersion, &Check{}, &CheckList{})
+		s.AddKnownTypes(SchemeGroupVersion, &KuratioCheck{}, &KuratioCheckList{})
 		return nil
 	})
 }

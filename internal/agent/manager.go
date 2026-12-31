@@ -117,9 +117,9 @@ func (a *Agent) newManager() (manager.Manager, error) {
 		// Give up on a cache that cannot sync, so RunAPI can start over.
 		Controller: ctrlConfig(),
 		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
-			&kur8iov1alpha1.Remediation{}: {Field: fields.OneTermEqualSelector("spec.nodeName", a.NodeName)},
-			&kur8iov1alpha1.Incident{}:    {Label: mine},
-			&corev1.Node{}:                a.nodeCache(),
+			&kur8iov1alpha1.KuratioRemediation{}: {Field: fields.OneTermEqualSelector("spec.nodeName", a.NodeName)},
+			&kur8iov1alpha1.KuratioIncident{}:    {Label: mine},
+			&corev1.Node{}:                       a.nodeCache(),
 			&discoveryv1.EndpointSlice{}: {
 				Namespaces: map[string]cache.Config{metav1.NamespaceDefault: {}},
 				Label:      labels.SelectorFromSet(labels.Set{discoveryv1.LabelServiceName: "kubernetes"}),
@@ -142,11 +142,11 @@ func (a *Agent) newManager() (manager.Manager, error) {
 	})
 	err = ctrl.NewControllerManagedBy(mgr).
 		Named("agent-sync").
-		For(&kur8iov1alpha1.Check{}).
+		For(&kur8iov1alpha1.KuratioCheck{}).
 		Watches(&corev1.Node{}, all, builder.WithPredicates(a.nodeChanges())).
 		Watches(&discoveryv1.EndpointSlice{}, all).
-		Watches(&kur8iov1alpha1.Runbook{}, all).
-		Watches(&kur8iov1alpha1.Policy{}, all).
+		Watches(&kur8iov1alpha1.KuratioRunbook{}, all).
+		Watches(&kur8iov1alpha1.KuratioPolicy{}, all).
 		Complete(reconcile.Func(func(ctx context.Context, _ reconcile.Request) (reconcile.Result, error) {
 			return reconcile.Result{}, a.sync(ctx, mgr.GetClient())
 		}))
@@ -182,7 +182,7 @@ func (a *Agent) newManager() (manager.Manager, error) {
 }
 
 func (a *Agent) sync(ctx context.Context, c client.Client) error {
-	var checks kur8iov1alpha1.CheckList
+	var checks kur8iov1alpha1.KuratioCheckList
 	if err := c.List(ctx, &checks); err != nil {
 		return err
 	}
@@ -190,13 +190,13 @@ func (a *Agent) sync(ctx context.Context, c client.Client) error {
 	if err := a.Store.SetChecks(checks.Items); err != nil {
 		errs = append(errs, err)
 	}
-	var rbs kur8iov1alpha1.RunbookList
+	var rbs kur8iov1alpha1.KuratioRunbookList
 	if err := c.List(ctx, &rbs); err != nil {
 		errs = append(errs, err)
 	} else if err := a.Store.SetRunbooks(rbs.Items); err != nil {
 		errs = append(errs, err)
 	}
-	var pol kur8iov1alpha1.Policy
+	var pol kur8iov1alpha1.KuratioPolicy
 	switch err := c.Get(ctx, client.ObjectKey{Name: kur8iov1alpha1.PolicyName}, &pol); {
 	case err == nil:
 		errs = append(errs, a.Store.SetPolicy(&pol))

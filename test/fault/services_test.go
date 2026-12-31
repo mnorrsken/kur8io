@@ -70,7 +70,7 @@ func TestStaleConntrack(t *testing.T) {
 		t.Fatalf("the entries are not there: %s", out)
 	}
 
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, "networking-conntrack-stale", node) },
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, "networking-conntrack-stale", node) },
 		time.Now(), 6*time.Minute)
 	if msg := rem.Status.Steps[0].Message; rem.Spec.RunbookRef != "networking-flush-stale-conntrack" ||
 		!strings.Contains(msg, "deleted 1 entries: kube-system/kube-dns") || !strings.Contains(msg, gone) {

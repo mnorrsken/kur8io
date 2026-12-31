@@ -67,15 +67,15 @@ var _ = Describe("The kuratio rules", func() {
 		Expect(json.Unmarshal([]byte(doc), &out)).To(Succeed(), doc)
 		return out
 	}
-	find := func(name string) *kur8iov1alpha1.Check {
+	find := func(name string) *kur8iov1alpha1.KuratioCheck {
 		GinkgoHelper()
 		checks, _ := loadRules()
-		i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.Check) bool { return c.Name == name })
+		i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.KuratioCheck) bool { return c.Name == name })
 		Expect(i).To(BeNumerically(">=", 0), name)
 		return checks[i]
 	}
 	// see returns the evidence, or nil without a fault.
-	see := func(chk *kur8iov1alpha1.Check, kind engine.Kind, vars map[string]any) map[string]string {
+	see := func(chk *kur8iov1alpha1.KuratioCheck, kind engine.Kind, vars map[string]any) map[string]string {
 		GinkgoHelper()
 		fault, err := newEngine().EvalBool(ctx, kind, string(chk.Spec.FaultWhen), vars)
 		Expect(err).NotTo(HaveOccurred())

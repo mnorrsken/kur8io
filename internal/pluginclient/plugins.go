@@ -257,7 +257,7 @@ func message(err error) string {
 }
 
 // listed returns the Policy's entry for a plugin.
-func listed(pol *kur8iov1alpha1.Policy, name kur8iov1alpha1.PluginName) (kur8iov1alpha1.PluginPolicy, error) {
+func listed(pol *kur8iov1alpha1.KuratioPolicy, name kur8iov1alpha1.PluginName) (kur8iov1alpha1.PluginPolicy, error) {
 	if pol != nil {
 		for _, p := range pol.Spec.Plugins {
 			if p.Name == name {
@@ -278,7 +278,7 @@ func params(p kur8iov1alpha1.PluginParams) map[string]string {
 
 // Probe calls a plugin probe and returns its result in the shape of a node
 // probe's: the plugin's values, then ok, error and latencyMs.
-func (r *Registry) Probe(ctx context.Context, pol *kur8iov1alpha1.Policy, src *kur8iov1alpha1.PluginSource) (map[string]any, error) {
+func (r *Registry) Probe(ctx context.Context, pol *kur8iov1alpha1.KuratioPolicy, src *kur8iov1alpha1.PluginSource) (map[string]any, error) {
 	name := string(src.Plugin)
 	if _, err := listed(pol, src.Plugin); err != nil {
 		return nil, err
@@ -316,7 +316,7 @@ var ErrNotAllowed = errors.New("not allowed")
 
 // Act runs a plugin action. It refuses an action the Policy does not list
 // and one without dry-run support.
-func (r *Registry) Act(ctx context.Context, pol *kur8iov1alpha1.Policy, a *kur8iov1alpha1.PluginAction,
+func (r *Registry) Act(ctx context.Context, pol *kur8iov1alpha1.KuratioPolicy, a *kur8iov1alpha1.PluginAction,
 	target kur8iov1alpha1.Target, remediation, step string, dryRun bool) (string, error) {
 	name := string(a.Plugin)
 	entry, err := listed(pol, a.Plugin)
@@ -350,7 +350,7 @@ func (r *Registry) Act(ctx context.Context, pol *kur8iov1alpha1.Policy, a *kur8i
 
 // Scan describes every socket in Dir and returns what it found, for the
 // Policy's status: one entry per plugin, sorted by name.
-func (r *Registry) Scan(ctx context.Context, pol *kur8iov1alpha1.Policy) []kur8iov1alpha1.PluginStatus {
+func (r *Registry) Scan(ctx context.Context, pol *kur8iov1alpha1.KuratioPolicy) []kur8iov1alpha1.PluginStatus {
 	entries, _ := os.ReadDir(r.dir())
 	var out []kur8iov1alpha1.PluginStatus
 	for _, e := range entries {

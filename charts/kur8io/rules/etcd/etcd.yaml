@@ -24,7 +24,7 @@
 # Fault tests: test/fault/etcd_test.go (kind, k3s) and k3s_server_test.go
 # (three k3s servers).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: etcd-member-unhealthy
 spec:
@@ -56,7 +56,7 @@ spec:
       expression: "has(node.status) ? node.status.nodeInfo.kubeletVersion : ''"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: etcd-db-near-quota
 spec:
@@ -88,7 +88,7 @@ spec:
       expression: string(result.dbSizeInUseBytes / 1048576)
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: etcd-nospace
 spec:
@@ -118,7 +118,7 @@ spec:
       expression: string(result.freePercent)
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: etcd-restart-member
 spec:
@@ -150,7 +150,7 @@ spec:
 # On k3s, etcd runs inside the server: restarting it restarts k3s on that
 # server, so it is high risk, like node-restart-k3s-server.
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: etcd-restart-k3s-server
 spec:
@@ -178,7 +178,7 @@ spec:
   cooldown: 1h
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: etcd-defragment
 spec:

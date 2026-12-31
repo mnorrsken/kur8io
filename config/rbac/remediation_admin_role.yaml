@@ -16,12 +16,12 @@ rules:
 - apiGroups:
   - kur8io.nlforge.se
   resources:
-  - remediations
+  - kuratioremediations
   verbs:
   - '*'
 - apiGroups:
   - kur8io.nlforge.se
   resources:
-  - remediations/status
+  - kuratioremediations/status
   verbs:
   - get

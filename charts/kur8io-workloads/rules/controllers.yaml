@@ -8,7 +8,7 @@
 # The Deployment controller says it itself, after progressDeadlineSeconds (10
 # minutes if the Deployment does not say).
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioAppCheck
 metadata:
   name: workload-rollout-stuck
 spec:
@@ -40,7 +40,7 @@ spec:
 # A failed Job of a CronJob counts until a later one of the same CronJob
 # works. Any other failed Job counts until it is deleted.
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioAppCheck
 metadata:
   name: workload-job-failed
 spec:
@@ -78,7 +78,7 @@ spec:
 # A ReplicaSet, StatefulSet, DaemonSet or Job whose pods the API server
 # refuses. Its controller tries again up to every 17 minutes, hence 20.
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioAppCheck
 metadata:
   name: workload-quota-blocks-pods
 spec:

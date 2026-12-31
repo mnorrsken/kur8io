@@ -4,14 +4,14 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.22.0
-  name: policies.kur8io.nlforge.se
+  name: kuratiopolicies.kur8io.nlforge.se
 spec:
   group: kur8io.nlforge.se
   names:
-    kind: Policy
-    listKind: PolicyList
-    plural: policies
-    singular: policy
+    kind: KuratioPolicy
+    listKind: KuratioPolicyList
+    plural: kuratiopolicies
+    singular: kuratiopolicy
   scope: Cluster
   versions:
   - additionalPrinterColumns:
@@ -31,7 +31,7 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          Policy sets the mode per domain, rate limits, maintenance windows and
+          KuratioPolicy sets the mode per domain, rate limits, maintenance windows and
           exclusions. There is one, named cluster. Without it every domain is in
           observe mode.
         properties:

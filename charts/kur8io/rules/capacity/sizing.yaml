@@ -14,7 +14,7 @@
 #
 # Fault test: test/fault/sizing_test.go (kind).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: capacity-infra-oom-killed
 spec:
@@ -57,7 +57,7 @@ spec:
         has(object.metadata.ownerReferences) ? object.metadata.ownerReferences.map(o, o.kind + '/' + o.name).join(', ') : 'none'
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: capacity-infra-cpu-throttled
 spec:

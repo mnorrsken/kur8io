@@ -28,7 +28,7 @@
 # error handler; on kind's 6.x kernel that shuts the filesystem down and
 # counts the error).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: storage-volume-filesystem-error
 spec:

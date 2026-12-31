@@ -49,7 +49,7 @@ const (
 // IsNew reports whether a fault seen at t may be older than the check that
 // found it: nobody knows when it began. Two runs of the check must have
 // passed.
-func IsNew(chk *kur8iov1alpha1.Check, t time.Time) bool {
+func IsNew(chk *kur8iov1alpha1.KuratioCheck, t time.Time) bool {
 	return t.Before(chk.CreationTimestamp.Add(max(NewCheck, 2*chk.Spec.Interval.Duration)))
 }
 
@@ -65,8 +65,8 @@ type span struct {
 // place, by the incident's name. incidents and groups are all there are;
 // checks are by name, and a fault of a check that is gone counts as any
 // other. A fault never changes its group, and groups are never merged.
-func Assign(incidents []kur8iov1alpha1.Incident, groups []kur8iov1alpha1.IncidentGroup,
-	checks map[string]*kur8iov1alpha1.Check) map[string]kur8iov1alpha1.IncidentGroupRef {
+func Assign(incidents []kur8iov1alpha1.KuratioIncident, groups []kur8iov1alpha1.KuratioIncidentGroup,
+	checks map[string]*kur8iov1alpha1.KuratioCheck) map[string]kur8iov1alpha1.IncidentGroupRef {
 	known := map[string]*span{}
 	add := func(name string, first, last time.Time, closed bool) {
 		s, ok := known[name]
@@ -82,7 +82,7 @@ func Assign(incidents []kur8iov1alpha1.Incident, groups []kur8iov1alpha1.Inciden
 		}
 		s.closed = s.closed || closed
 	}
-	isNew := func(inc *kur8iov1alpha1.Incident, t time.Time) bool {
+	isNew := func(inc *kur8iov1alpha1.KuratioIncident, t time.Time) bool {
 		chk := checks[inc.Spec.CheckRef]
 		return chk != nil && IsNew(chk, t)
 	}
@@ -92,7 +92,7 @@ func Assign(incidents []kur8iov1alpha1.Incident, groups []kur8iov1alpha1.Inciden
 			add(groups[i].Name, st.StartTime.Time, st.LastStartTime.Time, false)
 		}
 	}
-	var todo []*kur8iov1alpha1.Incident
+	var todo []*kur8iov1alpha1.KuratioIncident
 	for i := range incidents {
 		inc := &incidents[i]
 		switch g := inc.Status.Group; {
@@ -102,7 +102,7 @@ func Assign(incidents []kur8iov1alpha1.Incident, groups []kur8iov1alpha1.Inciden
 			add(g.Name, g.StartTime.Time, g.StartTime.Time, isNew(inc, g.StartTime.Time))
 		}
 	}
-	slices.SortFunc(todo, func(a, b *kur8iov1alpha1.Incident) int {
+	slices.SortFunc(todo, func(a, b *kur8iov1alpha1.KuratioIncident) int {
 		return cmp.Or(began(&a.Status).Compare(began(&b.Status).Time), cmp.Compare(a.Name, b.Name))
 	})
 
@@ -161,7 +161,7 @@ func (s *span) distance(t time.Time) time.Duration {
 
 // newName names the group that starts with inc: when it began, and part of
 // the fingerprint, since two groups can start in the same second.
-func newName(inc *kur8iov1alpha1.Incident, t time.Time) string {
+func newName(inc *kur8iov1alpha1.KuratioIncident, t time.Time) string {
 	return t.UTC().Format("20060102-150405") + "-" + inc.Spec.Fingerprint[:min(8, len(inc.Spec.Fingerprint))]
 }
 
@@ -169,7 +169,7 @@ func newName(inc *kur8iov1alpha1.Incident, t time.Time) string {
 // single incident. prev is what its object says, nil if there is none;
 // incidents are all there are. An incident that was in the group and has
 // since seen another fault, or is gone, stays in it.
-func Status(name string, prev *kur8iov1alpha1.IncidentGroupStatus, incidents []kur8iov1alpha1.Incident,
+func Status(name string, prev *kur8iov1alpha1.IncidentGroupStatus, incidents []kur8iov1alpha1.KuratioIncident,
 	now time.Time) *kur8iov1alpha1.IncidentGroupStatus {
 	st := &kur8iov1alpha1.IncidentGroupStatus{}
 	if prev != nil {
@@ -248,7 +248,7 @@ func Status(name string, prev *kur8iov1alpha1.IncidentGroupStatus, incidents []k
 }
 
 // update brings a listed incident up to date with its Incident.
-func update(m *kur8iov1alpha1.GroupedIncident, inc *kur8iov1alpha1.Incident, now time.Time) {
+func update(m *kur8iov1alpha1.GroupedIncident, inc *kur8iov1alpha1.KuratioIncident, now time.Time) {
 	st := &inc.Status
 	m.Severity = Worse(m.Severity, st.Severity.OrDefault())
 	if st.Group.StartTime.Before(&m.StartTime) {

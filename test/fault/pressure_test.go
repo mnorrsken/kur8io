@@ -38,7 +38,7 @@ import (
 func changeCheck(t *testing.T, name string, change func(*kur8iov1alpha1.CheckSpec)) {
 	t.Helper()
 	ctx := context.Background()
-	var c kur8iov1alpha1.Check
+	var c kur8iov1alpha1.KuratioCheck
 	if err := env.Client.Get(ctx, client.ObjectKey{Name: name}, &c); err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func changeCheck(t *testing.T, name string, change func(*kur8iov1alpha1.CheckSpe
 func changeRunbook(t *testing.T, name string, change func(*kur8iov1alpha1.RunbookSpec)) {
 	t.Helper()
 	ctx := context.Background()
-	var rb kur8iov1alpha1.Runbook
+	var rb kur8iov1alpha1.KuratioRunbook
 	if err := env.Client.Get(ctx, client.ObjectKey{Name: name}, &rb); err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestCapacityEvictions(t *testing.T) {
 		*where = kur8iov1alpha1.CELExpression(strings.ReplaceAll(string(*where), "70m", "90s"))
 		s.Interval = metav1.Duration{Duration: 15 * time.Second}
 	})
-	waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, left, "kube-system") },
+	waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentForTarget(ctx, left, "kube-system") },
 		start, 8*time.Minute)
 	if n := failed(); n >= 10 {
 		t.Errorf("%d failed pods left", n)

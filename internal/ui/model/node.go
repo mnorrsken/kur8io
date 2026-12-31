@@ -22,7 +22,7 @@ type NodeRow struct {
 }
 
 // NodeRow builds the row of a node.
-func (s *Snapshot) NodeRow(o *Object[kv1.NodeCheckReport]) NodeRow {
+func (s *Snapshot) NodeRow(o *Object[kv1.KuratioNodeCheckReport]) NodeRow {
 	r := NodeRow{Name: o.Typed.Name, Checks: len(o.Typed.Status.Checks), Reported: ptime(o.Typed.Status.ReportTime), Stale: s.stale(o)}
 	for _, c := range o.Typed.Status.Checks {
 		switch c.Result {
@@ -54,7 +54,7 @@ func CompareNodes(a, b NodeRow) int {
 	return cmp.Or(rank(a)-rank(b), cmp.Compare(a.Name, b.Name))
 }
 
-func (s *Snapshot) stale(o *Object[kv1.NodeCheckReport]) bool {
+func (s *Snapshot) stale(o *Object[kv1.KuratioNodeCheckReport]) bool {
 	t := o.Typed.Status.ReportTime
 	return t.IsZero() || s.now().Sub(t.Time) > kv1.NodeCheckReportMaxAge
 }

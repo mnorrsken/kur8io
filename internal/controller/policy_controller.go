@@ -65,14 +65,14 @@ type PolicyReconciler struct {
 	NoAgent bool
 }
 
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=policies,verbs=get;list;watch
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=policies/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=incidents;remediations,verbs=get;list;watch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratiopolicies,verbs=get;list;watch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratiopolicies/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratioincidents;kuratioremediations,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=nodes,verbs=get;list;watch
 
 // Reconcile sets the Policy's Ready condition.
 func (r *PolicyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	var p kur8iov1alpha1.Policy
+	var p kur8iov1alpha1.KuratioPolicy
 	if err := r.Get(ctx, req.NamespacedName, &p); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
@@ -129,7 +129,7 @@ const soakRecheck = time.Hour
 // soak computes status.domains: when each domain set to suggest or enforce
 // left observe, its last problem, and whether enforce is in effect. It
 // returns when to look again.
-func (r *PolicyReconciler) soak(ctx context.Context, p *kur8iov1alpha1.Policy,
+func (r *PolicyReconciler) soak(ctx context.Context, p *kur8iov1alpha1.KuratioPolicy,
 	now time.Time) ([]kur8iov1alpha1.DomainStatus, time.Duration, error) {
 	period := decision.SoakPeriod(p)
 	type want struct {
@@ -198,20 +198,20 @@ func (r *PolicyReconciler) soak(ctx context.Context, p *kur8iov1alpha1.Policy,
 // for the incident it was made for counts for a joined one that it did not
 // fix. Dry runs do not count.
 func (r *PolicyReconciler) problems(ctx context.Context,
-	p *kur8iov1alpha1.Policy) (map[string]*kur8iov1alpha1.Remediation, error) {
-	var rems kur8iov1alpha1.RemediationList
+	p *kur8iov1alpha1.KuratioPolicy) (map[string]*kur8iov1alpha1.KuratioRemediation, error) {
+	var rems kur8iov1alpha1.KuratioRemediationList
 	if err := r.List(ctx, &rems, client.InNamespace(p.Namespace)); err != nil {
 		return nil, fmt.Errorf("listing remediations: %w", err)
 	}
-	var incs kur8iov1alpha1.IncidentList
+	var incs kur8iov1alpha1.KuratioIncidentList
 	if err := r.List(ctx, &incs, client.InNamespace(p.Namespace)); err != nil {
 		return nil, fmt.Errorf("listing incidents: %w", err)
 	}
-	byName := make(map[string]*kur8iov1alpha1.Incident, len(incs.Items))
+	byName := make(map[string]*kur8iov1alpha1.KuratioIncident, len(incs.Items))
 	for i := range incs.Items {
 		byName[incs.Items[i].Name] = &incs.Items[i]
 	}
-	last := map[string]*kur8iov1alpha1.Remediation{}
+	last := map[string]*kur8iov1alpha1.KuratioRemediation{}
 	for i := range rems.Items {
 		rem := &rems.Items[i]
 		ph := rem.Status.Phase
@@ -235,7 +235,7 @@ func (r *PolicyReconciler) problems(ctx context.Context,
 
 // notFixedBy reports whether a joined incident's fault outlasted a remediation
 // that succeeded for another one.
-func notFixedBy(inc *kur8iov1alpha1.Incident, rem *kur8iov1alpha1.Remediation) bool {
+func notFixedBy(inc *kur8iov1alpha1.KuratioIncident, rem *kur8iov1alpha1.KuratioRemediation) bool {
 	return rem.Status.Phase == kur8iov1alpha1.RemediationSucceeded && inc.Status.RemediationRef == rem.Name &&
 		inc.Status.Phase == kur8iov1alpha1.IncidentUndiagnosed &&
 		inc.Status.UndiagnosedReason == kur8iov1alpha1.UndiagnosedVerificationFailed
@@ -265,7 +265,7 @@ const DefaultSettle = 5 * time.Minute
 // than the Policy's settlePeriod. A node that is not Ready is not in
 // maintenance on that account: a crashed node or a stopped kubelet is what
 // Kuratio repairs. It returns when the first Settling node leaves.
-func (r *PolicyReconciler) maintenance(ctx context.Context, p *kur8iov1alpha1.Policy,
+func (r *PolicyReconciler) maintenance(ctx context.Context, p *kur8iov1alpha1.KuratioPolicy,
 	now time.Time) ([]kur8iov1alpha1.NodeMaintenance, time.Duration, error) {
 	settle := DefaultSettle
 	if p.Spec.SettlePeriod != nil {
@@ -329,7 +329,7 @@ func (r *PolicyReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		return []reconcile.Request{{Name: kur8iov1alpha1.PolicyName}}
 	})
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&kur8iov1alpha1.Policy{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		For(&kur8iov1alpha1.KuratioPolicy{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Watches(&corev1.Node{}, toPolicy, builder.WithPredicates(nodeMaintenanceChanged())).
 		Named("policy").
 		Complete(r)

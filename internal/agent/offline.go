@@ -101,7 +101,7 @@ func (r *Runner) trackFault(check string, fault bool) {
 // noteEvidence journals a fault's evidence when no incident could be written
 // for it, once in a run of faults and after the check's for: it may be all
 // that tells a human why the only API server is down.
-func (r *Runner) noteEvidence(c *kur8iov1alpha1.Check, o incident.Observation) {
+func (r *Runner) noteEvidence(c *kur8iov1alpha1.KuratioCheck, o incident.Observation) {
 	r.mu.Lock()
 	since := r.off.faultSince[c.Name]
 	r.mu.Unlock()
@@ -128,7 +128,7 @@ func (r *Runner) noteEvidence(c *kur8iov1alpha1.Check, o incident.Observation) {
 // unreachable, if the safety gate, fed from the snapshot, lets it. The first
 // choice goes first; the last resort follows once the first choice has run
 // and the fault outlasted its verification window.
-func (r *Runner) actOffline(ctx context.Context, c *kur8iov1alpha1.Check, o incident.Observation) {
+func (r *Runner) actOffline(ctx context.Context, c *kur8iov1alpha1.KuratioCheck, o incident.Observation) {
 	now := r.Clock.Now()
 	r.mu.Lock()
 	lost, since := r.off.lostSince, r.off.faultSince[c.Name]
@@ -218,7 +218,7 @@ func (r *Runner) actOffline(ctx context.Context, c *kur8iov1alpha1.Check, o inci
 
 // lastOfflineRun is when the agent last ran rb on its own, or another runbook
 // that does the same: two checks that see the same fault restart a unit once.
-func lastOfflineRun(snap store.Snapshot, rb *kur8iov1alpha1.Runbook) (last time.Time, name string) {
+func lastOfflineRun(snap store.Snapshot, rb *kur8iov1alpha1.KuratioRunbook) (last time.Time, name string) {
 	last, name = snap.OfflineRuns[rb.Name], rb.Name
 	for i := range snap.Runbooks {
 		o := &snap.Runbooks[i]
@@ -231,7 +231,7 @@ func lastOfflineRun(snap store.Snapshot, rb *kur8iov1alpha1.Runbook) (last time.
 
 // escalateAfter is how long the first choice gets to fix the fault before
 // the last resort: its verification window, at least a minute.
-func escalateAfter(rb *kur8iov1alpha1.Runbook) time.Duration {
+func escalateAfter(rb *kur8iov1alpha1.KuratioRunbook) time.Duration {
 	v := rb.Spec.Verification
 	delay := v.Delay.Duration
 	if delay <= 0 {
@@ -243,14 +243,14 @@ func escalateAfter(rb *kur8iov1alpha1.Runbook) time.Duration {
 // offlineRunbooks returns the one matching first-choice offline runbook and
 // the one matching last resort (nil if none), or why there is no first
 // choice.
-func (r *Runner) offlineRunbooks(ctx context.Context, c *kur8iov1alpha1.Check, o incident.Observation,
-	rbs []kur8iov1alpha1.Runbook) (first, last *kur8iov1alpha1.Runbook, why string) {
+func (r *Runner) offlineRunbooks(ctx context.Context, c *kur8iov1alpha1.KuratioCheck, o incident.Observation,
+	rbs []kur8iov1alpha1.KuratioRunbook) (first, last *kur8iov1alpha1.KuratioRunbook, why string) {
 	evidence := make(map[string]string, len(o.Evidence))
 	for _, e := range o.Evidence {
 		evidence[string(e.Name)] = e.Value
 	}
 	vars := map[string]any{"evidence": evidence, "incident": map[string]any{}}
-	var firsts, lasts []*kur8iov1alpha1.Runbook
+	var firsts, lasts []*kur8iov1alpha1.KuratioRunbook
 	for i := range rbs {
 		rb := &rbs[i]
 		if !rb.Spec.Offline || rb.Spec.Domain != c.Spec.Domain || !slices.Contains(rb.Spec.Diagnosis.Checks, c.Name) {
@@ -283,7 +283,7 @@ func (r *Runner) offlineRunbooks(ctx context.Context, c *kur8iov1alpha1.Check, o
 	return firsts[0], last, ""
 }
 
-func names(rbs []*kur8iov1alpha1.Runbook) string {
+func names(rbs []*kur8iov1alpha1.KuratioRunbook) string {
 	out := make([]string, len(rbs))
 	for i, rb := range rbs {
 		out[i] = rb.Name

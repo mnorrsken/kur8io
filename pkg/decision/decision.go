@@ -80,9 +80,9 @@ const (
 type Input struct {
 	// Policy is the cluster Policy with its status (the soak, and the plugins
 	// found), or nil if there is none.
-	Policy *kur8iov1alpha1.Policy
+	Policy *kur8iov1alpha1.KuratioPolicy
 	// Runbook is the one that was diagnosed.
-	Runbook *kur8iov1alpha1.Runbook
+	Runbook *kur8iov1alpha1.KuratioRunbook
 	// NoAgent is set when Kuratio runs without the node agent. A reader of the
 	// API learns it from NodeAgent.
 	NoAgent bool
@@ -138,7 +138,7 @@ func Decide(in Input) Decision {
 // NodeAgent reads from the Policy's status whether the node agent is installed
 // (not whether it is healthy on each node). known is false without a Policy, or
 // with a Kuratio that does not report it.
-func NodeAgent(policy *kur8iov1alpha1.Policy) (installed, known bool) {
+func NodeAgent(policy *kur8iov1alpha1.KuratioPolicy) (installed, known bool) {
 	if policy == nil {
 		return false, false
 	}
@@ -154,7 +154,7 @@ func NodeAgent(policy *kur8iov1alpha1.Policy) (installed, known bool) {
 //
 // A domain set to enforce is in suggest until the Policy's status says its
 // soak is over (see SoakKey and SoakPeriod).
-func ModeFor(policy *kur8iov1alpha1.Policy, domain kur8iov1alpha1.Domain) kur8iov1alpha1.Mode {
+func ModeFor(policy *kur8iov1alpha1.KuratioPolicy, domain kur8iov1alpha1.Domain) kur8iov1alpha1.Mode {
 	m := SpecMode(policy, domain)
 	if m != kur8iov1alpha1.ModeEnforce || SoakPeriod(policy) == 0 {
 		return m
@@ -169,7 +169,7 @@ func ModeFor(policy *kur8iov1alpha1.Policy, domain kur8iov1alpha1.Domain) kur8io
 }
 
 // SpecMode is the mode the Policy's spec sets for a domain.
-func SpecMode(policy *kur8iov1alpha1.Policy, domain kur8iov1alpha1.Domain) kur8iov1alpha1.Mode {
+func SpecMode(policy *kur8iov1alpha1.KuratioPolicy, domain kur8iov1alpha1.Domain) kur8iov1alpha1.Mode {
 	if policy == nil {
 		return DefaultMode
 	}
@@ -192,7 +192,7 @@ const SoakAll = "*"
 
 // SoakKey is the name under which a domain's soak is tracked: its own name
 // if the Policy lists it, else SoakAll.
-func SoakKey(policy *kur8iov1alpha1.Policy, domain kur8iov1alpha1.Domain) string {
+func SoakKey(policy *kur8iov1alpha1.KuratioPolicy, domain kur8iov1alpha1.Domain) string {
 	for _, d := range policy.Spec.Domains {
 		if d.Name == domain {
 			return string(domain)
@@ -202,7 +202,7 @@ func SoakKey(policy *kur8iov1alpha1.Policy, domain kur8iov1alpha1.Domain) string
 }
 
 // SoakPeriod is the Policy's soak period.
-func SoakPeriod(policy *kur8iov1alpha1.Policy) time.Duration {
+func SoakPeriod(policy *kur8iov1alpha1.KuratioPolicy) time.Duration {
 	if policy == nil || policy.Spec.SoakPeriod == nil {
 		return DefaultSoak
 	}
@@ -214,7 +214,7 @@ const AutoApproveAll = "*"
 
 // AutoApproved reports whether the Policy lets this runbook run without
 // approval in enforce although its risk is high.
-func AutoApproved(policy *kur8iov1alpha1.Policy, runbook string) bool {
+func AutoApproved(policy *kur8iov1alpha1.KuratioPolicy, runbook string) bool {
 	return policy != nil && (slices.Contains(policy.Spec.AutoApprove, AutoApproveAll) ||
 		(runbook != "" && slices.Contains(policy.Spec.AutoApprove, runbook)))
 }
@@ -222,7 +222,7 @@ func AutoApproved(policy *kur8iov1alpha1.Policy, runbook string) bool {
 // NeedsHuman reports whether the approval of the runbook is itself the proof
 // that a step is safe: a human says that the node is off. The Policy's
 // autoApprove cannot stand in for that.
-func NeedsHuman(rb *kur8iov1alpha1.Runbook) bool {
+func NeedsHuman(rb *kur8iov1alpha1.KuratioRunbook) bool {
 	return slices.ContainsFunc(rb.Spec.Steps, func(s kur8iov1alpha1.Step) bool {
 		p := s.Action.MarkNodeOutOfService
 		return s.Action.Type == kur8iov1alpha1.ActionMarkNodeOutOfService &&
@@ -235,7 +235,7 @@ func NeedsHuman(rb *kur8iov1alpha1.Runbook) bool {
 // nowhere. Only entries of the step's scope count: a cluster plugin's as a
 // controller replica found it, a node plugin's as the agents did. A plugin
 // can raise a runbook's risk, never lower it.
-func Risk(rb *kur8iov1alpha1.Runbook, pol *kur8iov1alpha1.Policy) kur8iov1alpha1.Risk {
+func Risk(rb *kur8iov1alpha1.KuratioRunbook, pol *kur8iov1alpha1.KuratioPolicy) kur8iov1alpha1.Risk {
 	if rb.Spec.Risk == kur8iov1alpha1.RiskHigh || NeedsHuman(rb) {
 		return kur8iov1alpha1.RiskHigh
 	}
@@ -271,7 +271,7 @@ func Risk(rb *kur8iov1alpha1.Runbook, pol *kur8iov1alpha1.Policy) kur8iov1alpha1
 
 // pluginNotAllowed says which plugin action of the runbook the Policy does not
 // list, or "" if it lists them all.
-func pluginNotAllowed(rb *kur8iov1alpha1.Runbook, pol *kur8iov1alpha1.Policy) string {
+func pluginNotAllowed(rb *kur8iov1alpha1.KuratioRunbook, pol *kur8iov1alpha1.KuratioPolicy) string {
 	for _, s := range rb.Spec.Steps {
 		a := s.Action.Plugin
 		if s.Action.Type != kur8iov1alpha1.ActionPlugin || a == nil {
@@ -308,6 +308,6 @@ func NodeSide(a kur8iov1alpha1.Action) bool {
 }
 
 // NeedsAgent reports whether the node agent runs any of the runbook's steps.
-func NeedsAgent(rb *kur8iov1alpha1.Runbook) bool {
+func NeedsAgent(rb *kur8iov1alpha1.KuratioRunbook) bool {
 	return slices.ContainsFunc(rb.Spec.Steps, func(s kur8iov1alpha1.Step) bool { return NodeSide(s.Action) })
 }

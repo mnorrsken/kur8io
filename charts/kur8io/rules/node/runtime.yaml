@@ -14,7 +14,7 @@
 # Fault test: test/fault/runtime_test.go (kind: containerd.service frozen
 # with SIGSTOP), and k3s_test.go (k3s lab VMs).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: node-container-runtime
 spec:
@@ -44,7 +44,7 @@ spec:
       expression: "has(node.metadata.labels) && 'node-role.kubernetes.io/control-plane' in node.metadata.labels"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: node-restart-containerd
 spec:
@@ -74,7 +74,7 @@ spec:
   offline: true
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: node-restart-crio
 spec:

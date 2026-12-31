@@ -29,7 +29,7 @@ metadata:
     {{- $labels | nindent 4 }}
 rules:
   - apiGroups: ["kur8io.nlforge.se"]
-    resources: ["checks", "runbooks", "incidents", "remediations", "policies", "incidentgroups", "nodecheckreports"]
+    resources: ["kuratiochecks", "kuratiorunbooks", "kuratioincidents", "kuratioremediations", "kuratiopolicies", "kuratioincidentgroups", "kurationodecheckreports"]
     verbs: ["get", "list", "watch"]
   # Events about them, read when a page shows them.
   - apiGroups: [""]

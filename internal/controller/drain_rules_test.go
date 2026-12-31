@@ -43,7 +43,7 @@ var _ = Describe("The rules for drains, volumes and stored objects", func() {
 	see := func(name string, kind engine.Kind, vars map[string]any) map[string]string {
 		GinkgoHelper()
 		checks, _ := loadRules()
-		i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.Check) bool { return c.Name == name })
+		i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.KuratioCheck) bool { return c.Name == name })
 		Expect(i).To(BeNumerically(">=", 0))
 		scope := newEngine().Scope(ctx, kind, checks[i].Spec.Variables, vars)
 		fault, err := scope.EvalBool(ctx, string(checks[i].Spec.FaultWhen))

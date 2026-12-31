@@ -19,10 +19,10 @@ are installed as usual.
 {{- $skipped := dict }}
 {{- range $doc := $docs }}
 {{- $o := fromYaml $doc }}
-{{- if and (eq ($o.kind | default "") "Check") (eq (dig "spec" "source" "type" "" $o) "Node") (not $.Values.agent.enabled) }}
+{{- if and (eq ($o.kind | default "") "KuratioCheck") (eq (dig "spec" "source" "type" "" $o) "Node") (not $.Values.agent.enabled) }}
 {{- $_ := set $skipped $o.metadata.name true }}
 {{- end }}
-{{- if and (eq ($o.kind | default "") "Check") (eq (dig "spec" "source" "type" "" $o) "Plugin") }}
+{{- if and (eq ($o.kind | default "") "KuratioCheck") (eq (dig "spec" "source" "type" "" $o) "Plugin") }}
 {{- $plugin := dig "spec" "source" "plugin" "plugin" "" $o }}
 {{- if not (dig $plugin "enabled" false ($.Values.plugins | default dict)) }}
 {{- $_ := set $skipped $o.metadata.name true }}
@@ -34,9 +34,9 @@ are installed as usual.
 {{- $o := fromYaml $doc }}
 {{- if $o.kind }}
 {{- $skip := false }}
-{{- if eq $o.kind "Check" }}
+{{- if eq $o.kind "KuratioCheck" }}
 {{- $skip = hasKey $skipped $o.metadata.name }}
-{{- else if eq $o.kind "Runbook" }}
+{{- else if eq $o.kind "KuratioRunbook" }}
 {{- $checks := dig "spec" "diagnosis" "checks" list $o }}
 {{- if $checks }}
 {{- $skip = true }}

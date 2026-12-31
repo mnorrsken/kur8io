@@ -16,7 +16,7 @@
 # Fault tests: test/fault/platform_test.go (kind with cert-manager, make
 # test-fault-platform).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-cert-manager-hung
 spec:
@@ -57,7 +57,7 @@ spec:
         l.spec.holderIdentity.startsWith(object.metadata.name)).map(l, l.metadata.name + ' ' + l.spec.renewTime).join('; ')
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: networking-restart-cert-manager
 spec:
@@ -80,7 +80,7 @@ spec:
   cooldown: 30m
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-cert-manager-cannot-start
 spec:
@@ -134,7 +134,7 @@ spec:
         c.status == 'False' && has(c.message)).map(c, c.message).join('; ') : ''
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-clusterissuer-not-ready
 spec:
@@ -169,7 +169,7 @@ spec:
         has(c.spec.issuerRef.kind) && c.spec.issuerRef.kind == 'ClusterIssuer').size()) : '0'
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-issuer-not-ready
 spec:

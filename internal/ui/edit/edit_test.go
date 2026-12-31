@@ -11,7 +11,7 @@ import (
 
 const liveYAML = `
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: disk
   uid: u-1
@@ -51,7 +51,7 @@ func form(t *testing.T, o map[string]any) string {
 
 func TestFormHidesWhatIsNotTheUsers(t *testing.T) {
 	want := `apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   annotations:
     note: x
@@ -96,12 +96,12 @@ func TestApplyRefuses(t *testing.T) {
 	good := form(t, live)
 	tests := map[string]string{
 		"another name":       strings.Replace(good, "name: disk", "name: other", 1),
-		"another kind":       strings.Replace(good, "kind: Check", "kind: Policy", 1),
+		"another kind":       strings.Replace(good, "kind: KuratioCheck", "kind: KuratioPolicy", 1),
 		"another version":    strings.Replace(good, "v1alpha1", "v1", 1),
 		"status":             good + "status: {}\n",
 		"unknown top field":  good + "sepc: {}\n",
 		"uid":                strings.Replace(good, "metadata:\n", "metadata:\n  uid: u-2\n", 1),
-		"no metadata":        "apiVersion: kur8io.nlforge.se/v1alpha1\nkind: Check\n",
+		"no metadata":        "apiVersion: kur8io.nlforge.se/v1alpha1\nkind: KuratioCheck\n",
 		"key twice":          good + "spec: {}\n",
 		"nested key twice":   good + "  domain: etcd\n",
 		"second object":      good + "---\n" + good,

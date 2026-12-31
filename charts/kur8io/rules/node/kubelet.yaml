@@ -11,7 +11,7 @@
 # Fault tests: test/fault/kubelet_test.go, cni_test.go, apiserver_test.go
 # (kind: kubelet.service).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: node-kubelet-healthz
 spec:
@@ -40,7 +40,7 @@ spec:
 ---
 # kubeadm (and anything not k3s): the kubelet is its own unit.
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: node-restart-kubelet
 spec:

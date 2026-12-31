@@ -48,7 +48,7 @@ func TestNodeMaintenance(t *testing.T) {
 	setUnschedulable(ctx, t, node, true)
 	t.Cleanup(func() { setUnschedulable(context.Background(), t, node, false) })
 	eventually(t, node+" in maintenance", time.Minute, func() (bool, string) {
-		var p kur8iov1alpha1.Policy
+		var p kur8iov1alpha1.KuratioPolicy
 		if err := env.Client.Get(ctx, client.ObjectKey{Name: kur8iov1alpha1.PolicyName}, &p); err != nil {
 			return false, err.Error()
 		}
@@ -90,7 +90,7 @@ func TestNodeMaintenance(t *testing.T) {
 		t.Fatal(err)
 	}
 	since := time.Now()
-	waitUndiagnosed(t, func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, "node-cordoned-too-long", node) },
+	waitUndiagnosed(t, func() *kur8iov1alpha1.KuratioIncident { return incidentForTarget(ctx, "node-cordoned-too-long", node) },
 		since, 7*time.Minute)
 }
 

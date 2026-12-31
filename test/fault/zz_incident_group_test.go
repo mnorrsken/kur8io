@@ -46,7 +46,7 @@ func TestIncidentGroup(t *testing.T) {
 
 	// The faults of a check that was just installed are not grouped.
 	eventually(t, "the check is not new", incidentgroup.NewCheck+time.Minute, func() (bool, string) {
-		var chk kur8iov1alpha1.Check
+		var chk kur8iov1alpha1.KuratioCheck
 		if err := env.Client.Get(ctx, client.ObjectKey{Name: kubeletCheck}, &chk); err != nil {
 			return false, err.Error()
 		}
@@ -100,8 +100,8 @@ func TestIncidentGroup(t *testing.T) {
 
 	// Kuratio may do it first; the cooldown of an earlier repair may hold it.
 	startKubelets()
-	get := func() (*kur8iov1alpha1.IncidentGroup, error) {
-		var g kur8iov1alpha1.IncidentGroup
+	get := func() (*kur8iov1alpha1.KuratioIncidentGroup, error) {
+		var g kur8iov1alpha1.KuratioIncidentGroup
 		return &g, env.Client.Get(ctx, client.ObjectKey{Name: name}, &g)
 	}
 	eventually(t, "group ended", 8*time.Minute, func() (bool, string) {

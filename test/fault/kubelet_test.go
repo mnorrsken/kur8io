@@ -86,7 +86,7 @@ func TestKubeletStoppedOnOnlyControlPlane(t *testing.T) {
 		if inc == nil || inc.Status.RemediationRef == "" {
 			return false, "no remediation yet"
 		}
-		var rem kur8iov1alpha1.Remediation
+		var rem kur8iov1alpha1.KuratioRemediation
 		if err := env.Client.Get(ctx, client.ObjectKey{Name: inc.Status.RemediationRef}, &rem); err != nil {
 			return false, err.Error()
 		}
@@ -123,9 +123,9 @@ func readyWord(ok bool) string {
 // that succeeded, fails the test if it ends any other way, and checks that
 // unit is active again. It returns the Remediation.
 func waitRepaired(ctx context.Context, t *testing.T, check, node, unit string, stopped time.Time,
-	timeout time.Duration) *kur8iov1alpha1.Remediation {
+	timeout time.Duration) *kur8iov1alpha1.KuratioRemediation {
 	t.Helper()
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, check, node) },
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, check, node) },
 		stopped, timeout)
 	if got := nodeExec(t, node, "systemctl", "is-active", unit); got != "active" {
 		t.Fatalf("%s is %s after the fix", unit, got)
@@ -135,10 +135,10 @@ func waitRepaired(ctx context.Context, t *testing.T, check, node, unit string, s
 
 // waitRemediated waits until the incident that find returns has a
 // Remediation that succeeded, and fails the test if it ends any other way.
-func waitRemediated(ctx context.Context, t *testing.T, find func() *kur8iov1alpha1.Incident, stopped time.Time,
-	timeout time.Duration) *kur8iov1alpha1.Remediation {
+func waitRemediated(ctx context.Context, t *testing.T, find func() *kur8iov1alpha1.KuratioIncident, stopped time.Time,
+	timeout time.Duration) *kur8iov1alpha1.KuratioRemediation {
 	t.Helper()
-	var rem kur8iov1alpha1.Remediation
+	var rem kur8iov1alpha1.KuratioRemediation
 	eventually(t, "remediation succeeded", timeout, func() (bool, string) {
 		inc := find()
 		if inc == nil {

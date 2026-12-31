@@ -13,7 +13,7 @@
 # Fault test: test/fault/crash_loop_test.go (kind and the k3s lab: a
 # forwarding loop makes every CoreDNS pod crash).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: dns-coredns-replicas-missing
 spec:

@@ -46,8 +46,8 @@ func TestNodeCheckReport(t *testing.T) {
 	if err := env.Client.List(ctx, &nodes); err != nil {
 		t.Fatal(err)
 	}
-	report := func(node string) (*kur8iov1alpha1.NodeCheckReport, error) {
-		var r kur8iov1alpha1.NodeCheckReport
+	report := func(node string) (*kur8iov1alpha1.KuratioNodeCheckReport, error) {
+		var r kur8iov1alpha1.KuratioNodeCheckReport
 		return &r, env.Client.Get(ctx, client.ObjectKey{Name: node}, &r)
 	}
 	eventually(t, "a report of every node", 3*time.Minute, func() (bool, string) {
@@ -67,7 +67,7 @@ func TestNodeCheckReport(t *testing.T) {
 		return true, "all"
 	})
 
-	chk := &kur8iov1alpha1.Check{Name: name, Spec: kur8iov1alpha1.CheckSpec{
+	chk := &kur8iov1alpha1.KuratioCheck{Name: name, Spec: kur8iov1alpha1.CheckSpec{
 		Domain: "test", Interval: metav1.Duration{Duration: 10 * time.Second}, For: metav1.Duration{Duration: time.Hour},
 		Source: kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourceNode, Node: &kur8iov1alpha1.NodeSource{
 			Probe:        kur8iov1alpha1.ProbeKubeletHealthz,
@@ -99,7 +99,7 @@ func TestNodeCheckReport(t *testing.T) {
 					here = c.Result
 				}
 			}
-			var c kur8iov1alpha1.Check
+			var c kur8iov1alpha1.KuratioCheck
 			if err := env.Client.Get(ctx, client.ObjectKey{Name: name}, &c); client.IgnoreNotFound(err) != nil {
 				return false, err.Error()
 			}

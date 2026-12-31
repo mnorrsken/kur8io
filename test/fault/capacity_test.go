@@ -136,7 +136,7 @@ func TestCapacityImageDiskFilling(t *testing.T) {
 	nodeExec(t, node, "ls", containerdRoot+"/kur8io-fault-grow")
 
 	highest := 0
-	find := func() *kur8iov1alpha1.Incident {
+	find := func() *kur8iov1alpha1.KuratioIncident {
 		highest = max(highest, diskUsed(t, node, containerdRoot))
 		return incidentFor(ctx, imageDiskCheck, node)
 	}
@@ -187,7 +187,7 @@ func TestCapacityJournalVacuumed(t *testing.T) {
 		s.For, s.Interval = metav1.Duration{Duration: time.Minute}, metav1.Duration{Duration: 15 * time.Second}
 	})
 	start := time.Now()
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, check, node) }, start,
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, check, node) }, start,
 		8*time.Minute)
 	if rem.Spec.RunbookRef != "capacity-free-node-disk" {
 		t.Fatalf("runbook %s ran", rem.Spec.RunbookRef)

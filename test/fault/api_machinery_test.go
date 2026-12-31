@@ -67,7 +67,7 @@ func TestNamespaceStuckTerminating(t *testing.T) {
 	}
 	deleted := time.Now()
 
-	find := func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, namespaceStuckCheck, name) }
+	find := func() *kur8iov1alpha1.KuratioIncident { return incidentForTarget(ctx, namespaceStuckCheck, name) }
 	inc := waitUndiagnosed(t, find, deleted, 14*time.Minute)
 	if !strings.Contains(evidence(inc, "conditions"), finalizer) {
 		t.Fatalf("conditions evidence %q does not name the finalizer", evidence(inc, "conditions"))

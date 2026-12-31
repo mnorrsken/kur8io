@@ -19,7 +19,7 @@
 #
 # Fault test: test/fault/pressure_test.go (kind).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: capacity-node-pressure
 spec:
@@ -45,7 +45,7 @@ spec:
         c.status == 'True').map(c, c.type + ' since ' + c.lastTransitionTime).join(', ')
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: capacity-eviction-storm
 spec:
@@ -83,7 +83,7 @@ spec:
 # 70 minutes here and an hour in the action, so that the action always finds
 # the pods the check counted.
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: capacity-failed-pods-left
 spec:
@@ -126,7 +126,7 @@ spec:
         .map(p, p.metadata.namespace + '/' + p.metadata.name).join(', ')
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: capacity-remove-failed-pods
 spec:

@@ -416,10 +416,10 @@ type DomainStatus struct {
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// Policy sets the mode per domain, rate limits, maintenance windows and
+// KuratioPolicy sets the mode per domain, rate limits, maintenance windows and
 // exclusions. There is one, named cluster. Without it every domain is in
 // observe mode.
-type Policy struct {
+type KuratioPolicy struct {
 	metav1.TypeMeta `json:",inline"`
 
 	// metadata is a standard object metadata
@@ -437,16 +437,16 @@ type Policy struct {
 
 // +kubebuilder:object:root=true
 
-// PolicyList contains a list of Policy
-type PolicyList struct {
+// KuratioPolicyList contains a list of KuratioPolicy
+type KuratioPolicyList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitzero"`
-	Items           []Policy `json:"items"`
+	Items           []KuratioPolicy `json:"items"`
 }
 
 func init() {
 	SchemeBuilder.Register(func(s *runtime.Scheme) error {
-		s.AddKnownTypes(SchemeGroupVersion, &Policy{}, &PolicyList{})
+		s.AddKnownTypes(SchemeGroupVersion, &KuratioPolicy{}, &KuratioPolicyList{})
 		return nil
 	})
 }

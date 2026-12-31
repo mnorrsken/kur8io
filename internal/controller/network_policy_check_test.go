@@ -68,7 +68,7 @@ var _ = Describe("NetworkPolicy checks", func() {
 	run := func(name string) map[string]map[string]string {
 		GinkgoHelper()
 		checks, _ := loadRules()
-		i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.Check) bool { return c.Name == name })
+		i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.KuratioCheck) bool { return c.Name == name })
 		Expect(i).To(BeNumerically(">=", 0))
 		rule := checks[i]
 		rule.Spec.For = dur(0)
@@ -78,7 +78,7 @@ var _ = Describe("NetworkPolicy checks", func() {
 			Engine: newEngine(), Clock: clk, Namespace: infraNS}
 		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(rule)})
 		Expect(err).NotTo(HaveOccurred())
-		var list kur8iov1alpha1.IncidentList
+		var list kur8iov1alpha1.KuratioIncidentList
 		Expect(k8sClient.List(ctx, &list, client.MatchingLabels{incident.LabelCheck: name})).To(Succeed())
 		out := map[string]map[string]string{}
 		for i := range list.Items {

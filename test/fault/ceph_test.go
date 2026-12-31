@@ -145,7 +145,7 @@ func testDaemonCrashed(t *testing.T, typ string) {
 	crashDaemon(t, pod)
 	crashed := time.Now()
 
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, cephDaemonCheck, target) },
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentForTarget(ctx, cephDaemonCheck, target) },
 		crashed, 15*time.Minute)
 	if rem.Spec.RunbookRef != cephRunbook {
 		t.Fatalf("runbook %s ran", rem.Spec.RunbookRef)
@@ -210,11 +210,11 @@ func TestCephDegradedBackend(t *testing.T) {
 
 	// The plugin refuses by itself too.
 	inc := incidentForTarget(ctx, cephDaemonCheck, deploymentOf(&pods[0]))
-	var rb kur8iov1alpha1.Runbook
+	var rb kur8iov1alpha1.KuratioRunbook
 	if err := env.Client.Get(ctx, client.ObjectKey{Name: cephRunbook}, &rb); err != nil {
 		t.Fatal(err)
 	}
-	rem := &kur8iov1alpha1.Remediation{Name: "kur8io-fault-ceph-dry-run", Spec: kur8iov1alpha1.RemediationSpec{
+	rem := &kur8iov1alpha1.KuratioRemediation{Name: "kur8io-fault-ceph-dry-run", Spec: kur8iov1alpha1.RemediationSpec{
 		IncidentRef: inc.Name, RunbookRef: rb.Name, RunbookGeneration: rb.Generation, Risk: rb.Spec.Risk,
 		Target: inc.Spec.Target, NodeName: inc.Spec.NodeName, DryRun: true}}
 	if err := env.Client.Create(ctx, rem); err != nil {

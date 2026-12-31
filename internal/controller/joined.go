@@ -46,8 +46,8 @@ import (
 // joinable returns the name of another incident's Remediation that does for
 // inc what a new one of rb would do, or "". own is the name a new one would
 // get, and d what the Policy says about it.
-func (r *IncidentReconciler) joinable(ctx context.Context, inc *kur8iov1alpha1.Incident, rb *kur8iov1alpha1.Runbook,
-	policy *kur8iov1alpha1.Policy, d decision.Decision, own string) (string, error) {
+func (r *IncidentReconciler) joinable(ctx context.Context, inc *kur8iov1alpha1.KuratioIncident, rb *kur8iov1alpha1.KuratioRunbook,
+	policy *kur8iov1alpha1.KuratioPolicy, d decision.Decision, own string) (string, error) {
 	if d.Next != decision.Run && d.Next != decision.Approval {
 		return "", nil
 	}
@@ -57,17 +57,17 @@ func (r *IncidentReconciler) joinable(ctx context.Context, inc *kur8iov1alpha1.I
 	if reader == nil {
 		reader = r.Client
 	}
-	var list kur8iov1alpha1.RemediationList
+	var list kur8iov1alpha1.KuratioRemediationList
 	if err := reader.List(ctx, &list, client.InNamespace(inc.Namespace)); err != nil {
 		return "", fmt.Errorf("listing remediations: %w", err)
 	}
-	if slices.ContainsFunc(list.Items, func(o kur8iov1alpha1.Remediation) bool { return o.Name == own }) {
+	if slices.ContainsFunc(list.Items, func(o kur8iov1alpha1.KuratioRemediation) bool { return o.Name == own }) {
 		// Made in an earlier try that could not write the incident.
 		return "", nil
 	}
 	// Those that run come first, then the oldest.
-	slices.SortFunc(list.Items, func(a, b kur8iov1alpha1.Remediation) int {
-		waits := func(o *kur8iov1alpha1.Remediation) int {
+	slices.SortFunc(list.Items, func(a, b kur8iov1alpha1.KuratioRemediation) int {
+		waits := func(o *kur8iov1alpha1.KuratioRemediation) int {
 			if o.Status.StartTime != nil {
 				return 0
 			}
@@ -81,7 +81,7 @@ func (r *IncidentReconciler) joinable(ctx context.Context, inc *kur8iov1alpha1.I
 			!inTime(o, &inc.Status) {
 			continue
 		}
-		var orb kur8iov1alpha1.Runbook
+		var orb kur8iov1alpha1.KuratioRunbook
 		if err := r.Get(ctx, r.Tenancy.rule(o.Spec.RunbookRef), &orb); err != nil {
 			if apierrors.IsNotFound(err) {
 				continue
@@ -105,7 +105,7 @@ func (r *IncidentReconciler) joinable(ctx context.Context, inc *kur8iov1alpha1.I
 // sameRepair reports whether a Remediation of one runbook stands in for one of
 // the other. A step with preconditions is judged by the incident that the
 // Remediation was made for, so those are never shared.
-func sameRepair(a, b *kur8iov1alpha1.Runbook) bool {
+func sameRepair(a, b *kur8iov1alpha1.KuratioRunbook) bool {
 	conditional := func(s kur8iov1alpha1.Step) bool { return len(s.Preconditions) > 0 }
 	return safety.SameActions(a, b) &&
 		!slices.ContainsFunc(a.Spec.Steps, conditional) && !slices.ContainsFunc(b.Spec.Steps, conditional)
@@ -113,7 +113,7 @@ func sameRepair(a, b *kur8iov1alpha1.Runbook) bool {
 
 // inTime reports whether the Remediation's actions can still fix the
 // incident's fault: they are not done yet, or were done after it began.
-func inTime(rem *kur8iov1alpha1.Remediation, st *kur8iov1alpha1.IncidentStatus) bool {
+func inTime(rem *kur8iov1alpha1.KuratioRemediation, st *kur8iov1alpha1.IncidentStatus) bool {
 	switch rem.Status.Phase {
 	case "", kur8iov1alpha1.RemediationPending, kur8iov1alpha1.RemediationAwaitingApproval:
 		return rem.Spec.Approval != kur8iov1alpha1.ApprovalRejected
@@ -134,12 +134,12 @@ func inTime(rem *kur8iov1alpha1.Remediation, st *kur8iov1alpha1.IncidentStatus) 
 // incident's own runbook: a look of its check after the delay that sees no
 // fault resolves it, and one that still sees it after the retries counts like
 // a failed remediation of its own. It returns when to come back.
-func (r *IncidentReconciler) judgeJoined(ctx context.Context, inc *kur8iov1alpha1.Incident, rem *kur8iov1alpha1.Remediation,
+func (r *IncidentReconciler) judgeJoined(ctx context.Context, inc *kur8iov1alpha1.KuratioIncident, rem *kur8iov1alpha1.KuratioRemediation,
 	now time.Time) (time.Duration, error) {
 	st := &inc.Status
 	var ver kur8iov1alpha1.Verification
 	if st.Diagnosis != nil {
-		var rb kur8iov1alpha1.Runbook
+		var rb kur8iov1alpha1.KuratioRunbook
 		if err := r.Get(ctx, r.Tenancy.rule(st.Diagnosis.RunbookRef), &rb); err == nil {
 			ver = rb.Spec.Verification
 		} else if !apierrors.IsNotFound(err) {
@@ -192,7 +192,7 @@ func (r *IncidentReconciler) judgeJoined(ctx context.Context, inc *kur8iov1alpha
 
 // stepsSucceeded reports whether all steps ran, or were skipped by a
 // precondition.
-func stepsSucceeded(rem *kur8iov1alpha1.Remediation) bool {
+func stepsSucceeded(rem *kur8iov1alpha1.KuratioRemediation) bool {
 	return len(rem.Status.Steps) > 0 && !slices.ContainsFunc(rem.Status.Steps, func(s kur8iov1alpha1.StepStatus) bool {
 		return s.Phase != kur8iov1alpha1.StepSucceeded && s.Phase != kur8iov1alpha1.StepSkipped
 	})
@@ -201,7 +201,7 @@ func stepsSucceeded(rem *kur8iov1alpha1.Remediation) bool {
 // joinedIncidents are the incidents that wait for a Remediation. Owns only
 // requeues the one it was made for.
 func (r *IncidentReconciler) joinedIncidents(ctx context.Context, o client.Object) []reconcile.Request {
-	var list kur8iov1alpha1.IncidentList
+	var list kur8iov1alpha1.KuratioIncidentList
 	if err := r.List(ctx, &list, client.InNamespace(o.GetNamespace())); err != nil {
 		return nil
 	}

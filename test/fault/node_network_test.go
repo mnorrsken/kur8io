@@ -71,7 +71,7 @@ func nodeReported(t *testing.T, check, node, want string) {
 func cleared(t *testing.T, check string) {
 	t.Helper()
 	eventually(t, check+" over", 4*time.Minute, func() (bool, string) {
-		var list kur8iov1alpha1.IncidentList
+		var list kur8iov1alpha1.KuratioIncidentList
 		if err := env.Client.List(context.Background(), &list); err != nil {
 			return false, err.Error()
 		}

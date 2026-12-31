@@ -58,14 +58,14 @@ type Executor struct {
 	Recorder events.EventRecorder
 }
 
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=checks;runbooks;policies,verbs=get;list;watch
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=policies/status,verbs=get;patch
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=remediations,verbs=get;list;watch
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=remediations/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=incidents,verbs=get;list;watch;create
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=incidents/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=nodecheckreports,verbs=get;create
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=nodecheckreports/status,verbs=get;update
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratiochecks;kuratiorunbooks;kuratiopolicies,verbs=get;list;watch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratiopolicies/status,verbs=get;patch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratioremediations,verbs=get;list;watch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratioremediations/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratioincidents,verbs=get;list;watch;create
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratioincidents/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kurationodecheckreports,verbs=get;create
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kurationodecheckreports/status,verbs=get;update
 // +kubebuilder:rbac:groups="",resources=nodes,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=nodes/stats,verbs=get
 // +kubebuilder:rbac:groups="",resources=services,verbs=list
@@ -76,14 +76,14 @@ type Executor struct {
 // Reconcile runs the node-side step of one Remediation, if it has one
 // running.
 func (x *Executor) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	var rem kur8iov1alpha1.Remediation
+	var rem kur8iov1alpha1.KuratioRemediation
 	if err := x.Get(ctx, req.NamespacedName, &rem); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if rem.Spec.NodeName != x.NodeName || rem.Status.Phase != kur8iov1alpha1.RemediationRunning {
 		return ctrl.Result{}, nil
 	}
-	var rb kur8iov1alpha1.Runbook
+	var rb kur8iov1alpha1.KuratioRunbook
 	if err := x.Get(ctx, client.ObjectKey{Name: rem.Spec.RunbookRef}, &rb); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
@@ -118,7 +118,7 @@ func (x *Executor) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result
 	return ctrl.Result{}, err
 }
 
-func (x *Executor) runStep(ctx context.Context, rem *kur8iov1alpha1.Remediation, s *kur8iov1alpha1.StepStatus,
+func (x *Executor) runStep(ctx context.Context, rem *kur8iov1alpha1.KuratioRemediation, s *kur8iov1alpha1.StepStatus,
 	spec *kur8iov1alpha1.Step) error {
 	now := x.Clock.Now()
 	key := journal.ActionKey(string(rem.UID), string(s.Name))
@@ -200,7 +200,7 @@ func (x *Executor) runStep(ctx context.Context, rem *kur8iov1alpha1.Remediation,
 // run runs one node-side action: a plugin's through the plugin, the others
 // through the node operations. A plugin action runs only if the Policy, read
 // right now, lists it.
-func (x *Executor) run(ctx context.Context, rem *kur8iov1alpha1.Remediation, s *kur8iov1alpha1.StepStatus,
+func (x *Executor) run(ctx context.Context, rem *kur8iov1alpha1.KuratioRemediation, s *kur8iov1alpha1.StepStatus,
 	spec *kur8iov1alpha1.Step, dryRun bool) (string, error) {
 	if spec.Action.Type != kur8iov1alpha1.ActionPlugin {
 		return x.Ops.Run(ctx, spec.Action, dryRun)
@@ -208,7 +208,7 @@ func (x *Executor) run(ctx context.Context, rem *kur8iov1alpha1.Remediation, s *
 	if x.Plugins == nil || spec.Action.Plugin == nil {
 		return "", errors.New("this agent calls no plugins")
 	}
-	var pol kur8iov1alpha1.Policy
+	var pol kur8iov1alpha1.KuratioPolicy
 	if err := x.Get(ctx, client.ObjectKey{Name: kur8iov1alpha1.PolicyName}, &pol); err != nil {
 		return "", fmt.Errorf("reading the Policy: %w", err)
 	}
@@ -238,7 +238,7 @@ func (x *Executor) end(s *kur8iov1alpha1.StepStatus, at time.Time, spec *kur8iov
 	metrics.Steps.WithLabelValues(string(spec.Action.Type), string(s.Phase), metrics.Bool(dryRun)).Inc()
 }
 
-func findStep(rb *kur8iov1alpha1.Runbook, name kur8iov1alpha1.RuleName) *kur8iov1alpha1.Step {
+func findStep(rb *kur8iov1alpha1.KuratioRunbook, name kur8iov1alpha1.RuleName) *kur8iov1alpha1.Step {
 	for i := range rb.Spec.Steps {
 		if rb.Spec.Steps[i].Name == name {
 			return &rb.Spec.Steps[i]
@@ -263,7 +263,7 @@ func equalSteps(a, b []kur8iov1alpha1.StepStatus) bool {
 // this node's Remediations.
 func (x *Executor) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&kur8iov1alpha1.Remediation{}).
+		For(&kur8iov1alpha1.KuratioRemediation{}).
 		Named("agent-remediation").
 		Complete(x)
 }

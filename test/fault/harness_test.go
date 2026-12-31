@@ -194,7 +194,7 @@ func setup() error {
 	}
 
 	ctx := context.Background()
-	pol := &kur8iov1alpha1.Policy{Name: kur8iov1alpha1.PolicyName}
+	pol := &kur8iov1alpha1.KuratioPolicy{Name: kur8iov1alpha1.PolicyName}
 	_, err = controllerutilCreateOrUpdate(ctx, pol, func() {
 		pol.Spec.DefaultMode = kur8iov1alpha1.ModeObserve
 		pol.Spec.Domains = []kur8iov1alpha1.DomainPolicy{
@@ -552,8 +552,8 @@ func eventually(t *testing.T, what string, timeout time.Duration, cond func() (b
 }
 
 // incidentFor returns the incident of a check on a node, if there is one.
-func incidentFor(ctx context.Context, check, node string) *kur8iov1alpha1.Incident {
-	var list kur8iov1alpha1.IncidentList
+func incidentFor(ctx context.Context, check, node string) *kur8iov1alpha1.KuratioIncident {
+	var list kur8iov1alpha1.KuratioIncidentList
 	if err := env.Client.List(ctx, &list); err != nil {
 		return nil
 	}
@@ -590,7 +590,7 @@ func dump(t *testing.T) {
 		t.Logf("logs %s:\n%s", sel, out)
 	}
 	out, _ := run("kubectl", "--context", env.Context, "get",
-		"incidents.kur8io.nlforge.se,remediations.kur8io.nlforge.se", "-o", "yaml")
+		"kuratioincidents.kur8io.nlforge.se,kuratioremediations.kur8io.nlforge.se", "-o", "yaml")
 	t.Logf("objects:\n%s", out)
 	// The agents' journals: what each one found, which its log does not say.
 	var nodes corev1.NodeList

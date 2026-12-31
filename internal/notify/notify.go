@@ -55,7 +55,7 @@ const DefaultTimeout = 10 * time.Second
 // Notice is one announcement about an incident.
 type Notice struct {
 	Status   string
-	Incident *kur8iov1alpha1.Incident
+	Incident *kur8iov1alpha1.KuratioIncident
 	// Since is when the Undiagnosed episode began, or when the held
 	// remediation was created.
 	Since time.Time
@@ -170,9 +170,9 @@ type alert struct {
 // command shows the object. Only Kuratio Workloads has objects in a namespace.
 func command(kind, name, namespace string) string {
 	if namespace == "" {
-		return "kubectl get " + kind + ".kur8io.nlforge.se " + name + " -o yaml"
+		return "kubectl get kuratio" + kind + ".kur8io.nlforge.se " + name + " -o yaml"
 	}
-	return "kubectl get " + kind + ".workloads.kur8io.nlforge.se " + name + " -n " + namespace + " -o yaml"
+	return "kubectl get kuratioapp" + kind + ".workloads.kur8io.nlforge.se " + name + " -n " + namespace + " -o yaml"
 }
 
 // alertName is base with the severity, unless that is warning. The usual
@@ -291,7 +291,7 @@ func redactURL(raw string) string {
 	return u.Scheme + "://" + u.Host + "/…"
 }
 
-func lastMessage(inc *kur8iov1alpha1.Incident) string {
+func lastMessage(inc *kur8iov1alpha1.KuratioIncident) string {
 	h := inc.Status.History
 	if len(h) == 0 {
 		return ""

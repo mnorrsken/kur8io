@@ -39,7 +39,7 @@ import (
 // since t0, message.
 func reported(t *testing.T, c client.Client) string {
 	t.Helper()
-	var rep kur8iov1alpha1.NodeCheckReport
+	var rep kur8iov1alpha1.KuratioNodeCheckReport
 	if err := c.Get(context.Background(), client.ObjectKey{Name: nodeName}, &rep); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestReport(t *testing.T) {
 	}
 	at(10 * time.Second)
 	expect("first report", 1, "2/0/0 at 10; a Pass 0; b Pass 0")
-	var obj kur8iov1alpha1.NodeCheckReport
+	var obj kur8iov1alpha1.KuratioNodeCheckReport
 	if err := c.Get(ctx, client.ObjectKey{Name: nodeName}, &obj); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestReport(t *testing.T) {
 	expect("the CRD is there", 5, "2/0/1 at 480; a Pass 420; b Error 405 no socket")
 
 	// Somebody deleted the report.
-	if err := c.Delete(ctx, &kur8iov1alpha1.NodeCheckReport{Name: nodeName}); err != nil {
+	if err := c.Delete(ctx, &kur8iov1alpha1.KuratioNodeCheckReport{Name: nodeName}); err != nil {
 		t.Fatal(err)
 	}
 	at(500 * time.Second)

@@ -21,7 +21,7 @@
 #
 # Fault test: test/fault/capacity_test.go (kind).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: capacity-image-filesystem-filling
 spec:
@@ -52,7 +52,7 @@ spec:
         string(result.image.fullInSeconds / 3600) + 'h ' + string(result.image.fullInSeconds % 3600 / 60) + 'm'
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: capacity-node-filesystem-filling
 spec:
@@ -92,7 +92,7 @@ spec:
 # files per container by default) is off, set very high, or does not keep up.
 # Only reported: rotation is a setting of the kubelet, and the logs are data.
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: capacity-container-logs-large
 spec:
@@ -115,7 +115,7 @@ spec:
       expression: "result.container + ' ' + string(result.containerBytes / 1048576) + 'Mi'"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: capacity-remove-unused-images
 spec:
@@ -142,7 +142,7 @@ spec:
   cooldown: 1h
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: capacity-free-node-disk
 spec:
@@ -176,7 +176,7 @@ spec:
   cooldown: 1h
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: capacity-vacuum-journal
 spec:

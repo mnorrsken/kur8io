@@ -19,7 +19,7 @@
 # Fault tests: test/fault/metallb_test.go (kind with MetalLB, make
 # test-fault-networking).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-metallb-not-ready
 spec:
@@ -52,7 +52,7 @@ spec:
       expression: object.status.containerStatuses.map(c, c.restartCount).sum()
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: networking-restart-metallb-pod
 spec:
@@ -74,7 +74,7 @@ spec:
   cooldown: 30m
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-kube-vip-no-leader
 spec:
@@ -116,7 +116,7 @@ spec:
         p.metadata.ownerReferences.exists(o, o.kind == 'DaemonSet')) ? 'yes' : 'no'
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: networking-restart-kube-vip
 spec:
@@ -145,7 +145,7 @@ spec:
   cooldown: 30m
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-service-no-address
 spec:
@@ -182,7 +182,7 @@ spec:
         .map(p, p.metadata.name).join(', ') : 'no MetalLB'
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-service-not-announced
 spec:
@@ -225,7 +225,7 @@ spec:
         'an L2Advertisement or BGPAdvertisement for the pool, and its node selectors'
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-metallb-config-invalid
 spec:

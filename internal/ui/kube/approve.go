@@ -92,7 +92,7 @@ func whoAmI(ctx context.Context, cs kubernetes.Interface) (string, error) {
 func (a *AsUser) may(ctx context.Context, cs kubernetes.Interface, ask model.Ask) (bool, error) {
 	may, err := cs.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authorizationv1.SelfSubjectAccessReview{
 		Spec: authorizationv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &authorizationv1.ResourceAttributes{
-			Group: a.group, Version: Version, Resource: ask.Resource, Verb: ask.Verb, Namespace: ask.Namespace, Name: ask.Name,
+			Group: a.group, Version: Version, Resource: prefix(a.group) + ask.Resource, Verb: ask.Verb, Namespace: ask.Namespace, Name: ask.Name,
 		}},
 	}, metav1.CreateOptions{})
 	if err != nil {
@@ -188,7 +188,7 @@ func fieldManager(user string) string {
 // ApprovedBy reads the remediation and says who set its approval. The cache
 // cannot tell: it drops managed fields.
 func (c *Cache) ApprovedBy(ctx context.Context, namespace, name string) (*model.ApprovedBy, error) {
-	u, err := c.dyn.Resource(schema.GroupVersionResource{Group: c.group, Version: Version, Resource: model.Remediations}).
+	u, err := c.dyn.Resource(schema.GroupVersionResource{Group: c.group, Version: Version, Resource: prefix(c.group) + model.Remediations}).
 		Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("reading remediation: %w", err)

@@ -32,7 +32,7 @@ The agents and the controller need no runbook: the kubelet restarts one that han
 **A check without an answer.** The evidence `why` has the reason, and the check keeps it too:
 
 ```sh
-kubectl get check.kur8io.nlforge.se <name> -o jsonpath='{.status.conditions}' | jq
+kubectl get kuratiocheck.kur8io.nlforge.se <name> -o jsonpath='{.status.conditions}' | jq
 ```
 
 | The reason says | Look at |

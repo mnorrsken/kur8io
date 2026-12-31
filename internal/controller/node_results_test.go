@@ -40,7 +40,7 @@ var _ = Describe("Results of the checks on the nodes", func() {
 	// report writes the report of a node, one result per check name.
 	report := func(node string, at time.Time, results map[string]kur8iov1alpha1.CheckResult) {
 		GinkgoHelper()
-		rep := &kur8iov1alpha1.NodeCheckReport{Name: node}
+		rep := &kur8iov1alpha1.KuratioNodeCheckReport{Name: node}
 		if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(rep), rep); err != nil {
 			create(ctx, rep)
 		}
@@ -53,7 +53,7 @@ var _ = Describe("Results of the checks on the nodes", func() {
 	}
 	last := func(name string) kur8iov1alpha1.CheckResult {
 		GinkgoHelper()
-		var chk kur8iov1alpha1.Check
+		var chk kur8iov1alpha1.KuratioCheck
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, &chk)).To(Succeed())
 		return chk.Status.LastResult
 	}

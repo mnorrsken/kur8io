@@ -51,17 +51,17 @@ const (
 
 var _ = Describe("The CloudNativePG rules", func() {
 	ctx := context.Background()
-	find := func(name string) *kur8iov1alpha1.Check {
+	find := func(name string) *kur8iov1alpha1.KuratioCheck {
 		GinkgoHelper()
 		checks, _ := loadRules()
-		i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.Check) bool { return c.Name == name })
+		i := slices.IndexFunc(checks, func(c *kur8iov1alpha1.KuratioCheck) bool { return c.Name == name })
 		Expect(i).To(BeNumerically(">=", 0), name)
 		return checks[i]
 	}
 	vars := func(result map[string]any) map[string]any {
 		return map[string]any{varResult: result, varNode: map[string]any{}, varMaintenance: []string{}}
 	}
-	evidenceOf := func(chk *kur8iov1alpha1.Check, result map[string]any) map[string]string {
+	evidenceOf := func(chk *kur8iov1alpha1.KuratioCheck, result map[string]any) map[string]string {
 		GinkgoHelper()
 		out := map[string]string{}
 		for _, ev := range chk.Spec.Evidence {

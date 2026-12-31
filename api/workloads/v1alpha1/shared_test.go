@@ -32,11 +32,11 @@ import (
 // So every field here must be there too, with the same name and form.
 func TestSharedTypesHoldEverything(t *testing.T) {
 	for name, c := range map[string]struct{ narrow, shared any }{
-		"Check":       {&Check{}, &kur8iov1alpha1.Check{}},
-		"Runbook":     {&Runbook{}, &kur8iov1alpha1.Runbook{}},
-		"Incident":    {&Incident{}, &kur8iov1alpha1.Incident{}},
-		"Remediation": {&Remediation{}, &kur8iov1alpha1.Remediation{}},
-		"Policy":      {&Policy{}, &kur8iov1alpha1.Policy{}},
+		"Check":       {&KuratioAppCheck{}, &kur8iov1alpha1.KuratioCheck{}},
+		"Runbook":     {&KuratioAppRunbook{}, &kur8iov1alpha1.KuratioRunbook{}},
+		"Incident":    {&KuratioAppIncident{}, &kur8iov1alpha1.KuratioIncident{}},
+		"Remediation": {&KuratioAppRemediation{}, &kur8iov1alpha1.KuratioRemediation{}},
+		"Policy":      {&KuratioAppPolicy{}, &kur8iov1alpha1.KuratioPolicy{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fill(t, reflect.ValueOf(c.narrow).Elem(), name)

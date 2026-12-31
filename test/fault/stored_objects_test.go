@@ -76,7 +76,7 @@ func TestStoredObjectsLarge(t *testing.T) {
 	close(next)
 	wg.Wait()
 
-	inc := waitUndiagnosed(t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, check, node) }, time.Now(), 6*time.Minute)
+	inc := waitUndiagnosed(t, func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, check, node) }, time.Now(), 6*time.Minute)
 	if !hasEvidence(inc, "largest", "configmaps ") {
 		t.Fatalf("evidence %v", inc.Status.Evidence)
 	}

@@ -19,7 +19,7 @@ metadata:
     rbac.authorization.k8s.io/aggregate-to-cluster-reader: "true"
 rules:
   - apiGroups: [{{ $group }}]
-    resources: [checks, runbooks, incidents, remediations, policies]
+    resources: [kuratioappchecks, kuratioapprunbooks, kuratioappincidents, kuratioappremediations, kuratioapppolicies]
     verbs: [get, list, watch]
 ---
 # Approve or reject a repair. Whoever has edit may delete the pods anyway.
@@ -33,7 +33,7 @@ metadata:
     rbac.authorization.k8s.io/aggregate-to-admin: "true"
 rules:
   - apiGroups: [{{ $group }}]
-    resources: [remediations]
+    resources: [kuratioappremediations]
     verbs: [patch, update]
 ---
 # Turn Kuratio on or off in the namespace, and say what it may do there.
@@ -46,10 +46,10 @@ metadata:
     rbac.authorization.k8s.io/aggregate-to-admin: "true"
 rules:
   - apiGroups: [{{ $group }}]
-    resources: [policies]
+    resources: [kuratioapppolicies]
     verbs: [create, update, patch, delete]
   - apiGroups: [{{ $group }}]
-    resources: [remediations]
+    resources: [kuratioappremediations]
     verbs: [delete]
 ---
 # What the controller needs to repair. A team binds it in its own namespace to
@@ -74,7 +74,7 @@ metadata:
     {{- $labels | nindent 4 }}
 rules:
   - apiGroups: [{{ $group }}]
-    resources: [checks, runbooks]
+    resources: [kuratioappchecks, kuratioapprunbooks]
     verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

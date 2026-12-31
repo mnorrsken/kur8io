@@ -39,14 +39,24 @@ import (
 var GroupVersion = schema.GroupVersion{Group: "workloads.kur8io.nlforge.se", Version: "v1alpha1"}
 
 // AddToScheme registers the Go types of Kuratio for the cluster under this
-// group. A scheme can have only one of the two groups.
+// group, with the names of the kinds here. A scheme can have only one of the
+// two groups.
 func AddToScheme(s *runtime.Scheme) error {
 	metav1.AddToGroupVersion(s, GroupVersion)
-	s.AddKnownTypes(GroupVersion,
-		&kur8iov1alpha1.Check{}, &kur8iov1alpha1.CheckList{},
-		&kur8iov1alpha1.Runbook{}, &kur8iov1alpha1.RunbookList{},
-		&kur8iov1alpha1.Incident{}, &kur8iov1alpha1.IncidentList{},
-		&kur8iov1alpha1.Remediation{}, &kur8iov1alpha1.RemediationList{},
-		&kur8iov1alpha1.Policy{}, &kur8iov1alpha1.PolicyList{})
+	for kind, obj := range map[string]runtime.Object{
+		"KuratioAppCheck":       &kur8iov1alpha1.KuratioCheck{},
+		"KuratioAppRunbook":     &kur8iov1alpha1.KuratioRunbook{},
+		"KuratioAppIncident":    &kur8iov1alpha1.KuratioIncident{},
+		"KuratioAppRemediation": &kur8iov1alpha1.KuratioRemediation{},
+		"KuratioAppPolicy":      &kur8iov1alpha1.KuratioPolicy{},
+
+		"KuratioAppCheckList":       &kur8iov1alpha1.KuratioCheckList{},
+		"KuratioAppRunbookList":     &kur8iov1alpha1.KuratioRunbookList{},
+		"KuratioAppIncidentList":    &kur8iov1alpha1.KuratioIncidentList{},
+		"KuratioAppRemediationList": &kur8iov1alpha1.KuratioRemediationList{},
+		"KuratioAppPolicyList":      &kur8iov1alpha1.KuratioPolicyList{},
+	} {
+		s.AddKnownTypeWithName(GroupVersion.WithKind(kind), obj)
+	}
 	return nil
 }

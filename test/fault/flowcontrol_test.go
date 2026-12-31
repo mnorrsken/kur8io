@@ -125,7 +125,9 @@ func TestAPIServerThrottling(t *testing.T) {
 	defer stop()
 	started := time.Now()
 	cp := env.ControlPlanes[0]
-	find := func() *kur8iov1alpha1.Incident { return incidentFor(ctx, "control-plane-apiserver-throttling", cp) }
+	find := func() *kur8iov1alpha1.KuratioIncident {
+		return incidentFor(ctx, "control-plane-apiserver-throttling", cp)
+	}
 	inc := waitUndiagnosed(t, find, started, 10*time.Minute)
 	stop()
 	t.Logf("sent %d, rejected %d", sent.Load(), rejected.Load())

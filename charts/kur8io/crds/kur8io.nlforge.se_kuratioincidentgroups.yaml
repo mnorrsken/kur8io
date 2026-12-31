@@ -4,14 +4,14 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.22.0
-  name: incidentgroups.kur8io.nlforge.se
+  name: kuratioincidentgroups.kur8io.nlforge.se
 spec:
   group: kur8io.nlforge.se
   names:
-    kind: IncidentGroup
-    listKind: IncidentGroupList
-    plural: incidentgroups
-    singular: incidentgroup
+    kind: KuratioIncidentGroup
+    listKind: KuratioIncidentGroupList
+    plural: kuratioincidentgroups
+    singular: kuratioincidentgroup
   scope: Cluster
   versions:
   - additionalPrinterColumns:
@@ -37,7 +37,7 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          IncidentGroup lists incidents whose faults began at about the same time,
+          KuratioIncidentGroup lists incidents whose faults began at about the same time,
           so they may have one cause. It is a record for humans, written by the
           controller: nothing Kuratio does depends on it.
         properties:

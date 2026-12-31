@@ -2,7 +2,7 @@
 
 # Node probes
 
-What a `Check` with source `Node` can ask. The [node agent](../../README.md#how-it-works) runs them on every node,
+What a `KuratioCheck` with source `Node` can ask. The [node agent](../../README.md#how-it-works) runs them on every node,
 or on those that `nodeSelector` picks. How to write a check is in
 [Write your own checks and runbooks](../write-rules.md).
 

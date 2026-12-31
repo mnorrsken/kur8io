@@ -63,9 +63,9 @@ func boundClaim(size string, change func(*corev1.PersistentVolumeClaim)) *corev1
 	return pvc
 }
 
-func capPolicy(size string) *kur8iov1alpha1.Policy {
+func capPolicy(size string) *kur8iov1alpha1.KuratioPolicy {
 	q := resource.MustParse(size)
-	return &kur8iov1alpha1.Policy{Spec: kur8iov1alpha1.PolicySpec{
+	return &kur8iov1alpha1.KuratioPolicy{Spec: kur8iov1alpha1.PolicySpec{
 		VolumeExpansion: kur8iov1alpha1.VolumeExpansion{MaxSize: &q}}}
 }
 
@@ -83,7 +83,7 @@ func TestPlanExpansion(t *testing.T) {
 	}
 	for _, c := range []struct {
 		name      string
-		policy    *kur8iov1alpha1.Policy
+		policy    *kur8iov1alpha1.KuratioPolicy
 		pvc       *corev1.PersistentVolumeClaim
 		within    bool
 		next      string

@@ -58,7 +58,7 @@ func TestCapacityTimeServiceStopped(t *testing.T) {
 		t.Fatalf("incident while the service runs: %v", inc.Status.Evidence)
 	}
 	nodeExec(t, node, "systemctl", "stop", unit)
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, clockCheck, node) },
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, clockCheck, node) },
 		time.Now(), 5*time.Minute)
 	if rem.Spec.RunbookRef != restartTime {
 		t.Fatalf("runbook %s ran", rem.Spec.RunbookRef)
@@ -114,7 +114,7 @@ func TestK3sClockOff(t *testing.T) {
 	})
 	nodeExec(t, node, "date", "-s", "+30 seconds")
 	start := time.Now()
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, clockCheck, node) },
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, clockCheck, node) },
 		start, 8*time.Minute)
 	if rem.Spec.RunbookRef != restartTime {
 		t.Fatalf("runbook %s ran", rem.Spec.RunbookRef)

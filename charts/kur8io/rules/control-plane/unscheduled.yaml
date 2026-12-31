@@ -17,7 +17,7 @@
 # Fault test: test/fault/unscheduled_test.go (kind: the scheduler's static
 # pod is removed; the k3s lab: k3s runs with disable-scheduler).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: control-plane-pods-not-scheduled
 spec:

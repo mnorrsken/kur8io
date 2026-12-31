@@ -21,7 +21,7 @@
 # Fault test: test/fault/etcd_disk_test.go (kind and the k3s lab: etcd's
 # writes limited with the cgroup io.max of its process).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: etcd-slow-disk
 spec:

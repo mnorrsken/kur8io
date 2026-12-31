@@ -122,7 +122,7 @@ const startSlack = 10 * time.Second
 //
 // Status writes are skipped when nothing would change, so a healthy target
 // with a resolved incident costs no API call.
-func Apply(ctx context.Context, c client.Client, now time.Time, check *kur8iov1alpha1.Check,
+func Apply(ctx context.Context, c client.Client, now time.Time, check *kur8iov1alpha1.KuratioCheck,
 	obs []Observation, complete bool) error {
 	return apply(ctx, c, now, check, nil, obs, client.MatchingLabels{LabelCheck: check.Name},
 		func(t kur8iov1alpha1.Target) string { return Fingerprint(check.Name, t) }, complete)
@@ -131,8 +131,8 @@ func Apply(ctx context.Context, c client.Client, now time.Time, check *kur8iov1a
 // ApplyInNamespace is Apply for Kuratio Workloads: obs are about the
 // namespace of a team's Policy, and so are the incidents. They belong to the
 // Policy, so they go when it is deleted.
-func ApplyInNamespace(ctx context.Context, c client.Client, now time.Time, check *kur8iov1alpha1.Check,
-	policy *kur8iov1alpha1.Policy, obs []Observation, complete bool) error {
+func ApplyInNamespace(ctx context.Context, c client.Client, now time.Time, check *kur8iov1alpha1.KuratioCheck,
+	policy *kur8iov1alpha1.KuratioPolicy, obs []Observation, complete bool) error {
 	return apply(ctx, c, now, check, policy, obs, client.MatchingLabels{LabelCheck: check.Name},
 		func(t kur8iov1alpha1.Target) string { return Fingerprint(check.Name, t) }, complete)
 }
@@ -145,7 +145,7 @@ func ApplyInNamespace(ctx context.Context, c client.Client, now time.Time, check
 // target keeps the fingerprint Apply gives it. With complete, open
 // incidents of the check on this node whose targets are not in obs are
 // marked not present; other nodes' are left alone.
-func ApplyOnNode(ctx context.Context, c client.Client, now time.Time, check *kur8iov1alpha1.Check,
+func ApplyOnNode(ctx context.Context, c client.Client, now time.Time, check *kur8iov1alpha1.KuratioCheck,
 	obs []Observation, node string, complete bool) error {
 	return apply(ctx, c, now, check, nil, obs, client.MatchingLabels{LabelCheck: check.Name, LabelNode: node},
 		func(t kur8iov1alpha1.Target) string {
@@ -157,18 +157,18 @@ func ApplyOnNode(ctx context.Context, c client.Client, now time.Time, check *kur
 }
 
 // apply writes the incidents, in the namespace of owner if there is one.
-func apply(ctx context.Context, c client.Client, now time.Time, check *kur8iov1alpha1.Check,
-	owner *kur8iov1alpha1.Policy, obs []Observation, sel client.MatchingLabels, fingerprint func(kur8iov1alpha1.Target) string,
+func apply(ctx context.Context, c client.Client, now time.Time, check *kur8iov1alpha1.KuratioCheck,
+	owner *kur8iov1alpha1.KuratioPolicy, obs []Observation, sel client.MatchingLabels, fingerprint func(kur8iov1alpha1.Target) string,
 	complete bool) error {
 	namespace := ""
 	if owner != nil {
 		namespace = owner.Namespace
 	}
-	var list kur8iov1alpha1.IncidentList
+	var list kur8iov1alpha1.KuratioIncidentList
 	if err := c.List(ctx, &list, client.InNamespace(namespace), sel); err != nil {
 		return fmt.Errorf("listing incidents of check %s: %w", check.Name, err)
 	}
-	byFP := make(map[string]*kur8iov1alpha1.Incident, len(list.Items))
+	byFP := make(map[string]*kur8iov1alpha1.KuratioIncident, len(list.Items))
 	for i := range list.Items {
 		byFP[list.Items[i].Spec.Fingerprint] = &list.Items[i]
 	}
@@ -225,7 +225,7 @@ func apply(ctx context.Context, c client.Client, now time.Time, check *kur8iov1a
 // MaintenanceNodes returns the nodes the Policy lists as in maintenance.
 // Without a Policy it returns none: Kuratio then reports every fault.
 func MaintenanceNodes(ctx context.Context, c client.Reader) map[string]bool {
-	var p kur8iov1alpha1.Policy
+	var p kur8iov1alpha1.KuratioPolicy
 	out := map[string]bool{}
 	if err := c.Get(ctx, client.ObjectKey{Name: kur8iov1alpha1.PolicyName}, &p); err != nil {
 		return out
@@ -238,7 +238,7 @@ func MaintenanceNodes(ctx context.Context, c client.Reader) map[string]bool {
 
 // MaintenanceNames returns the names of the nodes in maintenance, for the
 // CEL variable maintenanceNodes.
-func MaintenanceNames(p *kur8iov1alpha1.Policy) []string {
+func MaintenanceNames(p *kur8iov1alpha1.KuratioPolicy) []string {
 	out := []string{}
 	if p == nil {
 		return out
@@ -251,7 +251,7 @@ func MaintenanceNames(p *kur8iov1alpha1.Policy) []string {
 
 // InfraNamespaces returns the infrastructure namespaces, sorted:
 // kube-system, Kuratio's own and those the Policy, which may be nil, names.
-func InfraNamespaces(p *kur8iov1alpha1.Policy, own string) []string {
+func InfraNamespaces(p *kur8iov1alpha1.KuratioPolicy, own string) []string {
 	out := []string{metav1.NamespaceSystem}
 	if own != "" {
 		out = append(out, own)
@@ -263,9 +263,9 @@ func InfraNamespaces(p *kur8iov1alpha1.Policy, own string) []string {
 	return slices.Compact(out)
 }
 
-func create(ctx context.Context, c client.Client, check *kur8iov1alpha1.Check,
-	owner *kur8iov1alpha1.Policy, o Observation, fp string) (*kur8iov1alpha1.Incident, error) {
-	inc := &kur8iov1alpha1.Incident{
+func create(ctx context.Context, c client.Client, check *kur8iov1alpha1.KuratioCheck,
+	owner *kur8iov1alpha1.KuratioPolicy, o Observation, fp string) (*kur8iov1alpha1.KuratioIncident, error) {
+	inc := &kur8iov1alpha1.KuratioIncident{
 		Name:   Name(check.Name, fp),
 		Labels: map[string]string{LabelCheck: check.Name, LabelFingerprint: fp},
 		Spec: kur8iov1alpha1.IncidentSpec{
@@ -297,8 +297,8 @@ func create(ctx context.Context, c client.Client, check *kur8iov1alpha1.Check,
 }
 
 // observe records one observation on an incident's status.
-func observe(ctx context.Context, c client.Client, now time.Time, inc *kur8iov1alpha1.Incident,
-	check *kur8iov1alpha1.Check, o Observation) error {
+func observe(ctx context.Context, c client.Client, now time.Time, inc *kur8iov1alpha1.KuratioIncident,
+	check *kur8iov1alpha1.KuratioCheck, o Observation) error {
 	st, fault := &inc.Status, o.Fault
 	if !fault && !st.FaultPresent && st.Phase == kur8iov1alpha1.IncidentResolved {
 		return nil

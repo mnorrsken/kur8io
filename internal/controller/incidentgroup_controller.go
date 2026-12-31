@@ -59,15 +59,15 @@ type IncidentGroupReconciler struct {
 	Clock     clock.PassiveClock
 }
 
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=incidentgroups,verbs=get;list;watch;create;delete
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=incidentgroups/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=incidents,verbs=get;list;watch
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=incidents/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=checks;policies,verbs=get;list;watch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratioincidentgroups,verbs=get;list;watch;create;delete
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratioincidentgroups/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratioincidents,verbs=get;list;watch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratioincidents/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=kur8io.nlforge.se,resources=kuratiochecks;kuratiopolicies,verbs=get;list;watch
 
 // Reconcile brings all groups up to date.
 func (r *IncidentGroupReconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result, error) {
-	var groups kur8iov1alpha1.IncidentGroupList
+	var groups kur8iov1alpha1.KuratioIncidentGroupList
 	if err := r.APIReader.List(ctx, &groups); err != nil {
 		if meta.IsNoMatchError(err) || apierrors.IsNotFound(err) {
 			logf.FromContext(ctx).Info("Incidents are not grouped: the IncidentGroup CRD is not installed. Apply the CRDs of this version")
@@ -75,15 +75,15 @@ func (r *IncidentGroupReconciler) Reconcile(ctx context.Context, _ ctrl.Request)
 		}
 		return ctrl.Result{}, fmt.Errorf("listing incident groups: %w", err)
 	}
-	var incidents kur8iov1alpha1.IncidentList
+	var incidents kur8iov1alpha1.KuratioIncidentList
 	if err := r.APIReader.List(ctx, &incidents); err != nil {
 		return ctrl.Result{}, fmt.Errorf("listing incidents: %w", err)
 	}
-	var list kur8iov1alpha1.CheckList
+	var list kur8iov1alpha1.KuratioCheckList
 	if err := r.List(ctx, &list); err != nil {
 		return ctrl.Result{}, fmt.Errorf("listing checks: %w", err)
 	}
-	checks := make(map[string]*kur8iov1alpha1.Check, len(list.Items))
+	checks := make(map[string]*kur8iov1alpha1.KuratioCheck, len(list.Items))
 	for i := range list.Items {
 		checks[list.Items[i].Name] = &list.Items[i]
 	}
@@ -114,7 +114,7 @@ func (r *IncidentGroupReconciler) Reconcile(ctx context.Context, _ ctrl.Request)
 		return ctrl.Result{}, errors.Join(errs...)
 	}
 
-	objects := make(map[string]*kur8iov1alpha1.IncidentGroup, len(groups.Items))
+	objects := make(map[string]*kur8iov1alpha1.KuratioIncidentGroup, len(groups.Items))
 	for i := range groups.Items {
 		objects[groups.Items[i].Name] = &groups.Items[i]
 	}
@@ -146,8 +146,8 @@ func (r *IncidentGroupReconciler) Reconcile(ctx context.Context, _ ctrl.Request)
 // sync creates, updates or deletes the object of one group; obj is nil when
 // there is none. It returns when the group's retention ends, 0 if it does
 // not.
-func (r *IncidentGroupReconciler) sync(ctx context.Context, name string, obj *kur8iov1alpha1.IncidentGroup,
-	incidents []kur8iov1alpha1.Incident, keep time.Duration, now time.Time) (time.Duration, error) {
+func (r *IncidentGroupReconciler) sync(ctx context.Context, name string, obj *kur8iov1alpha1.KuratioIncidentGroup,
+	incidents []kur8iov1alpha1.KuratioIncident, keep time.Duration, now time.Time) (time.Duration, error) {
 	var prev *kur8iov1alpha1.IncidentGroupStatus
 	if obj != nil {
 		prev = &obj.Status
@@ -171,7 +171,7 @@ func (r *IncidentGroupReconciler) sync(ctx context.Context, name string, obj *ku
 		}
 	}
 	if obj == nil {
-		obj = &kur8iov1alpha1.IncidentGroup{Name: name}
+		obj = &kur8iov1alpha1.KuratioIncidentGroup{Name: name}
 		if err := r.Create(ctx, obj); err != nil {
 			return 0, fmt.Errorf("creating incident group %s: %w", name, err)
 		}
@@ -192,8 +192,8 @@ func (r *IncidentGroupReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		return []reconcile.Request{{Name: "all"}}
 	})
 	return ctrl.NewControllerManagedBy(mgr).
-		Watches(&kur8iov1alpha1.Incident{}, all, builder.WithPredicates(predicate.Funcs{UpdateFunc: groupMayChange})).
-		Watches(&kur8iov1alpha1.Policy{}, all, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		Watches(&kur8iov1alpha1.KuratioIncident{}, all, builder.WithPredicates(predicate.Funcs{UpdateFunc: groupMayChange})).
+		Watches(&kur8iov1alpha1.KuratioPolicy{}, all, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Named("incidentgroup").
 		Complete(r)
 }
@@ -201,8 +201,8 @@ func (r *IncidentGroupReconciler) SetupWithManager(mgr ctrl.Manager) error {
 // groupMayChange leaves out most updates of an incident: a check writes one
 // at every run that sees the fault.
 func groupMayChange(e event.UpdateEvent) bool {
-	was, ok1 := e.ObjectOld.(*kur8iov1alpha1.Incident)
-	is, ok2 := e.ObjectNew.(*kur8iov1alpha1.Incident)
+	was, ok1 := e.ObjectOld.(*kur8iov1alpha1.KuratioIncident)
+	is, ok2 := e.ObjectNew.(*kur8iov1alpha1.KuratioIncident)
 	if !ok1 || !ok2 {
 		return true
 	}

@@ -22,7 +22,7 @@
 #
 # Fault tests: test/fault/sizing_test.go and drain_test.go (kind).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: capacity-infra-pod-unschedulable
 spec:
@@ -62,7 +62,7 @@ spec:
 # A ReplicaSet, DaemonSet, StatefulSet or Job whose pods the API server
 # refuses. Its controller tries again up to every 17 minutes, hence 20.
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: capacity-infra-quota-blocks-pods
 spec:
@@ -99,7 +99,7 @@ spec:
         'change the LimitRange, or the requests and limits of the pods, to fit')
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: capacity-pdb-blocks-drain
 spec:
@@ -134,7 +134,7 @@ spec:
         'run 2 replicas with maxUnavailable: 1; with one replica a drain stops it'
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: capacity-pdb-broken
 spec:

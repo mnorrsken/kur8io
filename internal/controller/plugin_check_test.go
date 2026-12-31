@@ -133,7 +133,7 @@ var _ = Describe("Cluster plugins", func() {
 		pol := validPolicy()
 		pol.Spec.Plugins = []kur8iov1alpha1.PluginPolicy{{Name: storePlugin}}
 		create(ctx, pol)
-		chk := &kur8iov1alpha1.Check{Name: "store-daemons", Spec: kur8iov1alpha1.CheckSpec{
+		chk := &kur8iov1alpha1.KuratioCheck{Name: "store-daemons", Spec: kur8iov1alpha1.CheckSpec{
 			Domain: testDomain, Interval: dur(time.Minute),
 			Source: kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourcePlugin, Plugin: &kur8iov1alpha1.PluginSource{
 				Plugin: storePlugin, Probe: storeProbe, Scope: kur8iov1alpha1.PluginScopeCluster}},
@@ -141,11 +141,11 @@ var _ = Describe("Cluster plugins", func() {
 			Evidence:  []kur8iov1alpha1.EvidenceRule{{Name: evDaemon, Expression: "result.name"}},
 		}}
 		create(ctx, chk)
-		incidents := func() []kur8iov1alpha1.Incident {
+		incidents := func() []kur8iov1alpha1.KuratioIncident {
 			GinkgoHelper()
 			_, err := r.Reconcile(ctx, reconcile.Request{Name: chk.Name})
 			Expect(err).NotTo(HaveOccurred())
-			var list kur8iov1alpha1.IncidentList
+			var list kur8iov1alpha1.KuratioIncidentList
 			Expect(k8sClient.List(ctx, &list, client.MatchingLabels{incident.LabelCheck: chk.Name})).To(Succeed())
 			for i := range list.Items {
 				DeferCleanup(func(ctx context.Context) { _ = k8sClient.Delete(ctx, &list.Items[i]) })
@@ -154,7 +154,7 @@ var _ = Describe("Cluster plugins", func() {
 		}
 		lastResult := func() kur8iov1alpha1.CheckResult {
 			GinkgoHelper()
-			var c kur8iov1alpha1.Check
+			var c kur8iov1alpha1.KuratioCheck
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(chk), &c)).To(Succeed())
 			return c.Status.LastResult
 		}
@@ -205,7 +205,7 @@ var _ = Describe("Cluster plugins", func() {
 		rec := events.NewFakeRecorder(10)
 		r := &CheckReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), APIReader: k8sClient,
 			RESTMapper: k8sClient.RESTMapper(), Engine: newEngine(), Clock: clk, Recorder: rec, Plugins: reg}
-		chk := &kur8iov1alpha1.Check{Name: "store-starting", Spec: kur8iov1alpha1.CheckSpec{
+		chk := &kur8iov1alpha1.KuratioCheck{Name: "store-starting", Spec: kur8iov1alpha1.CheckSpec{
 			Domain: testDomain, Interval: dur(time.Minute),
 			Source: kur8iov1alpha1.CheckSource{Type: kur8iov1alpha1.SourcePlugin, Plugin: &kur8iov1alpha1.PluginSource{
 				Plugin: storePlugin, Probe: storeProbe, Scope: kur8iov1alpha1.PluginScopeCluster}},
@@ -288,7 +288,7 @@ var _ = Describe("Cluster plugins", func() {
 		}
 		// A node agent's entry, of a node without a controller.
 		agent := &unstructured.Unstructured{Object: map[string]any{
-			"apiVersion": kur8iov1alpha1.GroupVersion.String(), keyKind: "Policy",
+			"apiVersion": kur8iov1alpha1.GroupVersion.String(), keyKind: "KuratioPolicy",
 			"metadata": map[string]any{keyName: pol.Name},
 			"status": map[string]any{"plugins": []any{map[string]any{keyName: "cni", fieldNode: "w-1",
 				"scope": string(kur8iov1alpha1.PluginScopeNode)}}}}}
@@ -347,13 +347,13 @@ var _ = Describe("Cluster plugins", func() {
 				{Name: storeAction, Risk: kur8iov1alpha1.RiskLow, DryRun: true}}}}
 		Expect(k8sClient.Status().Update(ctx, pol)).To(Succeed())
 
-		rb := readyRunbook(ctx, "store-restart", "store-daemons-act", func(rb *kur8iov1alpha1.Runbook) {
+		rb := readyRunbook(ctx, "store-restart", "store-daemons-act", func(rb *kur8iov1alpha1.KuratioRunbook) {
 			rb.Spec.Steps = []kur8iov1alpha1.Step{{Name: "restart", Action: kur8iov1alpha1.Action{
 				Type: kur8iov1alpha1.ActionPlugin, Plugin: &kur8iov1alpha1.PluginAction{
 					Plugin: storePlugin, Action: storeAction, Scope: kur8iov1alpha1.PluginScopeCluster}}}}
 		})
 		inc := faultyIncident(ctx, "store-restart-inc", "store-daemons-act", testT0)
-		rem := &kur8iov1alpha1.Remediation{Name: "store-restart", Spec: kur8iov1alpha1.RemediationSpec{
+		rem := &kur8iov1alpha1.KuratioRemediation{Name: "store-restart", Spec: kur8iov1alpha1.RemediationSpec{
 			IncidentRef: inc.Name, RunbookRef: rb.Name, RunbookGeneration: rb.Generation, Risk: rb.Spec.Risk,
 			Target: kur8iov1alpha1.Target{Kind: kindDeploy, Namespace: storeNS, Name: storeDaemon1}}}
 		create(ctx, rem)

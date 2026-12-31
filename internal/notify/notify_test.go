@@ -46,9 +46,9 @@ const (
 
 var since = time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
 
-func testIncident() *kur8iov1alpha1.Incident {
+func testIncident() *kur8iov1alpha1.KuratioIncident {
 	first := metav1.NewTime(since.Add(-time.Hour))
-	return &kur8iov1alpha1.Incident{
+	return &kur8iov1alpha1.KuratioIncident{
 		Name: "kubelet-healthz-abc",
 		Spec: kur8iov1alpha1.IncidentSpec{
 			Domain: "node", CheckRef: "kubelet-healthz", NodeName: nodeName,
@@ -160,7 +160,7 @@ func TestAlert(t *testing.T) {
 	if _, ok := a.Labels["target_namespace"]; ok {
 		t.Fatal("cluster-scoped target got a namespace label")
 	}
-	if _, ok := a.Labels["namespace"]; ok || !strings.Contains(a.Annotations["command"], "incident.kur8io.nlforge.se "+inc.Name+" -o") {
+	if _, ok := a.Labels["namespace"]; ok || !strings.Contains(a.Annotations["command"], "kuratioincident.kur8io.nlforge.se "+inc.Name+" -o") {
 		t.Fatalf("alert = %+v", a)
 	}
 
@@ -174,7 +174,7 @@ func TestAlert(t *testing.T) {
 		t.Fatal(err)
 	}
 	if a := alerts[0]; a.Labels["namespace"] != "shop" ||
-		!strings.Contains(a.Annotations["command"], "incident.workloads.kur8io.nlforge.se "+inc.Name+" -n shop") {
+		!strings.Contains(a.Annotations["command"], "kuratioappincident.workloads.kur8io.nlforge.se "+inc.Name+" -n shop") {
 		t.Fatalf("alert = %+v", a)
 	}
 }

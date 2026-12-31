@@ -9,7 +9,7 @@
 # test/fault/k3s_server_test.go (three k3s servers in Docker: k3s.service).
 # k3s agent nodes: the kubelet and containerd run inside k3s-agent.
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: node-restart-k3s-agent
 spec:
@@ -41,7 +41,7 @@ spec:
 # node's whole control plane down for a while. High risk: always approved
 # by a human, and the safety gate also checks quorum.
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: node-restart-k3s-server
 spec:

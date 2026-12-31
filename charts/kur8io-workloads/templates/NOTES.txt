@@ -7,7 +7,7 @@ repair with a RoleBinding. The platform allows at most: {{ .Values.platform.mode
 
   oc apply -n <namespace> -f - <<EOF
   apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-  kind: Policy
+  kind: KuratioAppPolicy
   metadata:
     name: default
   spec:

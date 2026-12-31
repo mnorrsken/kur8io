@@ -4,16 +4,16 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.22.0
-  name: runbooks.workloads.kur8io.nlforge.se
+  name: kuratioapprunbooks.workloads.kur8io.nlforge.se
 spec:
   group: workloads.kur8io.nlforge.se
   names:
-    kind: Runbook
-    listKind: RunbookList
-    plural: runbooks
+    kind: KuratioAppRunbook
+    listKind: KuratioAppRunbookList
+    plural: kuratioapprunbooks
     shortNames:
     - wlrunbook
-    singular: runbook
+    singular: kuratioapprunbook
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
@@ -36,7 +36,7 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          Runbook maps a diagnosis to ordered actions. One in Kuratio's own namespace
+          KuratioAppRunbook maps a diagnosis to ordered actions. One in Kuratio's own namespace
           counts for every namespace that has a Policy. One in another namespace is
           not used yet.
         properties:

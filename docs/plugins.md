@@ -47,14 +47,14 @@ action removes the file. You need a test cluster with Kuratio; this is for
 make sample-plugin                       # tests it and builds kur8io-plugin-sample:dev
 kind load docker-image kur8io-plugin-sample:dev --name <cluster>
 kubectl -n kur8io-system apply -f examples/plugin-sample/sample.yaml
-kubectl edit policy.kur8io.nlforge.se cluster     # the lines at the top of sample.yaml
+kubectl edit kuratiopolicy.kur8io.nlforge.se cluster     # the lines at the top of sample.yaml
 ```
 
 Then break a node and watch:
 
 ```sh
 docker exec <cluster>-worker sh -c 'echo "just a test" > /run/kur8io-sample/broken'
-kubectl get incidents.kur8io.nlforge.se,remediations.kur8io.nlforge.se -w
+kubectl get kuratioincidents.kur8io.nlforge.se,kuratioremediations.kur8io.nlforge.se -w
 ```
 
 After a minute or two there is an incident, and then a remediation that removes the file.
@@ -236,8 +236,8 @@ reports about itself is often wrong just when it is broken.
 ## When it does not work
 
 ```sh
-kubectl get policy.kur8io.nlforge.se cluster -o jsonpath='{.status.plugins}' | jq
-kubectl describe check.kur8io.nlforge.se <name>
+kubectl get kuratiopolicy.kur8io.nlforge.se cluster -o jsonpath='{.status.plugins}' | jq
+kubectl describe kuratiocheck.kur8io.nlforge.se <name>
 kubectl -n kur8io-system logs daemonset/<plugin>
 ```
 

@@ -26,7 +26,7 @@
 # Fault tests: test/fault/platform_test.go (kind with Argo CD, make
 # test-fault-platform).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: gitops-argocd-not-ready
 spec:
@@ -61,7 +61,7 @@ spec:
       expression: object.status.containerStatuses.map(c, c.restartCount).sum()
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: gitops-restart-argocd-pod
 spec:
@@ -84,7 +84,7 @@ spec:
   cooldown: 30m
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: gitops-argocd-controller-stuck
 spec:
@@ -136,7 +136,7 @@ spec:
         !(has(a.status) && has(a.status.reconciledAt)))).map(a, a.metadata.name).join(', ')
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: gitops-restart-argocd-controller
 spec:
@@ -159,7 +159,7 @@ spec:
   cooldown: 30m
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: gitops-argocd-cannot-start
 spec:
@@ -214,7 +214,7 @@ spec:
         c.status == 'False' && has(c.message)).map(c, c.message).join('; ') : ''
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: gitops-argocd-cannot-load
 spec:
@@ -254,7 +254,7 @@ spec:
         a.status.conditions.filter(c, c.type == 'ComparisonError')[0].message)[0]
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: gitops-app-cannot-sync
 spec:

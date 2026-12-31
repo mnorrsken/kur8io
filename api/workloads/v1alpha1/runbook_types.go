@@ -129,10 +129,10 @@ type RunbookStatus struct {
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// Runbook maps a diagnosis to ordered actions. One in Kuratio's own namespace
+// KuratioAppRunbook maps a diagnosis to ordered actions. One in Kuratio's own namespace
 // counts for every namespace that has a Policy. One in another namespace is
 // not used yet.
-type Runbook struct {
+type KuratioAppRunbook struct {
 	metav1.TypeMeta `json:",inline"`
 
 	// metadata is a standard object metadata

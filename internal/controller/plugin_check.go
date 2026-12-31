@@ -59,7 +59,7 @@ func clusterPlugin(src *kur8iov1alpha1.CheckSource) bool {
 // nothing about the targets: the run is an Error and the incidents stay as
 // they are. While the plugin may still be starting there is no run: the error
 // is pluginclient.ErrStarting.
-func (r *CheckReconciler) runPlugin(ctx context.Context, chk *kur8iov1alpha1.Check,
+func (r *CheckReconciler) runPlugin(ctx context.Context, chk *kur8iov1alpha1.KuratioCheck,
 	now time.Time) (outcome, error) {
 	pol, err := getPolicy(ctx, r.Client)
 	if err != nil {
@@ -113,7 +113,7 @@ func (r *CheckReconciler) runPlugin(ctx context.Context, chk *kur8iov1alpha1.Che
 }
 
 // pluginFailed counts and reports a run without an answer.
-func (r *CheckReconciler) pluginFailed(chk *kur8iov1alpha1.Check, err error) {
+func (r *CheckReconciler) pluginFailed(chk *kur8iov1alpha1.KuratioCheck, err error) {
 	metrics.CheckEvaluationErrors.WithLabelValues(chk.Name).Inc()
 	if r.Recorder != nil {
 		r.Recorder.Eventf(chk, nil, corev1.EventTypeWarning, EventPluginFailed, "Probe", "%s", cut(err.Error(), 512))

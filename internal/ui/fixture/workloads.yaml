@@ -4,7 +4,7 @@
 # shop and billing are teams, each with an incident of the same name. search is
 # paused. legacy has an incident but no Policy, and kube-system may never join.
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Policy
+kind: KuratioAppPolicy
 metadata:
   name: platform
   namespace: kur8io-workloads
@@ -19,7 +19,7 @@ spec:
     alertmanagerURL: http://alertmanager.monitoring.svc:9093
 ---
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Policy
+kind: KuratioAppPolicy
 metadata:
   name: default
   namespace: shop
@@ -54,7 +54,7 @@ status:
     sinceTime: "2025-12-10T09:00:00Z"
 ---
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Policy
+kind: KuratioAppPolicy
 metadata:
   name: default
   namespace: billing
@@ -89,7 +89,7 @@ status:
     sinceTime: "2025-12-10T09:00:00Z"
 ---
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Policy
+kind: KuratioAppPolicy
 metadata:
   name: default
   namespace: search
@@ -125,7 +125,7 @@ status:
     sinceTime: "2025-12-10T09:00:00Z"
 ---
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Policy
+kind: KuratioAppPolicy
 metadata:
   name: default
   namespace: kube-system
@@ -160,7 +160,7 @@ status:
     sinceTime: "2025-12-10T09:00:00Z"
 ---
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioAppCheck
 metadata:
   name: workload-pod-not-ready
   namespace: kur8io-workloads
@@ -192,7 +192,7 @@ status:
     lastTransitionTime: "2025-12-20T09:00:00Z"
 ---
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioAppCheck
 metadata:
   name: workload-crash-loop
   namespace: kur8io-workloads
@@ -224,7 +224,7 @@ status:
     lastTransitionTime: "2025-12-20T09:00:00Z"
 ---
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioAppCheck
 metadata:
   name: workload-rollout-stuck
   namespace: kur8io-workloads
@@ -256,7 +256,7 @@ status:
     lastTransitionTime: "2025-12-20T09:00:00Z"
 ---
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioAppRunbook
 metadata:
   name: workload-restart-not-ready-pod
   namespace: kur8io-workloads
@@ -291,7 +291,7 @@ status:
     lastTransitionTime: "2025-12-20T09:00:00Z"
 ---
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Incident
+kind: KuratioAppIncident
 metadata:
   name: workload-crash-loop-api-3f1
   namespace: shop
@@ -319,7 +319,7 @@ status:
     value: Error, exit code 1
 ---
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Incident
+kind: KuratioAppIncident
 metadata:
   name: workload-pod-not-ready-web-a10
   namespace: shop
@@ -350,7 +350,7 @@ status:
     value: web
 ---
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Incident
+kind: KuratioAppIncident
 metadata:
   name: workload-pod-not-ready-cart-77c
   namespace: shop
@@ -382,7 +382,7 @@ status:
   resolvedTime: "2025-12-31T08:14:00Z"
 ---
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Incident
+kind: KuratioAppIncident
 metadata:
   name: workload-crash-loop-api-3f1
   namespace: billing
@@ -410,7 +410,7 @@ status:
     value: Error, exit code 1
 ---
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Incident
+kind: KuratioAppIncident
 metadata:
   name: workload-pod-not-ready-invoice-c42
   namespace: billing
@@ -441,7 +441,7 @@ status:
     value: web
 ---
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Incident
+kind: KuratioAppIncident
 metadata:
   name: workload-rollout-stuck-indexer-e90
   namespace: search
@@ -466,7 +466,7 @@ status:
   undiagnosedReason: NoMatch
 ---
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Incident
+kind: KuratioAppIncident
 metadata:
   name: workload-crash-loop-old-111
   namespace: legacy
@@ -494,7 +494,7 @@ status:
     value: Error, exit code 1
 ---
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Incident
+kind: KuratioAppIncident
 metadata:
   name: workload-crash-loop-proxy-222
   namespace: kube-system
@@ -522,7 +522,7 @@ status:
     value: Error, exit code 1
 ---
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Remediation
+kind: KuratioAppRemediation
 metadata:
   name: workload-pod-not-ready-web-a10-1
   namespace: shop
@@ -548,7 +548,7 @@ status:
     lastTransitionTime: "2026-01-01T11:50:00Z"
 ---
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Remediation
+kind: KuratioAppRemediation
 metadata:
   name: workload-pod-not-ready-cart-77c-1
   namespace: shop
@@ -577,7 +577,7 @@ status:
     message: deleted pod cart-6d8f4-p1q2r
 ---
 apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-kind: Remediation
+kind: KuratioAppRemediation
 metadata:
   name: workload-pod-not-ready-invoice-c42-1
   namespace: billing
@@ -610,7 +610,7 @@ metadata:
   namespace: shop
 involvedObject:
   apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-  kind: Incident
+  kind: KuratioAppIncident
   namespace: shop
   name: workload-crash-loop-api-3f1
   uid: inc-shop-crash
@@ -628,7 +628,7 @@ metadata:
   namespace: billing
 involvedObject:
   apiVersion: workloads.kur8io.nlforge.se/v1alpha1
-  kind: Incident
+  kind: KuratioAppIncident
   namespace: billing
   name: workload-crash-loop-api-3f1
   uid: inc-billing-crash

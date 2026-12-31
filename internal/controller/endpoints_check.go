@@ -60,7 +60,7 @@ type endpoint struct {
 // own address, and writes the observations to incidents. Endpoints that
 // are not ready are left out: they are not served by the Service, and other
 // checks see why.
-func (r *CheckReconciler) runEndpoints(ctx context.Context, chk *kur8iov1alpha1.Check,
+func (r *CheckReconciler) runEndpoints(ctx context.Context, chk *kur8iov1alpha1.KuratioCheck,
 	now time.Time) (outcome, error) {
 	src := chk.Spec.Source.Endpoints
 	var list discoveryv1.EndpointSliceList

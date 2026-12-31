@@ -33,7 +33,7 @@
 #
 # Fault test: test/fault/cnpg_test.go (kind with CloudNativePG).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: database-cnpg-replica-broken
 spec:
@@ -69,7 +69,7 @@ spec:
       expression: result.waiting
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: database-cnpg-restart-replica
 spec:
@@ -100,7 +100,7 @@ spec:
   cooldown: 1h
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: database-cnpg-recreate-damaged-replica
 spec:
@@ -135,7 +135,7 @@ spec:
   cooldown: 6h
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: database-cnpg-recreate-outdated-replica
 spec:
@@ -168,7 +168,7 @@ spec:
   cooldown: 6h
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: database-cnpg-recreate-diverged-replica
 spec:
@@ -200,7 +200,7 @@ spec:
   cooldown: 6h
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: database-cnpg-no-primary
 spec:
@@ -227,7 +227,7 @@ spec:
       expression: string(int(result.readyInstances)) + ' of ' + string(int(result.instances))
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: database-cnpg-blocked
 spec:
@@ -250,7 +250,7 @@ spec:
       expression: "result.phase + (result.phaseReason == '' ? '' : ': ' + result.phaseReason)"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: database-cnpg-instances-missing
 spec:
@@ -275,7 +275,7 @@ spec:
       expression: "result.phase + (result.phaseReason == '' ? '' : ': ' + result.phaseReason)"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: database-cnpg-archiving-failing
 spec:
@@ -298,7 +298,7 @@ spec:
       expression: result.archivingProblem
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: database-cnpg-backup-failed
 spec:
@@ -321,7 +321,7 @@ spec:
       expression: result.backupProblem
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: database-cnpg-operator-down
 spec:

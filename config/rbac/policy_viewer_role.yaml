@@ -16,7 +16,7 @@ rules:
 - apiGroups:
   - kur8io.nlforge.se
   resources:
-  - policies
+  - kuratiopolicies
   verbs:
   - get
   - list
@@ -24,6 +24,6 @@ rules:
 - apiGroups:
   - kur8io.nlforge.se
   resources:
-  - policies/status
+  - kuratiopolicies/status
   verbs:
   - get

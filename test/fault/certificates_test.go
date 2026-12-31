@@ -46,7 +46,7 @@ func TestCertificatesExpiringKubeadm(t *testing.T) {
 	since := time.Now()
 
 	// The check runs every 10 minutes.
-	inc := waitUndiagnosed(t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, certCheck, worker) }, since,
+	inc := waitUndiagnosed(t, func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, certCheck, worker) }, since,
 		12*time.Minute)
 	if got := evidence(inc, "soonest"); got != file {
 		t.Fatalf("soonest %q; want %s", got, file)
@@ -90,7 +90,7 @@ func TestCertificatesExpiringK3s(t *testing.T) {
 	since := time.Now()
 
 	shortCooldown(t, "node-renew-k3s-agent-certificates")
-	rem := awaitingApproval(ctx, t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, certCheck, agent) },
+	rem := awaitingApproval(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, certCheck, agent) },
 		"node-renew-k3s-agent-certificates", since, 12*time.Minute)
 	if inc := incidentFor(ctx, certCheck, agent); !strings.Contains(evidence(inc, "expiring"), "client-kubelet.crt") {
 		t.Fatalf("expiring %q", evidence(inc, "expiring"))

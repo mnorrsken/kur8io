@@ -19,7 +19,7 @@
 # Fault tests: test/fault/node_network_test.go (kind: a dropped direction, a
 # small MTU, a frozen agent).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-node-unreachable
 spec:
@@ -47,7 +47,7 @@ spec:
       expression: "string(result.peers.filter(p, p.state != 'silent').size()) + ' of ' + string(size(result.peers))"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-node-mtu
 spec:
@@ -71,7 +71,7 @@ spec:
         ' bytes are lost, ' + string(p.pathMtu) + ' arrive').join(', ')
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: networking-node-test-blocked
 spec:

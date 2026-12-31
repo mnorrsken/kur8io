@@ -19,7 +19,8 @@ import (
 	"github.com/mnorrsken/kur8io/pkg/decision"
 )
 
-// Resource names of Kuratio's kinds.
+// Kuratio's kinds, as the UI calls them. The API's resource names have a
+// prefix, which only the package kube knows.
 const (
 	Checks       = "checks"
 	Runbooks     = "runbooks"
@@ -117,17 +118,17 @@ type Snapshot struct {
 	// Namespace of a team in Kuratio Workloads; empty for the cluster version.
 	Namespace string
 
-	Checks       map[string]*Object[kv1.Check]
-	Runbooks     map[string]*Object[kv1.Runbook]
-	Incidents    map[string]*Object[kv1.Incident]
-	Remediations map[string]*Object[kv1.Remediation]
-	Policies     map[string]*Object[kv1.Policy]
-	Groups       map[string]*Object[kv1.IncidentGroup]
+	Checks       map[string]*Object[kv1.KuratioCheck]
+	Runbooks     map[string]*Object[kv1.KuratioRunbook]
+	Incidents    map[string]*Object[kv1.KuratioIncident]
+	Remediations map[string]*Object[kv1.KuratioRemediation]
+	Policies     map[string]*Object[kv1.KuratioPolicy]
+	Groups       map[string]*Object[kv1.KuratioIncidentGroup]
 	// Reports of the node agents, by node.
-	Reports map[string]*Object[kv1.NodeCheckReport]
+	Reports map[string]*Object[kv1.KuratioNodeCheckReport]
 
 	// policy is the one that counts in a team's namespace.
-	policy *Object[kv1.Policy]
+	policy *Object[kv1.KuratioPolicy]
 	now    func() time.Time
 }
 
@@ -135,13 +136,13 @@ type Snapshot struct {
 func Build(src Source) *Snapshot {
 	return &Snapshot{
 		now:          clock(src),
-		Checks:       load[kv1.Check](src, Checks),
-		Runbooks:     load[kv1.Runbook](src, Runbooks),
-		Incidents:    load[kv1.Incident](src, Incidents),
-		Remediations: load[kv1.Remediation](src, Remediations),
-		Policies:     load[kv1.Policy](src, Policies),
-		Groups:       load[kv1.IncidentGroup](src, Groups),
-		Reports:      load[kv1.NodeCheckReport](src, Reports),
+		Checks:       load[kv1.KuratioCheck](src, Checks),
+		Runbooks:     load[kv1.KuratioRunbook](src, Runbooks),
+		Incidents:    load[kv1.KuratioIncident](src, Incidents),
+		Remediations: load[kv1.KuratioRemediation](src, Remediations),
+		Policies:     load[kv1.KuratioPolicy](src, Policies),
+		Groups:       load[kv1.KuratioIncidentGroup](src, Groups),
+		Reports:      load[kv1.KuratioNodeCheckReport](src, Reports),
 	}
 }
 
@@ -173,7 +174,7 @@ func load[T any](src Source, resource string) map[string]*Object[T] {
 // Policy returns the Policy Kuratio reads, or nil. For a team's namespace it is
 // the team's object, with what counts together with the platform's as its typed
 // copy.
-func (s *Snapshot) Policy() *Object[kv1.Policy] {
+func (s *Snapshot) Policy() *Object[kv1.KuratioPolicy] {
 	if s.policy != nil {
 		return s.policy
 	}
@@ -206,22 +207,22 @@ func (s *Snapshot) Mode(domain string) (string, string) {
 
 // Open reports whether an incident still needs something: every phase but
 // Resolved.
-func Open(inc *kv1.Incident) bool { return inc.Status.Phase != kv1.IncidentResolved }
+func Open(inc *kv1.KuratioIncident) bool { return inc.Status.Phase != kv1.IncidentResolved }
 
 // RunbooksFor returns the runbooks whose diagnosis names the check.
-func (s *Snapshot) RunbooksFor(check string) []*Object[kv1.Runbook] {
-	var out []*Object[kv1.Runbook]
+func (s *Snapshot) RunbooksFor(check string) []*Object[kv1.KuratioRunbook] {
+	var out []*Object[kv1.KuratioRunbook]
 	for _, rb := range s.Runbooks {
 		if slices.Contains(rb.Typed.Spec.Diagnosis.Checks, check) {
 			out = append(out, rb)
 		}
 	}
-	slices.SortFunc(out, func(a, b *Object[kv1.Runbook]) int { return cmp.Compare(a.Typed.Name, b.Typed.Name) })
+	slices.SortFunc(out, func(a, b *Object[kv1.KuratioRunbook]) int { return cmp.Compare(a.Typed.Name, b.Typed.Name) })
 	return out
 }
 
 // joined returns the incidents that share a remediation made for another one.
-func joined(rem *kv1.Remediation) []string {
+func joined(rem *kv1.KuratioRemediation) []string {
 	var out []string
 	for _, name := range rem.Status.Incidents {
 		if name != rem.Spec.IncidentRef {
@@ -233,28 +234,28 @@ func joined(rem *kv1.Remediation) []string {
 
 // RemediationsFor returns the remediations of an incident, newest first, also
 // those that were made for another one and that it shares.
-func (s *Snapshot) RemediationsFor(incident string) []*Object[kv1.Remediation] {
-	var out []*Object[kv1.Remediation]
+func (s *Snapshot) RemediationsFor(incident string) []*Object[kv1.KuratioRemediation] {
+	var out []*Object[kv1.KuratioRemediation]
 	for _, r := range s.Remediations {
 		if r.Typed.Spec.IncidentRef == incident || slices.Contains(joined(&r.Typed), incident) {
 			out = append(out, r)
 		}
 	}
-	slices.SortFunc(out, func(a, b *Object[kv1.Remediation]) int {
+	slices.SortFunc(out, func(a, b *Object[kv1.KuratioRemediation]) int {
 		return cmp.Or(b.Typed.CreationTimestamp.Compare(a.Typed.CreationTimestamp.Time), cmp.Compare(a.Typed.Name, b.Typed.Name))
 	})
 	return out
 }
 
 // IncidentsWhere returns the incidents that match, newest first.
-func (s *Snapshot) IncidentsWhere(match func(*kv1.Incident) bool) []*Object[kv1.Incident] {
-	var out []*Object[kv1.Incident]
+func (s *Snapshot) IncidentsWhere(match func(*kv1.KuratioIncident) bool) []*Object[kv1.KuratioIncident] {
+	var out []*Object[kv1.KuratioIncident]
 	for _, inc := range s.Incidents {
 		if match(&inc.Typed) {
 			out = append(out, inc)
 		}
 	}
-	slices.SortFunc(out, func(a, b *Object[kv1.Incident]) int {
+	slices.SortFunc(out, func(a, b *Object[kv1.KuratioIncident]) int {
 		return cmp.Or(b.Typed.CreationTimestamp.Compare(a.Typed.CreationTimestamp.Time), cmp.Compare(a.Typed.Name, b.Typed.Name))
 	})
 	return out

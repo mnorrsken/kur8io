@@ -241,7 +241,7 @@ func (s *Server) events(ctx context.Context, r *http.Request, snap *model.Snapsh
 
 // sharedCheck shows a shared check with what the user may see of it. Its Events
 // are in Kuratio Workloads' own namespace, which users cannot read.
-func (s *Server) sharedCheck(w http.ResponseWriter, r *http.Request, rules *model.Snapshot, o *model.Object[kv1.Check]) {
+func (s *Server) sharedCheck(w http.ResponseWriter, r *http.Request, rules *model.Snapshot, o *model.Object[kv1.KuratioCheck]) {
 	teams, ok := s.visible(w, r)
 	if !ok {
 		return
@@ -254,12 +254,12 @@ func (s *Server) sharedCheck(w http.ResponseWriter, r *http.Request, rules *mode
 	for _, rb := range rules.RunbooksFor(c.Name) {
 		d.Runbooks = append(d.Runbooks, model.JoinRunbook(rules, teams, rb))
 	}
-	d.Incidents = incidentsWhere(teams, func(i *kv1.Incident) bool { return i.Spec.CheckRef == c.Name })
+	d.Incidents = incidentsWhere(teams, func(i *kv1.KuratioIncident) bool { return i.Spec.CheckRef == c.Name })
 	writeJSON(w, d)
 }
 
 // sharedRunbook is sharedCheck for a runbook.
-func (s *Server) sharedRunbook(w http.ResponseWriter, r *http.Request, rules *model.Snapshot, o *model.Object[kv1.Runbook]) {
+func (s *Server) sharedRunbook(w http.ResponseWriter, r *http.Request, rules *model.Snapshot, o *model.Object[kv1.KuratioRunbook]) {
 	teams, ok := s.visible(w, r)
 	if !ok {
 		return
@@ -274,7 +274,7 @@ func (s *Server) sharedRunbook(w http.ResponseWriter, r *http.Request, rules *mo
 			d.Checks = append(d.Checks, model.JoinCheck(rules, teams, c))
 		}
 	}
-	d.Incidents = incidentsWhere(teams, func(i *kv1.Incident) bool {
+	d.Incidents = incidentsWhere(teams, func(i *kv1.KuratioIncident) bool {
 		return i.Status.Diagnosis != nil && i.Status.Diagnosis.RunbookRef == rb.Name
 	})
 	for _, t := range teams {
@@ -288,7 +288,7 @@ func (s *Server) sharedRunbook(w http.ResponseWriter, r *http.Request, rules *mo
 	writeJSON(w, d)
 }
 
-func incidentsWhere(teams []*model.Snapshot, match func(*kv1.Incident) bool) []model.IncidentRow {
+func incidentsWhere(teams []*model.Snapshot, match func(*kv1.KuratioIncident) bool) []model.IncidentRow {
 	var out []model.IncidentRow
 	for _, t := range teams {
 		for _, inc := range t.IncidentsWhere(match) {

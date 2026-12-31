@@ -65,21 +65,21 @@ var _ = Describe("Remediation Controller", func() {
 		}
 	})
 
-	reconcileRem := func(rem *kur8iov1alpha1.Remediation) reconcile.Result {
+	reconcileRem := func(rem *kur8iov1alpha1.KuratioRemediation) reconcile.Result {
 		GinkgoHelper()
 		res, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(rem)})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rem), rem)).To(Succeed())
 		return res
 	}
-	progress := func(rem *kur8iov1alpha1.Remediation) *metav1.Condition {
+	progress := func(rem *kur8iov1alpha1.KuratioRemediation) *metav1.Condition {
 		return meta.FindStatusCondition(rem.Status.Conditions, kur8iov1alpha1.ConditionProgressing)
 	}
 	// newRemediation creates a remediation of rb for inc.
-	newRemediation := func(name string, inc *kur8iov1alpha1.Incident, rb *kur8iov1alpha1.Runbook,
-		mut func(*kur8iov1alpha1.Remediation)) *kur8iov1alpha1.Remediation {
+	newRemediation := func(name string, inc *kur8iov1alpha1.KuratioIncident, rb *kur8iov1alpha1.KuratioRunbook,
+		mut func(*kur8iov1alpha1.KuratioRemediation)) *kur8iov1alpha1.KuratioRemediation {
 		GinkgoHelper()
-		rem := &kur8iov1alpha1.Remediation{
+		rem := &kur8iov1alpha1.KuratioRemediation{
 			Name: name,
 			Spec: kur8iov1alpha1.RemediationSpec{
 				IncidentRef: inc.Name, RunbookRef: rb.Name, RunbookGeneration: rb.Generation,
@@ -93,11 +93,11 @@ var _ = Describe("Remediation Controller", func() {
 		return rem
 	}
 	// skipStep is a step that changes nothing: its precondition is false.
-	skipStep := func(rb *kur8iov1alpha1.Runbook) {
+	skipStep := func(rb *kur8iov1alpha1.KuratioRunbook) {
 		rb.Spec.Steps[0].Preconditions = []kur8iov1alpha1.CELExpression{"target.name == 'no-such-node'"}
 		rb.Spec.Verification = kur8iov1alpha1.Verification{Delay: dur(30 * time.Second), Retries: 1}
 	}
-	breakers := func(rb *kur8iov1alpha1.Runbook) []kur8iov1alpha1.Breaker {
+	breakers := func(rb *kur8iov1alpha1.KuratioRunbook) []kur8iov1alpha1.Breaker {
 		GinkgoHelper()
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rb), rb)).To(Succeed())
 		return rb.Status.Breakers
@@ -105,7 +105,7 @@ var _ = Describe("Remediation Controller", func() {
 
 	It("gives preconditions the other open incidents on the incident's node", func() {
 		const node = "w-preconditions"
-		onNode := func(name, nodeName string, fault bool) *kur8iov1alpha1.Incident {
+		onNode := func(name, nodeName string, fault bool) *kur8iov1alpha1.KuratioIncident {
 			GinkgoHelper()
 			inc := validIncident(name)
 			inc.Labels = map[string]string{incident.LabelNode: nodeName}
@@ -179,7 +179,7 @@ var _ = Describe("Remediation Controller", func() {
 		p.Spec.DefaultMode, p.Spec.SoakPeriod = kur8iov1alpha1.ModeEnforce, &metav1.Duration{}
 		p.Spec.AutoApprove = []string{"rem-auto"}
 		create(ctx, p)
-		high := func(rb *kur8iov1alpha1.Runbook) {
+		high := func(rb *kur8iov1alpha1.KuratioRunbook) {
 			skipStep(rb)
 			rb.Spec.Risk = kur8iov1alpha1.RiskHigh
 		}
@@ -198,7 +198,7 @@ var _ = Describe("Remediation Controller", func() {
 		withPolicy(ctx, kur8iov1alpha1.ModeSuggest)
 		rb := readyRunbook(ctx, "rem-reject", "rem-reject-check", nil)
 		inc := faultyIncident(ctx, "rem-reject-inc", "rem-reject-check", testT0)
-		rem := newRemediation("rem-reject", inc, rb, func(rem *kur8iov1alpha1.Remediation) {
+		rem := newRemediation("rem-reject", inc, rb, func(rem *kur8iov1alpha1.KuratioRemediation) {
 			rem.Spec.Approval = kur8iov1alpha1.ApprovalRejected
 		})
 		reconcileRem(rem)
@@ -235,7 +235,7 @@ var _ = Describe("Remediation Controller", func() {
 			Spec:            corev1.PodSpec{NodeName: testNode, Containers: []corev1.Container{{Name: "c", Image: pauseImage}}},
 		}
 		create(ctx, pod)
-		rb := readyRunbook(ctx, "rem-restart", "rem-restart-check", func(rb *kur8iov1alpha1.Runbook) {
+		rb := readyRunbook(ctx, "rem-restart", "rem-restart-check", func(rb *kur8iov1alpha1.KuratioRunbook) {
 			rb.Spec.Steps[0] = kur8iov1alpha1.Step{Name: "restart-dns", Action: kur8iov1alpha1.Action{
 				Type: kur8iov1alpha1.ActionRestartPod,
 				RestartPod: &kur8iov1alpha1.RestartPodAction{Namespace: ns.Name,
@@ -353,9 +353,9 @@ var _ = Describe("Remediation Controller", func() {
 		now := testT0.Add(24 * time.Hour)
 		clk.SetTime(now)
 		const incName = "rem-prune-inc"
-		rems := make([]*kur8iov1alpha1.Remediation, 0, 13)
+		rems := make([]*kur8iov1alpha1.KuratioRemediation, 0, 13)
 		for i := range 13 {
-			rem := &kur8iov1alpha1.Remediation{
+			rem := &kur8iov1alpha1.KuratioRemediation{
 				Name:   fmt.Sprintf("rem-prune-%02d", i),
 				Labels: map[string]string{LabelIncident: incName},
 				Spec: kur8iov1alpha1.RemediationSpec{IncidentRef: incName, RunbookRef: "rem-prune", RunbookGeneration: 1, DryRun: true,
@@ -371,18 +371,18 @@ var _ = Describe("Remediation Controller", func() {
 			Expect(k8sClient.Status().Update(ctx, rem)).To(Succeed())
 			rems = append(rems, rem)
 		}
-		other := &kur8iov1alpha1.Remediation{Name: "rem-prune-other", Labels: map[string]string{LabelIncident: "rem-prune-other"},
+		other := &kur8iov1alpha1.KuratioRemediation{Name: "rem-prune-other", Labels: map[string]string{LabelIncident: "rem-prune-other"},
 			Spec: rems[0].Spec}
 		create(ctx, other)
 
 		Eventually(func() int {
 			reconcileRem(rems[12])
-			var list kur8iov1alpha1.RemediationList
+			var list kur8iov1alpha1.KuratioRemediationList
 			Expect(k8sClient.List(ctx, &list, client.MatchingLabels{LabelIncident: incName})).To(Succeed())
 			return len(list.Items)
 		}).Should(Equal(keepRemediations))
 		for i, rem := range rems {
-			err := k8sClient.Get(ctx, client.ObjectKeyFromObject(rem), &kur8iov1alpha1.Remediation{})
+			err := k8sClient.Get(ctx, client.ObjectKeyFromObject(rem), &kur8iov1alpha1.KuratioRemediation{})
 			if i < 3 {
 				Expect(apierrors.IsNotFound(err)).To(BeTrue(), "%s should be gone", rem.Name)
 			} else {
@@ -426,7 +426,7 @@ var _ = Describe("Remediation Controller", func() {
 				pod.Labels["tier"] = p.tier
 			}
 			create(ctx, pod)
-			prb := readyRunbook(ctx, p.name, "rem-quorum-check", func(rb *kur8iov1alpha1.Runbook) {
+			prb := readyRunbook(ctx, p.name, "rem-quorum-check", func(rb *kur8iov1alpha1.KuratioRunbook) {
 				rb.Spec.Steps[0] = kur8iov1alpha1.Step{Name: "restart", Action: kur8iov1alpha1.Action{
 					Type: kur8iov1alpha1.ActionRestartPod,
 					RestartPod: &kur8iov1alpha1.RestartPodAction{Namespace: metav1.NamespaceSystem,
@@ -478,7 +478,7 @@ var _ = Describe("Remediation Controller", func() {
 			Spec:            corev1.PodSpec{NodeName: n.Name, Containers: []corev1.Container{{Name: "c", Image: pauseImage}}},
 		}
 		create(ctx, pod)
-		rb := readyRunbook(ctx, "rem-drain", "rem-drain-check", func(rb *kur8iov1alpha1.Runbook) {
+		rb := readyRunbook(ctx, "rem-drain", "rem-drain-check", func(rb *kur8iov1alpha1.KuratioRunbook) {
 			rb.Spec.Risk = kur8iov1alpha1.RiskHigh
 			rb.Spec.Steps[0] = kur8iov1alpha1.Step{Name: "drain", Action: kur8iov1alpha1.Action{
 				Type: kur8iov1alpha1.ActionDrain, Drain: &kur8iov1alpha1.DrainAction{}}}
@@ -487,7 +487,7 @@ var _ = Describe("Remediation Controller", func() {
 		inc.Spec.CheckRef = "rem-drain-check"
 		inc.Spec.Target.Name, inc.Spec.NodeName = n.Name, n.Name
 		create(ctx, inc)
-		rem := newRemediation("rem-drain", inc, rb, func(rem *kur8iov1alpha1.Remediation) { rem.Spec.DryRun = true })
+		rem := newRemediation("rem-drain", inc, rb, func(rem *kur8iov1alpha1.KuratioRemediation) { rem.Spec.DryRun = true })
 		steps := metrics.Steps.WithLabelValues("Drain", "Succeeded", "true")
 		before := testutil.ToFloat64(steps)
 
@@ -510,7 +510,7 @@ var _ = Describe("Remediation Controller", func() {
 			withPolicy(ctx, kur8iov1alpha1.ModeSuggest)
 			rb := readyRunbook(ctx, "rem-noagent", "rem-noagent-check", nil)
 			inc := faultyIncident(ctx, "rem-noagent-inc", "rem-noagent-check", testT0)
-			rem := newRemediation("rem-noagent", inc, rb, func(rem *kur8iov1alpha1.Remediation) {
+			rem := newRemediation("rem-noagent", inc, rb, func(rem *kur8iov1alpha1.KuratioRemediation) {
 				rem.Spec.Approval = kur8iov1alpha1.ApprovalApproved
 			})
 			reconcileRem(rem)
@@ -531,8 +531,8 @@ var _ = Describe("Remediation Controller", func() {
 			Expect(rem.Status.Steps[0].Phase).To(Equal(kur8iov1alpha1.StepRunning))
 
 			r.NoAgent = true
-			dry := newRemediation("rem-noagent-dry", inc, rb, func(rem *kur8iov1alpha1.Remediation) { rem.Spec.DryRun = true })
-			for _, x := range []*kur8iov1alpha1.Remediation{rem, dry} {
+			dry := newRemediation("rem-noagent-dry", inc, rb, func(rem *kur8iov1alpha1.KuratioRemediation) { rem.Spec.DryRun = true })
+			for _, x := range []*kur8iov1alpha1.KuratioRemediation{rem, dry} {
 				reconcileRem(x)
 				Expect(x.Status.Phase).To(Equal(kur8iov1alpha1.RemediationFailed))
 				Expect(x.Status.Steps[0].Message).To(ContainSubstring("turned off"))

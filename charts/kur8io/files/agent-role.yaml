@@ -46,10 +46,10 @@ rules:
 - apiGroups:
   - kur8io.nlforge.se
   resources:
-  - checks
-  - policies
-  - remediations
-  - runbooks
+  - kuratiochecks
+  - kuratiopolicies
+  - kuratioremediations
+  - kuratiorunbooks
   verbs:
   - get
   - list
@@ -57,7 +57,7 @@ rules:
 - apiGroups:
   - kur8io.nlforge.se
   resources:
-  - incidents
+  - kuratioincidents
   verbs:
   - create
   - get
@@ -66,8 +66,8 @@ rules:
 - apiGroups:
   - kur8io.nlforge.se
   resources:
-  - incidents/status
-  - remediations/status
+  - kuratioincidents/status
+  - kuratioremediations/status
   verbs:
   - get
   - patch
@@ -75,21 +75,21 @@ rules:
 - apiGroups:
   - kur8io.nlforge.se
   resources:
-  - nodecheckreports
+  - kurationodecheckreports
   verbs:
   - create
   - get
 - apiGroups:
   - kur8io.nlforge.se
   resources:
-  - nodecheckreports/status
+  - kurationodecheckreports/status
   verbs:
   - get
   - update
 - apiGroups:
   - kur8io.nlforge.se
   resources:
-  - policies/status
+  - kuratiopolicies/status
   verbs:
   - get
   - patch

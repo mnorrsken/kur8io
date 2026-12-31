@@ -57,7 +57,7 @@ spec:
           hostPath: {path: /run/kur8io-sample, type: DirectoryOrCreate}
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: sample-marker
 spec:
@@ -75,7 +75,7 @@ spec:
       expression: result.reason
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: sample-remove-marker
 spec:

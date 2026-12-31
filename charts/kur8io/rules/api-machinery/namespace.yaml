@@ -12,7 +12,7 @@
 # Fault test: test/fault/api_machinery_test.go (kind and the k3s lab: a
 # ConfigMap with a finalizer nobody removes).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: api-machinery-namespace-stuck-terminating
 spec:

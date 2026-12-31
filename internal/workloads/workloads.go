@@ -57,8 +57,8 @@ func Scheme() (*runtime.Scheme, error) {
 func Cache(namespace string) cache.Options {
 	own := cache.ByObject{Namespaces: map[string]cache.Config{namespace: {}}}
 	return cache.Options{ByObject: map[client.Object]cache.ByObject{
-		&kur8iov1alpha1.Check{}:   own,
-		&kur8iov1alpha1.Runbook{}: own,
+		&kur8iov1alpha1.KuratioCheck{}:   own,
+		&kur8iov1alpha1.KuratioRunbook{}: own,
 	}}
 }
 
@@ -108,18 +108,18 @@ func reconcilers(c client.Client, reader client.Reader, scheme *runtime.Scheme, 
 	}
 	ten := controller.Tenancy{Shared: o.Namespace}
 	return []part{
-		{"check", &kur8iov1alpha1.CheckList{}, &controller.WorkloadCheckReconciler{Client: c, Scheme: scheme, APIReader: reader,
+		{"check", &kur8iov1alpha1.KuratioCheckList{}, &controller.WorkloadCheckReconciler{Client: c, Scheme: scheme, APIReader: reader,
 			RESTMapper: mapper, Engine: eng, Clock: o.Clock, Recorder: o.Recorder, Namespace: o.Namespace, Tenancy: ten}},
-		{"runbook", &kur8iov1alpha1.RunbookList{}, &controller.RunbookReconciler{Client: c, Scheme: scheme, Engine: eng,
+		{"runbook", &kur8iov1alpha1.KuratioRunbookList{}, &controller.RunbookReconciler{Client: c, Scheme: scheme, Engine: eng,
 			Recorder: o.Recorder, Tenancy: ten}},
-		{"policy", &kur8iov1alpha1.PolicyList{}, &controller.WorkloadPolicyReconciler{Client: c, Scheme: scheme, Clock: o.Clock,
+		{"policy", &kur8iov1alpha1.KuratioPolicyList{}, &controller.WorkloadPolicyReconciler{Client: c, Scheme: scheme, Clock: o.Clock,
 			Recorder: o.Recorder, NoAgent: true, Tenancy: ten}},
-		{"incident", &kur8iov1alpha1.IncidentList{}, &controller.IncidentReconciler{Client: c, APIReader: reader, Scheme: scheme,
+		{"incident", &kur8iov1alpha1.KuratioIncidentList{}, &controller.IncidentReconciler{Client: c, APIReader: reader, Scheme: scheme,
 			Engine: eng, Clock: o.Clock, Recorder: o.Recorder, NoAgent: true, Tenancy: ten}},
-		{"remediation", &kur8iov1alpha1.RemediationList{}, &controller.RemediationReconciler{Client: c, Scheme: scheme,
+		{"remediation", &kur8iov1alpha1.KuratioRemediationList{}, &controller.RemediationReconciler{Client: c, Scheme: scheme,
 			APIReader: reader, Engine: eng, Actions: &actions.Executor{Client: c, Reader: reader}, Clock: o.Clock,
 			Recorder: o.Recorder, NoAgent: true, Tenancy: ten}},
-		{"notification", &kur8iov1alpha1.IncidentList{}, &controller.NotificationReconciler{Client: c, APIReader: reader,
+		{"notification", &kur8iov1alpha1.KuratioIncidentList{}, &controller.NotificationReconciler{Client: c, APIReader: reader,
 			Clock: o.Clock, Recorder: o.Recorder, Namespace: o.Namespace, Sender: &notify.Sender{Client: notify.NewHTTPClient(reader)},
 			Collector: &bundle.Collector{Reader: reader, Rules: o.Namespace}, Tenancy: ten}},
 	}, nil

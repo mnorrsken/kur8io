@@ -315,7 +315,7 @@ ui:
       # Let signed-in users approve and reject remediations, with their own
       # Kubernetes rights: their ID token goes to the API server, which must
       # trust this issuer with clientID as an audience. Users need "patch" on
-      # remediations.kur8io.nlforge.se.
+      # kuratioremediations.kur8io.nlforge.se.
       approvals: false
       # Let signed-in users change checks, runbooks and the Policy as YAML, in
       # the same way. Users need "get" and "update" on them. The Policy decides

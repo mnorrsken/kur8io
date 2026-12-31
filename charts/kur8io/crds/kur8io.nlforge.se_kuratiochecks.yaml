@@ -4,14 +4,14 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.22.0
-  name: checks.kur8io.nlforge.se
+  name: kuratiochecks.kur8io.nlforge.se
 spec:
   group: kur8io.nlforge.se
   names:
-    kind: Check
-    listKind: CheckList
-    plural: checks
-    singular: check
+    kind: KuratioCheck
+    listKind: KuratioCheckList
+    plural: kuratiochecks
+    singular: kuratiocheck
   scope: Cluster
   versions:
   - additionalPrinterColumns:
@@ -39,7 +39,8 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: Check says what to observe, from which source, and how often.
+        description: KuratioCheck says what to observe, from which source, and how
+          often.
         properties:
           apiVersion:
             description: |-

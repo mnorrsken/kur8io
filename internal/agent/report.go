@@ -164,11 +164,11 @@ func (r *reporter) pass(ctx context.Context) {
 func (r *reporter) write(ctx context.Context, node *corev1.Node, results map[string]nodeResult, now time.Time) error {
 	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
 	defer cancel()
-	var obj kur8iov1alpha1.NodeCheckReport
+	var obj kur8iov1alpha1.KuratioNodeCheckReport
 	err := r.reader.Get(ctx, client.ObjectKey{Name: r.node}, &obj)
 	if apierrors.IsNotFound(err) {
 		// Kubernetes deletes the report with its node.
-		obj = kur8iov1alpha1.NodeCheckReport{Name: r.node, OwnerReferences: []metav1.OwnerReference{{
+		obj = kur8iov1alpha1.KuratioNodeCheckReport{Name: r.node, OwnerReferences: []metav1.OwnerReference{{
 			APIVersion: corev1.SchemeGroupVersion.String(), Kind: kindNode, Name: node.Name, UID: node.UID}}}
 		err = r.client.Create(ctx, &obj)
 	}

@@ -28,7 +28,7 @@
 # webhook that fails closed, whose process is frozen; kind: webhooks whose
 # Service is gone, without a ready pod, or with the wrong caBundle).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: api-machinery-webhook-failing-closed
 spec:
@@ -57,7 +57,7 @@ spec:
       expression: result.error
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: api-machinery-restart-webhook-pods
 spec:
@@ -81,7 +81,7 @@ spec:
   cooldown: 30m
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: api-machinery-webhook-broken
 spec:

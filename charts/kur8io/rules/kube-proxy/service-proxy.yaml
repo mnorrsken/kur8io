@@ -19,7 +19,7 @@
 # Fault tests: test/fault/kube_proxy_test.go (kind, k3s) and
 # k3s_server_test.go (three k3s servers).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: kube-proxy-service-unreachable
 spec:
@@ -49,7 +49,7 @@ spec:
       expression: "has(node.metadata.annotations) && 'k8s.ovn.org/node-subnets' in node.metadata.annotations"
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: kube-proxy-restart-pod
 spec:
@@ -78,7 +78,7 @@ spec:
   cooldown: 30m
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: kube-proxy-restart-k3s-agent
 spec:
@@ -104,7 +104,7 @@ spec:
   cooldown: 30m
 ---
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Runbook
+kind: KuratioRunbook
 metadata:
   name: kube-proxy-restart-k3s-server
 spec:

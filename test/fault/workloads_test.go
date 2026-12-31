@@ -109,7 +109,7 @@ func team(t *testing.T, name string, joined bool) string {
 		}
 	})
 	if joined {
-		pol := &kur8iov1alpha1.Policy{Namespace: ns.Name, Name: workloadsv1alpha1.TeamPolicyName}
+		pol := &kur8iov1alpha1.KuratioPolicy{Namespace: ns.Name, Name: workloadsv1alpha1.TeamPolicyName}
 		pol.Spec.DefaultMode = kur8iov1alpha1.ModeSuggest
 		if err := env.Client.Create(ctx, pol); err != nil {
 			t.Fatal(err)
@@ -126,14 +126,14 @@ func dumpWorkloads(t *testing.T, ns string) {
 	out, _ := run("kubectl", "--context", env.Context, "-n", workloadsNamespace, "logs", "deployment/kur8io-workloads", "--tail=80")
 	t.Logf("logs:\n%s", out)
 	out, _ = run("kubectl", "--context", env.Context, "-n", ns, "get",
-		"pods,events,incidents.workloads.kur8io.nlforge.se,remediations.workloads.kur8io.nlforge.se,policies.workloads.kur8io.nlforge.se", "-o", "yaml")
+		"pods,events,kuratioappincidents.workloads.kur8io.nlforge.se,kuratioappremediations.workloads.kur8io.nlforge.se,kuratioapppolicies.workloads.kur8io.nlforge.se", "-o", "yaml")
 	t.Logf("objects:\n%s", out)
 }
 
 // workloadIncident finds the incident of a check in a namespace.
-func workloadIncident(check, ns string) func() *kur8iov1alpha1.Incident {
-	return func() *kur8iov1alpha1.Incident {
-		var list kur8iov1alpha1.IncidentList
+func workloadIncident(check, ns string) func() *kur8iov1alpha1.KuratioIncident {
+	return func() *kur8iov1alpha1.KuratioIncident {
+		var list kur8iov1alpha1.KuratioIncidentList
 		if err := env.Client.List(context.Background(), &list, client.InNamespace(ns)); err != nil {
 			return nil
 		}
@@ -147,7 +147,7 @@ func workloadIncident(check, ns string) func() *kur8iov1alpha1.Incident {
 }
 
 // evidenceSays fails the test when the incident does not say want.
-func evidenceSays(t *testing.T, inc *kur8iov1alpha1.Incident, want string) {
+func evidenceSays(t *testing.T, inc *kur8iov1alpha1.KuratioIncident, want string) {
 	t.Helper()
 	if got := fmt.Sprint(inc.Status.Evidence); !strings.Contains(got, want) {
 		t.Errorf("evidence %s; want %q in it", got, want)
@@ -155,7 +155,7 @@ func evidenceSays(t *testing.T, inc *kur8iov1alpha1.Incident, want string) {
 }
 
 // says is why a remediation is where it is.
-func says(rem kur8iov1alpha1.Remediation) string {
+func says(rem kur8iov1alpha1.KuratioRemediation) string {
 	var out []string
 	for _, c := range rem.Status.Conditions {
 		out = append(out, c.Message)
@@ -234,7 +234,7 @@ func TestWorkloadPodNotReady(t *testing.T) {
 	start := time.Now()
 
 	find := workloadIncident("workload-pod-not-ready", ns)
-	var rem kur8iov1alpha1.Remediation
+	var rem kur8iov1alpha1.KuratioRemediation
 	eventually(t, "remediation waits", 14*time.Minute, func() (bool, string) {
 		inc := find()
 		if inc == nil || inc.Status.RemediationRef == "" {
@@ -446,9 +446,9 @@ func TestWorkloadBudgets(t *testing.T) {
 		create(t, b)
 	}
 	start := time.Now()
-	found := func(check, name string) func() *kur8iov1alpha1.Incident {
-		return func() *kur8iov1alpha1.Incident {
-			var list kur8iov1alpha1.IncidentList
+	found := func(check, name string) func() *kur8iov1alpha1.KuratioIncident {
+		return func() *kur8iov1alpha1.KuratioIncident {
+			var list kur8iov1alpha1.KuratioIncidentList
 			if err := env.Client.List(ctx, &list, client.InNamespace(ns)); err != nil {
 				return nil
 			}
@@ -468,7 +468,7 @@ func TestWorkloadBudgets(t *testing.T) {
 	} {
 		evidenceSays(t, waitUndiagnosed(t, found(c.check, c.budget), start, 15*time.Minute), c.says)
 	}
-	var incs kur8iov1alpha1.IncidentList
+	var incs kur8iov1alpha1.KuratioIncidentList
 	if err := env.Client.List(ctx, &incs, client.InNamespace(ns)); err != nil {
 		t.Fatal(err)
 	}
@@ -524,7 +524,7 @@ func TestWorkloadWrongUnit(t *testing.T) {
 func changeSharedCheck(t *testing.T, name string, change func(*kur8iov1alpha1.CheckSpec)) {
 	t.Helper()
 	ctx := context.Background()
-	var chk kur8iov1alpha1.Check
+	var chk kur8iov1alpha1.KuratioCheck
 	if err := env.Client.Get(ctx, client.ObjectKey{Namespace: workloadsNamespace, Name: name}, &chk); err != nil {
 		t.Fatal(err)
 	}

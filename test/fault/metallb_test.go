@@ -108,7 +108,7 @@ func TestMetalLBSpeakerHung(t *testing.T) {
 	})
 
 	freeze(t, node, "speaker")
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident {
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident {
 		return incidentIn(t, "networking-metallb-not-ready", metallbNamespace, old.Name)
 	}, time.Now(), 8*time.Minute)
 	if rem.Spec.RunbookRef != "networking-restart-metallb-pod" {
@@ -204,7 +204,7 @@ spec: {myASN: 64501, peerASN: 64500, peerAddress: %s, holdTime: 9s, keepaliveTim
 		"vtysh", "-c", "conf t", "-c", "router bgp 64501", "-c", "neighbor "+ip+" shutdown"); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident { return incidentFor(ctx, bgpNodeCheck, node) }, time.Now(),
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident { return incidentFor(ctx, bgpNodeCheck, node) }, time.Now(),
 		20*time.Minute)
 	if rem.Spec.RunbookRef != "networking-restart-routing-pod" || !replaced(ctx, old) {
 		t.Fatalf("runbook %s ran; the old pod is gone: %t", rem.Spec.RunbookRef, replaced(ctx, old))
@@ -247,7 +247,7 @@ metadata: {name: kur8io-fault, namespace: metallb-system}
 spec:
   nodeSelector: {matchLabels: {kubernetes.io/hostname: `+node+`}}
   raw: {rawConfig: "no such line in frr"}`)
-	inc := waitUndiagnosed(t, func() *kur8iov1alpha1.Incident { return incidentForTarget(ctx, check, node) }, time.Now(), 8*time.Minute)
+	inc := waitUndiagnosed(t, func() *kur8iov1alpha1.KuratioIncident { return incidentForTarget(ctx, check, node) }, time.Now(), 8*time.Minute)
 	t.Logf("evidence: %v", inc.Status.Evidence)
 	if inc := incidentForTarget(ctx, check, other); inc != nil {
 		t.Fatalf("%s is reported too: %v", other, inc.Status.Evidence)
@@ -376,7 +376,7 @@ spec:
 	old := podOn(ctx, t, "kube-system", "app.kubernetes.io/name", "kube-vip-ds", node)
 
 	freeze(t, node, "kube-vip")
-	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.Incident {
+	rem := waitRemediated(ctx, t, func() *kur8iov1alpha1.KuratioIncident {
 		return incidentForTarget(ctx, "networking-kube-vip-no-leader", "plndr-cp-lock")
 	}, time.Now(), 10*time.Minute)
 	if rem.Spec.RunbookRef != "networking-restart-kube-vip" || !replaced(ctx, old) {

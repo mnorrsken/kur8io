@@ -15,7 +15,7 @@
 # True by hand while Flannel stays up, and back once k3s-agent restarted:
 # k3s's own Flannel never sets it).
 apiVersion: kur8io.nlforge.se/v1alpha1
-kind: Check
+kind: KuratioCheck
 metadata:
   name: node-network-unavailable
 spec:
