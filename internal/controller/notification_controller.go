@@ -93,6 +93,7 @@ type NotificationReconciler struct {
 	Namespace string
 	Sender    *notify.Sender
 	Collector *bundle.Collector
+	Tenancy   Tenancy
 
 	mu sync.Mutex
 	// alerted is when each incident's alert was last posted. It is kept in
@@ -127,7 +128,7 @@ func (r *NotificationReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if st.Phase != kur8iov1alpha1.IncidentUndiagnosed && st.Notification == nil && held == nil {
 		return ctrl.Result{RequeueAfter: wait}, nil
 	}
-	pol, err := getPolicy(ctx, r.Client)
+	pol, err := r.Tenancy.policy(ctx, r.Client, inc.Namespace)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -188,7 +189,7 @@ func (r *NotificationReconciler) held(ctx context.Context, inc *kur8iov1alpha1.I
 		return nil, 0, nil
 	}
 	var rem kur8iov1alpha1.Remediation
-	if err := r.Get(ctx, client.ObjectKey{Name: name}, &rem); err != nil {
+	if err := r.Get(ctx, client.ObjectKey{Namespace: inc.Namespace, Name: name}, &rem); err != nil {
 		return nil, 0, client.IgnoreNotFound(err)
 	}
 	if rem.Spec.IncidentRef != inc.Name {
@@ -213,7 +214,7 @@ func (r *NotificationReconciler) heldSeverity(ctx context.Context, rem *kur8iov1
 	var out kur8iov1alpha1.Severity
 	for _, name := range append([]string{rem.Spec.IncidentRef}, rem.Status.Incidents...) {
 		var inc kur8iov1alpha1.Incident
-		if err := r.Get(ctx, client.ObjectKey{Name: name}, &inc); err != nil {
+		if err := r.Get(ctx, client.ObjectKey{Namespace: rem.Namespace, Name: name}, &inc); err != nil {
 			if apierrors.IsNotFound(err) {
 				continue
 			}

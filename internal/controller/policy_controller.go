@@ -200,11 +200,11 @@ func (r *PolicyReconciler) soak(ctx context.Context, p *kur8iov1alpha1.Policy,
 func (r *PolicyReconciler) problems(ctx context.Context,
 	p *kur8iov1alpha1.Policy) (map[string]*kur8iov1alpha1.Remediation, error) {
 	var rems kur8iov1alpha1.RemediationList
-	if err := r.List(ctx, &rems); err != nil {
+	if err := r.List(ctx, &rems, client.InNamespace(p.Namespace)); err != nil {
 		return nil, fmt.Errorf("listing remediations: %w", err)
 	}
 	var incs kur8iov1alpha1.IncidentList
-	if err := r.List(ctx, &incs); err != nil {
+	if err := r.List(ctx, &incs, client.InNamespace(p.Namespace)); err != nil {
 		return nil, fmt.Errorf("listing incidents: %w", err)
 	}
 	byName := make(map[string]*kur8iov1alpha1.Incident, len(incs.Items))
